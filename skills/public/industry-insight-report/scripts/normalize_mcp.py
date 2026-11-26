@@ -126,11 +126,11 @@ def main():
     inv = load("innovation") or {}
     if inv.get("专利总量") is not None or inv.get("专利总数") is not None:
         types = {x.get("名称") or x.get("类型"): x.get("数量", 0) for x in inv.get("专利类型分布") or []}
-        total = inv.get("专利总量") if inv.get("专利总量") is not None else inv.get("专利总数")
+        total_p = inv.get("专利总量") if inv.get("专利总量") is not None else inv.get("专利总数")
         put("patent_summary", [{
-            "total": total, "fa": types.get("发明申请", 0), "sy": types.get("实用新型", 0),
+            "total": total_p, "fa": types.get("发明申请", 0), "sy": types.get("实用新型", 0),
             "wg": types.get("外观设计", 0), "fs": types.get("发明授权", 0),
-            "parts_complete": sum(types.values()) == total,
+            "parts_complete": sum(types.values()) == total_p,
             "year_new": inv.get("专利新增", 0), "year_new_fa": 0, "year_new_fs": 0, "year_new_sy": 0}],
             "CECE MCP:get_industry_innovation")
 
@@ -195,7 +195,6 @@ def main():
                      "patents": None, "score": float(si) if si not in (None, "") else None})
     put("ent_top", rows, "CECE MCP:find_companies")
 
-    # 平台不提供的展示点
     for name in ["ent_structure", "fin_index", "patent_trend", "patent_value", "patent_tech",
                  "patent_region", "patent_applicant", "fin_round"]:
         meta["limitations"].append({"dataset": name, "reason": "本地 CECE MCP 当前版本不提供该展示点（口径边界，非缺数）"})

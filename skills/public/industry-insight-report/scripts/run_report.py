@@ -166,7 +166,7 @@ def fact_paras(ds, data, spec):
         g = 100.0 * (b["stock"] - a["stock"]) / a["stock"]
         lab_b = b.get("period") or str(b.get("year"))
         lab_a = a.get("period") or str(a.get("year"))
-        cmp_lab = "较上年" if (b.get("period") or "").isdigit() else ("环比" if b.get("period") else f"较 {lab_a} 年末")
+        cmp_lab = "环比" if b.get("period") else f"较 {lab_a} 年末"
         return [f"截至 {spec['as_of_cn']}，{R}{I}存量企业 [[b:{fmt(b['stock'])} 家]]（{lab_b} 口径），{cmp_lab}增长 [[b:{p2(g)}%]]。"
                 f"其中，当期（{lab_b}）新注册企业 [[b:{fmt(b['new_reg'])} 家]]。"]
     if ds == "ent_structure":
@@ -308,7 +308,7 @@ TABLE_PLAN = [
     ("3.5", "ent_region", "区域企业数量 Top10", ["序号", "区域", "企业总数（在营）", "上市企业", "专精特新", "高新技术"],
      lambda r: [str(r["name"]), fmt(r["total"]), dash(r.get("listed")), dash(r.get("srme")), dash(r.get("hightech"))], ["", "", "num", "num", "num", "num"]),
     ("3.6", "ent_top", "企业评分 Top10", ["排名", "企业名称", "所属地区", "注册资本", "授权专利数", "企业评分"],
-     lambda r: [fmt(r["rank"]), r["name"], r["district"], r["reg_cap"], dash(r.get("patents")), p2(r["score"]) if r.get("score") is not None else "—"], ["num", "", "", "num", "num", "num"]),
+     lambda r: [fmt(r["rank"]), r["name"], r["district"], r["reg_cap"], fmt(r.get("patents")), p2(r.get("score"))], ["num", "", "", "num", "num", "num"]),
     ("4.3", "patent_tech", "专利关键技术 Top10", ["序号", "关键技术", "专利数量"],
      lambda r: [fmt(r["rank"]), r["name"], fmt(r["count"])], ["num", "", "num"]),
     ("4.4", "patent_region", "区域专利数量 Top10", ["序号", "区域", "专利总数", "发明申请", "发明授权", "实用新型"],

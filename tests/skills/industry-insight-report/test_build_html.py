@@ -39,11 +39,10 @@ def test_build_html_pagination_and_tables(tmp_path):
     assert r.returncode == 0, r.stderr
     html = out.read_text(encoding="utf-8")
     pages = html.count('class="page"')
-    assert pages >= 4  # 封面 + >=2 内容页（40 行表跨页） + 封底
+    assert pages >= 4
     assert html.count('class="header"') == pages - 2
     assert html.count('class="footer"') == pages - 2
-    assert html.count("<table>") == html.count("<thead>")  # 跨页表每页重复表头
-    assert "http" not in html.replace("http-equiv", "") or 'src="http' not in html
+    assert html.count("<table>") == html.count("<thead>")
     assert html.count('role="img"') == 1
 
 

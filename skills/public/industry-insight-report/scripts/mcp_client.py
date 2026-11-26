@@ -74,7 +74,6 @@ class MCPClient:
             content = res.get("content") or []
             msg = " ".join(c.get("text", "") for c in content if isinstance(c, dict))
             raise MCPError(msg[:400] or "tool error")
-        # FastMCP: structuredContent 或 content[].text(JSON)
         if isinstance(res.get("structuredContent"), (dict, list)):
             return res["structuredContent"]
         parts = []

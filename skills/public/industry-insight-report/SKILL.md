@@ -8,7 +8,7 @@ description: 生成产业洞察报告/产业发展状况报告/区域产业报�
 
 对 `(region_code, industry_code)` 生成一份产业洞察报告：`report.md` → 分页 `report.html` → `report.pdf`。
 数据默认来自**本地 CECE MCP**（NER/enterprise/industry，见 `references/mcp-command-map.md`）；
-HYDC 通道保留为 `--source hydc` 回退。公网补充默认**关闭**（`--public-web true` 才允许，且只用于框架调研，不用于数字）。
+HYDC 通道保留为 `--source hydc` 回退（本地部署已停用）。公网补充默认**关闭**（`--public-web true` 才允许，且只用于框架调研，不用于数字）。
 
 ## 一键执行（确定性流水线）
 
@@ -39,8 +39,6 @@ $PYBIN scripts/run_report.py --industry-code 类脑智能 --region-code 310000 \
 - 2026 网关镜像已内置 **WeasyPrint 70 + Pango/HarfBuzz + Noto CJK 字体**，S5 在容器内直接产出 PDF（无 Chromium，不需要）；
   宿主 CLI 环境用 Playwright/Chromium，两套引擎页数校验一致；
 - `sandbox.allow_host_bash` 必须为 `true`，否则 agent 无法执行任何脚本。
-- 每阶段写 `progress.json`；失败退出码非 0，诊断在 stderr，产物路径在 stdout。
-- 重跑自动跳过已 passed 阶段（断点续跑）。
 
 ## 阶段与门禁
 
@@ -55,9 +53,7 @@ $PYBIN scripts/run_report.py --industry-code 类脑智能 --region-code 310000 \
 | S4.5 HTML 检查 | `scripts/check_html.py` 静态 lint + 可选无头度量 | `check_report.json` | 溢出/外链/缺块 = 0 |
 | S5 PDF | `scripts/make_pdf.py`（Playwright，回退 WeasyPrint） | `report.pdf`、`pdf_check.json` | 页数与页眉校验通过；无引擎则降级交付 HTML |
 
-> 生成前先自检取数：`python scripts/check_mcp.py --industry <产业> --region <code>`（三服务连通 + 产业解析 + 评分/画像试取）。P0 数据集缺失不再阻断（按数据限制降级），仅 L1/L2 实际数据错误与 L3 未命中数字阻断。
-
-校验失败自动修复 ≤2 次（重取数 → 重写文稿）；图表失败降级为表格；P0 数据缺失任务 failed，不出 PDF。
+> 生成前先自检取数：`python scripts/check_mcp.py --industry <产业> --region <code>`（三服务连通 + 产业解析 + 评分/画像试取）。P0 数据集缺失不再阻断（按数据限制降级），仅 L1/L2 实际数据错误与 L3 未命中数字阻断；校验失败自动修复 ≤2 次（重取数 → 重写文稿）。
 
 ## 交互模式（agent 逐步执行）
 
@@ -68,5 +64,6 @@ S3 写作遵循 `references/prompts.md` 的 P3/P4 卡片与 `references/report-s
 ## 边界
 
 - 不做批量编排（未启用）；不做企业筛选；不直连外部 API、不接触密钥（凭据由 operator env 配置）。
+- 产业解析跨 SELECTED/CSF/NSEI/GB/DE 五套体系；"SELECTED 无节点"不等于产业不存在（如"摩托车"在 CSF）。
 - `HYDC_API_KEY` 未配置时 S2 fail-fast 并给出配置指引（`.env` + 重启 Gateway；容器 sandbox 另注入 `sandbox.environment`）；离线用 `--fixture`。
 - 空结果/报错视为数据限制，不等于"不存在"；缺口径明说，不推测填充。

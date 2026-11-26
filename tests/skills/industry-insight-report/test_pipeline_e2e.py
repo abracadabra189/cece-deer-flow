@@ -21,7 +21,7 @@ def test_e2e_fixture_pipeline(tmp_path):
     assert json.loads((out / "check_report.json").read_text(encoding="utf-8"))["passed"]
     prog = json.loads((out / "progress.json").read_text(encoding="utf-8"))
     assert prog["S3.5"]["status"] == "passed" and prog["S4.5"]["status"] == "passed"
-    assert prog["S5"]["status"] in ("passed", "degraded")  # 无 PDF 引擎环境允许降级
+    assert prog["S5"]["status"] in ("passed", "degraded")
 
 
 def test_rerun_is_idempotent(tmp_path):

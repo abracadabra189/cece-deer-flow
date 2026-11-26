@@ -15,7 +15,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from mcp_client import MCPClient, MCPError  # noqa: E402  # noqa: E402
+from mcp_client import MCPClient, MCPError  # noqa: E402
 
 PORTS = {"NER": 18906, "enterprise": 18907, "industry": 18908}
 

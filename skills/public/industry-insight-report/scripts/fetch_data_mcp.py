@@ -35,7 +35,7 @@ SYSTEMS = ["SELECTED", "CSF", "NSEI", "GB", "DE"]
 
 
 def resolve_industry(keyword: str):
-    """跨体系解析产业关键词，返回 (primary_item, sibling_codes)。"""
+    """跨体系解析产业关键词，返回 (primary_item, sibling_codes, system)。"""
     with MCPClient(NER_URL) as ner:
         for system in SYSTEMS:
             try:
