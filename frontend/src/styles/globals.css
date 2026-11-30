@@ -1247,14 +1247,36 @@ body:has(.cecemate-theme) {
 .home-examples button:hover {
   border-color: #8bc5ff;
 }
-.home-card-image {
+.home-card-media {
+  position: relative;
   display: block;
   width: 100%;
   aspect-ratio: 260/140;
+  overflow: hidden;
   border-radius: 10px;
+  background: #f5f8fb;
+}
+.home-card-static,
+.home-card-video {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.home-card-static {
   background-position: center;
   background-repeat: no-repeat;
   background-size: cover;
+}
+.home-card-video {
+  object-fit: cover;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+.home-card-video[data-visible="true"] {
+  opacity: 1;
 }
 .home-examples button > div {
   padding: 16px 10px 10px;
@@ -1268,24 +1290,18 @@ body:has(.cecemate-theme) {
   line-height: 24px;
   color: #272c30;
 }
-.home-examples small {
-  padding: 0 4px;
-  font-size: 10px;
-  line-height: 15px;
-  border: 1px solid #dfd6ff;
-  border-radius: 3px;
-  background: #f0eaff;
-  color: #8d72e6;
+.home-examples strong > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.home-examples small[data-tone="opportunities"] {
-  border-color: #d8e5ff;
-  background: #edf3ff;
-  color: #7197e6;
-}
-.home-examples small[data-tone="risk"] {
-  border-color: #ffe6d6;
-  background: #fff8f1;
-  color: #ed925c;
+.home-card-badge {
+  width: auto;
+  max-width: 64px;
+  height: 18px;
+  flex: 0 0 auto;
+  object-fit: contain;
 }
 .home-examples p {
   margin-top: 6px;
@@ -1324,7 +1340,7 @@ body:has(.cecemate-theme) {
     flex-direction: row;
     align-items: center;
   }
-  .home-card-image {
+  .home-card-media {
     width: 27%;
     flex: none;
   }
@@ -1624,6 +1640,30 @@ body:has(.cecemate-theme) {
   overflow-x: hidden;
   overflow-y: auto;
   line-height: 28px;
+}
+.cece-ui .cecemate-prompt-placeholder {
+  color: #94c7ff;
+}
+.cece-ui .cecemate-composer-starter-references {
+  display: flex;
+  min-width: 0;
+  margin-top: 24px;
+  margin-bottom: 0;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cece-ui .cecemate-composer-starter-references + .cecemate-composer-footer {
+  margin-top: 8px;
+}
+.cece-ui .cecemate-composer-reference-label {
+  color: #3f4449;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 22px;
+}
+.cece-ui .cecemate-composer-starter-references .cecemate-reference-chip {
+  margin: 0;
 }
 .cece-ui .cecemate-inline-polish {
   display: inline-flex;
@@ -2580,7 +2620,7 @@ body:has(.cecemate-theme) {
 .cecemate-skills-tabs button {
   display: inline-flex;
   height: 28px;
-  padding: 0 8px;
+  padding: 0 10px;
   color: #7b838c;
   font-size: 14px;
   font-weight: 400;
@@ -2589,7 +2629,7 @@ body:has(.cecemate-theme) {
   gap: 4px;
   background: transparent;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   cursor: pointer;
 }
 .cecemate-skills-tabs button:hover,
@@ -2619,18 +2659,18 @@ body:has(.cecemate-theme) {
 .cecemate-skills-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
+  gap: 16px;
 }
 .cecemate-skill-card {
   display: flex;
   min-width: 0;
-  min-height: 100px;
-  padding: 20px 22px;
+  min-height: 98px;
+  padding: 24px 20px;
   text-align: left;
   align-items: center;
   gap: 18px;
   background: #fff;
-  border: 1px solid #e0e6eb;
+  border: 1px solid #edf2f8;
   border-radius: 16px;
   cursor: pointer;
   transition:
@@ -2640,7 +2680,6 @@ body:has(.cecemate-theme) {
 .cecemate-skill-card:hover,
 .cecemate-skill-card:focus-visible {
   background: #f5f8fb;
-  border-color: #edf2f8;
 }
 .cecemate-skill-card-icon {
   width: 44px;
@@ -2700,7 +2739,7 @@ body:has(.cecemate-theme) {
   padding: 26px 24px 24px;
   overflow-y: auto;
   flex-direction: column;
-  gap: 20px;
+  gap: 24px;
   background: #fff;
   border: 0;
   border-radius: 16px;
@@ -2794,7 +2833,7 @@ body:has(.cecemate-skill-dialog) [data-slot="dialog-overlay"] {
 .cecemate-skill-examples > div {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 .cecemate-skill-examples button {
   display: flex;
@@ -2807,8 +2846,8 @@ body:has(.cecemate-skill-dialog) [data-slot="dialog-overlay"] {
   line-height: 22px;
   text-align: left;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  justify-content: flex-start;
+  gap: 10px;
   background: #f5f8fb;
   border: 0;
   border-radius: 6px;
@@ -2819,7 +2858,7 @@ body:has(.cecemate-skill-dialog) [data-slot="dialog-overlay"] {
 }
 .cecemate-skill-examples button > span:first-child {
   min-width: 0;
-  flex: 1;
+  flex: 0 1 auto;
 }
 .cecemate-skill-example-arrow {
   width: 16px;
@@ -2828,10 +2867,15 @@ body:has(.cecemate-skill-dialog) [data-slot="dialog-overlay"] {
 .cecemate-skill-reference-title strong {
   font-weight: 500;
 }
+.cecemate-skill-reference-divider {
+  width: 1px;
+  height: 12px;
+  flex: 0 0 1px;
+  background: #d3dae1;
+}
 .cecemate-skill-reference-file {
   display: inline-flex;
   min-width: 0;
-  margin-left: 4px;
   color: #3f4449;
   font-size: 14px;
   font-weight: 400;
@@ -2846,9 +2890,9 @@ body:has(.cecemate-skill-dialog) [data-slot="dialog-overlay"] {
   max-height: 400px;
   padding: 8px;
   overflow: auto;
-  background: #f4f7fa;
-  border: 1px solid #d3dae1;
-  border-radius: 10px;
+  background: #e5eaf0;
+  border: 1px solid var(--color-gray-grey-300, #edf2f8);
+  border-radius: 8px;
 }
 .cecemate-skill-reference-preview img {
   display: block;
@@ -2860,14 +2904,13 @@ body:has(.cecemate-skill-dialog) [data-slot="dialog-overlay"] {
   display: flex;
   width: 100%;
   min-height: 48px;
-  margin-top: 4px;
   color: #fff;
-  font-size: 16px;
+  font-size: 18px;
   font-weight: 500;
-  line-height: 24px;
+  line-height: 26px;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 4px;
   background: linear-gradient(99deg, #149dff 9.31%, #44d0f0 98.3%);
   border: 0;
   border-radius: 12px;

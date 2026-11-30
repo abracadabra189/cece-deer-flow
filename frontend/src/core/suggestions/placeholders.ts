@@ -1,13 +1,11 @@
 /**
  * Regex matching known suggestion template placeholders.
  *
- * These are the exact placeholder tokens used in suggestion prompt templates
- * defined in the i18n locale files (e.g., zh-CN.ts, en-US.ts).
- *
- * Update this pattern whenever new placeholder tokens are added to templates.
+ * Skill starter prompts use square-bracketed text for fields the user must
+ * replace, for example `[上海半导体产业链]`. Keep the match on one line and do
+ * not consume nested brackets so ordinary surrounding prompt text is intact.
  */
-export const SUGGESTION_TEMPLATE_PLACEHOLDER_PATTERN =
-  /\[(?:主题|来源|topic|source)\]/i;
+export const SUGGESTION_TEMPLATE_PLACEHOLDER_PATTERN = /\[[^\[\]\r\n]+\]/;
 
 /**
  * Locates an unreplaced suggestion template placeholder in the given text.
