@@ -1,5 +1,16 @@
 ---
-name: region-industry-monitor
+name: cecemate-region-industry-monitor
+display_name: 区域产业发展监测报告
+display_description: 围绕指定区域与产业，分析产业结构、活跃度、区域对标及政策动态，生成监测报告。
+catalog_category: business_scenario
+icon_path: null
+example_queries:
+  - 请生成上海市低空经济产业发展监测报告。
+  - 请生成浦东新区生物医药产业发展监测报告，并与同层级地区对比。
+  - 请生成仁怀市白酒产业发展监测报告，重点分析酿造环节。
+reference_cases: []
+starter_prompt: 请为指定区域和产业生成产业发展监测报告，涵盖产业结构、活跃度、同层级区域对标与政策动态，并注明来源和数据截至日期。
+starter_references: []
 description: 撰写区域产业发展监测报告时使用。面向省、市、区县或园区，围绕单一产业，产出可直接报送的完整报告，含产业概述、活跃度监测、对标分析、产业政策、产业热点。产业链层级由数据解析，不预设层数与层名。不适用于单家企业尽调与风险排查，不适用于纯政策查询或纯资讯检索。
 version: 6.12.0
 ---
