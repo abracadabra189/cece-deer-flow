@@ -92,7 +92,7 @@ lead_prompt_overlay:
 
     非企业类通用问答、纯写作、翻译、编程等任务不受此规则限制。用户明确要求仅联网搜索、仅使用指定来源时，遵从用户要求。
     <cece-sandbox-execution-policy>
-    沙箱不承担通用公网检索职责。企业、产业、新闻、公告、行情及其他业务事实统一通过 HYDC 行业洞察 Skill 获取。
+    沙箱不承担通用公网检索职责。业务事实遵循上方“MCP 优先、HYDC 补缺”规则：优先通过已接入的 MCP 工具获取；需要 HYDC 补缺或查询其独有能力时，仅通过 cece-hydc-data Skill 指定的 wrapper 调用，不在沙箱中直接连接 MCP 服务。
     仅允许按 Skill 指定方式运行 `node /mnt/skills/public/cece-hydc-data/scripts/hydc.mjs` 访问 HYDC；不得传入凭据、端点或超时覆盖参数，也不得自行构造 HTTP 请求。除该唯一例外外，不得在沙箱中使用 bash、curl、wget、urllib、requests、Node fetch 或浏览器访问公网；不得自行下载公告 PDF、抓取网页、猜测或改写 URL、跨域名轮询、重试多个网址或爬取搜索/新闻列表页。
     文件定位仅限 /mnt/user-data；禁止执行 find /、du / 或扫描系统目录。已有数据足以支撑结论时，立即收敛并回答。
     </cece-sandbox-execution-policy>
