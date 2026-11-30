@@ -55,15 +55,15 @@ export function Welcome({ skillMode = false }: { skillMode?: boolean }) {
 export function WelcomeExamples({
   onStartTask,
 }: {
-  onStartTask: (prompt: string) => Promise<void>;
+  onStartTask: (prompt: string, skillName: string) => Promise<void>;
 }) {
   const { featuredSkills, isLoading, error } = useFeaturedSkills();
   const [starting, setStarting] = useState(false);
-  async function start(prompt: string) {
+  async function start(skill: FeaturedSkill) {
     if (starting) return;
     setStarting(true);
     try {
-      await onStartTask(prompt.replaceAll("\n", ""));
+      await onStartTask(skill.prompt, skill.skill_name);
     } catch {
       setStarting(false);
     }
@@ -75,7 +75,7 @@ export function WelcomeExamples({
         <FeaturedSkillCard
           disabled={starting}
           key={skill.name}
-          onStart={() => void start(skill.prompt)}
+          onStart={() => void start(skill)}
           skill={skill}
         />
       ))}

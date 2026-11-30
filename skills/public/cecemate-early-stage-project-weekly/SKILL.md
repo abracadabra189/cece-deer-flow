@@ -6,7 +6,7 @@ starter_prompt: 请生成最近一周早期科技项目投资周报，整理融�
 starter_references: []
 display_description: display_description_cecemate-early-stage-project-weekly_ABC
 example_queries:
-  - cecemate-early-stage-project-weekly_query1
+  - "请生成早期科技项目投资周报，监测国内科技领域早期项目，追踪早期融资与热点信号，汇总融资动态。"
   - cecemate-early-stage-project-weekly_query2
   - cecemate-early-stage-project-weekly_query3
 icon_path: /images/skills/early-stage-project-weekly.svg
