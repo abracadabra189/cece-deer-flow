@@ -1,9 +1,17 @@
 # hydc 命令映射（报告取数口径）
 
-> 本技能仅通过 `cece-hydc-data` 的 `hydc.mjs` wrapper 获取业务数据。本表是企业风险监控报告的唯一取数映射，不代表其他技能或整个部署的取数限制。
-> 通用调用：`node /mnt/skills/public/cece-hydc-data/scripts/hydc.mjs query "<命令>"`
-> companyId 由 queryCompanyID（按简称模糊查）或 advanceSearchCompany 返回的 `company_id` 取得。
-> 开工前运行一次 `hydc.mjs help` 检查通道；鉴权或配置失败时告知用户并中止，不改用其他来源，也不凭记忆补数据。
+本表保留 HYDC 补缺命令，不是首选取数路径。优先按当前 MCP 契约使用以下工具：
+
+| 环节 | MCP 优先工具（原始名称，通过 tool_search 发现实际带前缀名称） |
+| --- | --- |
+| 主体与区域 | search_enterprise_by_name、search_region_by_name |
+| 已有筛选条件对应的企业集 | find_companies；成立日期等筛选参数以实际契约为准 |
+| 企业风险与舆情 | get_enterprise_risk、get_enterprise_opinion；聚合舆情使用 get_opinion_analysis |
+| 股东、融资和关系 | get_enterprise_shareholders、get_enterprise_financing_detail、get_company_graphy |
+| 财务与经营 | get_enterprise_finance_report、get_enterprise_basic |
+| 通用行业新闻背景 | 当前企业舆情 MCP 不覆盖通用行业新闻，可使用下列 HYDC 资讯命令 |
+
+MCP 缺少所需字段、明确不支持能力或调用失败时，才按任务需要使用下面的 HYDC 命令补充。空结果先核对主体和范围，不自动回退。MCP 与 HYDC 主体标识分别解析；补充结果注明来源与口径。HYDC 命令和参数以实时 help 为准，鉴权失败记录缺口，不影响已经取得的 MCP 事实。
 
 ## 步骤 → 命令 → 取数
 
