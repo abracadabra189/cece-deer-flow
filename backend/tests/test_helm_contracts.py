@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import base64
+import json
 import os
 import re
 import shutil
 import subprocess
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from threading import Thread
 from urllib.parse import unquote, urlsplit
 
 import pytest
@@ -28,11 +31,11 @@ README = CHART / "README.md"
 NOTES = CHART / "templates" / "NOTES.txt"
 
 
-def _render_chart(*settings: str, release: str = "deer-flow") -> list[dict]:
+def _render_chart(*settings: str, release: str = "deer-flow", helm_args: tuple[str, ...] = ()) -> list[dict]:
     helm = shutil.which("helm")
     if helm is None:
         pytest.skip("helm is unavailable")
-    command = [helm, "template", release, str(CHART)]
+    command = [helm, "template", release, str(CHART), *helm_args]
     for setting in settings:
         command.extend(["--set", setting])
     rendered = subprocess.run(command, check=True, capture_output=True, text=True, encoding="utf-8").stdout
@@ -141,6 +144,126 @@ def test_docs_mention_the_key() -> None:
 RELEASE = "deer-flow"
 
 
+@pytest.mark.parametrize(("component", "url_env"), [("postgres", "DATABASE_URL"), ("redis", "DEER_FLOW_STREAM_BRIDGE_REDIS_URL")])
+def test_bundled_names_fit_generated_pod_fields_and_match_connection_urls(component: str, url_env: str) -> None:
+    suffix = f"-deer-flow-{component}"
+    boundary = "a" * (52 - len(suffix))
+    service_boundary = "a" * (63 - len(suffix))
+    longest = "a" * 53
+    same_prefix = longest[:-1] + "b"
+    names = {}
+    for release in (boundary, boundary + "a", service_boundary, longest, same_prefix):
+        documents = _render_chart(release=release)
+        resources = {doc["kind"]: doc for doc in documents if doc["metadata"].get("labels", {}).get("app.kubernetes.io/component") == component}
+        name = resources["Service"]["metadata"]["name"]
+        assert len(name) <= 63, name
+        assert re.fullmatch(r"[a-z]([-a-z0-9]*[a-z0-9])?", name)
+        workload = resources["StatefulSet"]
+        workload_name = workload["metadata"]["name"]
+        assert workload_name == workload["spec"]["serviceName"] == name
+        pod_hostname = f"{workload_name}-0"
+        revision_label = f"{workload_name}-6f87d6b8c9"  # A ten-character controller revision hash.
+        assert len(pod_hostname) <= 63, pod_hostname
+        assert len(revision_label) <= 63, revision_label
+        (claim,) = workload["spec"]["volumeClaimTemplates"]
+        assert claim["metadata"]["name"] == "data"
+
+        secret = resources["Secret"]
+        ref = _secret_ref(_container(documents, "gateway"), url_env)
+        assert ref["name"] == secret["metadata"]["name"] == release + suffix
+        assert urlsplit(secret["stringData"][ref["key"]]).hostname == name
+        annotations = _gateway_deployment(documents)["spec"]["template"]["metadata"]["annotations"]
+        assert annotations[f"deerflow.tech/{component}-service"] == name
+        names[release] = name
+
+    assert names[boundary] == boundary + suffix
+    assert names[longest] != names[same_prefix]
+
+
+@pytest.fixture
+def helm_claim_api(tmp_path: Path):
+    """Let Helm perform read-only discovery and lookups against synthetic API objects."""
+    helm = shutil.which("helm")
+    if not helm or "--dry-run=server" not in subprocess.check_output([helm, "template", "--help"], text=True, encoding="utf-8"):
+        pytest.skip("requires Helm with server-side dry run")
+    # Helm 4 checks cluster reachability and resolves the chart's resource kinds on server dry runs.
+    groups = []
+    objects = {
+        "/version": {"major": "1", "minor": "32", "gitVersion": "v1.32.0"},
+        "/api": {"apiVersion": "v1", "kind": "APIVersions", "versions": ["v1"]},
+        "/apis": {"apiVersion": "v1", "kind": "APIGroupList", "groups": groups},
+    }
+    for version, kinds in {
+        "v1": ["ConfigMap", "PersistentVolumeClaim", "Secret", "Service", "ServiceAccount"],
+        "apps/v1": ["Deployment", "StatefulSet"],
+        "networking.k8s.io/v1": ["Ingress"],
+        "rbac.authorization.k8s.io/v1": ["ClusterRole", "ClusterRoleBinding", "Role", "RoleBinding"],
+    }.items():
+        path = "/api/v1"
+        if "/" in version:
+            group, short_version = version.split("/")
+            entry = {"groupVersion": version, "version": short_version}
+            groups.append({"name": group, "versions": [entry], "preferredVersion": entry})
+            path = f"/apis/{version}"
+        resources = [
+            {
+                "kind": kind,
+                "name": "ingresses" if kind == "Ingress" else kind.lower() + "s",
+                "namespaced": kind not in {"ClusterRole", "ClusterRoleBinding"},
+                "verbs": ["get"],
+            }
+            for kind in kinds
+        ]
+        objects[path] = {"apiVersion": "v1", "kind": "APIResourceList", "groupVersion": version, "resources": resources}
+
+    class Api(BaseHTTPRequestHandler):
+        def do_GET(self):
+            obj = objects.get(urlsplit(self.path).path)
+            self.send_response(200 if obj else 404)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(obj or {"apiVersion": "v1", "kind": "Status", "reason": "NotFound", "code": 404}).encode())
+
+    config = tmp_path / "kubeconfig"
+    config.write_text("apiVersion: v1\nkind: Config\n", encoding="utf-8", newline="\n")
+    with HTTPServer(("127.0.0.1", 0), Api) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            connection = ("--kubeconfig", str(config), "--kube-apiserver", f"http://127.0.0.1:{server.server_port}")
+            # The synthetic API serves discovery and object lookups only.
+            yield objects, (*connection, "--dry-run=server", "--disable-openapi-validation")
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+@pytest.mark.parametrize("component", ["postgres", "redis"])
+@pytest.mark.parametrize("mode_args", [(), ("--is-upgrade",)], ids=["install", "upgrade"])
+def test_bundled_install_and_upgrade_detect_an_unmigrated_data_claim(helm_claim_api, component: str, mode_args: tuple[str, ...]) -> None:
+    objects, connection_args = helm_claim_api
+    helm_args = connection_args + mode_args
+    # A 53-character legacy StatefulSet can have a populated claim from an earlier revision.
+    release = "a" * (53 - len(f"-deer-flow-{component}"))
+    namespace = "bundled-data"
+    docs = _render_chart(f"namespace={namespace}", release=release, helm_args=helm_args)
+    workload = next(doc for doc in docs if doc["kind"] == "StatefulSet" and doc["metadata"]["labels"]["app.kubernetes.io/component"] == component)
+    (claim,) = workload["spec"]["volumeClaimTemplates"]
+    claim_prefix = claim["metadata"]["name"]
+    old = f"{claim_prefix}-{release}-deer-flow-{component}-0"
+    new = f"{claim_prefix}-{workload['metadata']['name']}-0"
+    assert old != new
+    api = f"/api/v1/namespaces/{namespace}/persistentvolumeclaims/"
+    objects[api + old] = {"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": {"name": old, "namespace": namespace}}
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        _render_chart(f"namespace={namespace}", release=release, helm_args=helm_args)
+    assert f"{namespace}/{old}" in error.value.stderr
+    assert f"{namespace}/{new}" in error.value.stderr
+
+    objects[api + new] = {"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": {"name": new, "namespace": namespace}}
+    _render_chart(f"namespace={namespace}", release=release, helm_args=helm_args)
+
+
 def _postgres_secrets(documents: list[dict]) -> list[str]:
     return sorted(document["metadata"]["name"] for document in documents if document.get("kind") == "Secret" and document["metadata"]["name"].endswith("-postgres"))
 
@@ -190,6 +313,85 @@ def test_gateway_and_postgres_resolve_the_same_secret(settings: tuple[str, ...],
         # would shadow the operator's.
         assert gateway_ref["name"] == expected
         assert secrets == []
+
+
+# --- Bundled PostgreSQL data directory ---
+
+PG_VOLUME_ROOT = "/var/lib/postgresql/data"
+requires_postgres_docker = pytest.mark.skipif(os.getenv("DEERFLOW_TEST_HELM_POSTGRES") != "1", reason="set DEERFLOW_TEST_HELM_POSTGRES=1 to run the Docker-backed Helm tests")
+
+
+@pytest.mark.parametrize(
+    ("settings", "chart_managed"),
+    [
+        pytest.param(("postgresql.image.repository=mirror.example.com/library/postgres",), True, id="canonical-mirror"),
+        pytest.param(("postgresql.image.repository=mirror.example.com/team/postgres",), False, id="custom-repository"),
+        pytest.param(("postgresql.image.tag=16-trixie", "postgresql.image.useChartDataDirectory=true"), True, id="explicit-opt-in"),
+        pytest.param(("postgresql.image.useChartDataDirectory=false",), False, id="explicit-opt-out"),
+    ],
+)
+def test_postgres_image_data_directory_settings(settings: tuple[str, ...], chart_managed: bool) -> None:
+    postgres = _container(_render_chart(*settings), "postgres")
+    if chart_managed:
+        default = _container(_render_chart(), "postgres")
+        assert postgres["command"] == default["command"]
+        assert _env(postgres)["PGDATA"] == _env(default)["PGDATA"]
+    else:
+        assert "command" not in postgres
+        assert "PGDATA" not in _env(postgres)
+
+
+def _docker(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    result = subprocess.run(["docker", *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
+    if check:
+        assert result.returncode == 0, result.stdout
+    return result
+
+
+def _query_postgres_volume(postgres: dict, data: str, sql: str, *, legacy_entrypoint: bool = False) -> list[str]:
+    mount = _named(postgres["volumeMounts"], "data")["mountPath"]
+    options = ["--network=none", "--user", "999:999", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--mount", f"type=volume,src={data},dst={mount},volume-nocopy"]
+    for env in postgres["env"]:
+        if "value" in env and not (legacy_entrypoint and env["name"] == "PGDATA"):
+            options.extend(["--env", f"{env['name']}={env['value']}"])
+    command = [] if legacy_entrypoint else postgres.get("command", [])
+    if command:
+        options.extend(["--entrypoint", command[0]])
+    server = _docker("run", "-d", *options, "--env", "POSTGRES_PASSWORD=volume-test", postgres["image"], *command[1:]).stdout.strip()
+    try:
+        # TCP becomes available only after the temporary bootstrap server has stopped.
+        query = """
+            until pg_isready -q -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"; do sleep 0.2; done
+            readlink -f "$PGDATA"
+            exec psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"
+        """
+        rows = _docker("exec", server, "sh", "-ec", query, "sh", sql).stdout.splitlines()
+        _docker("stop", server)
+        return rows
+    finally:
+        print(_docker("logs", server, check=False).stdout)
+        _docker("rm", "-fv", server)
+
+
+@requires_postgres_docker
+@pytest.mark.parametrize("legacy_root", [False, True], ids=["new-group-writable-volume", "existing-root-database"])
+def test_postgres_reopens_the_same_database_on_its_volume(legacy_root: bool) -> None:
+    pod = _by_kind(_render_chart(), "StatefulSet", "-postgres")["spec"]["template"]["spec"]
+    security = pod["securityContext"]
+    assert (security["runAsUser"], security["runAsGroup"], security["fsGroup"]) == (999, 999, 999)
+    postgres = _named(pod["containers"], "postgres")
+    owner, mode = ("999:999", "0700") if legacy_root else ("0:0", "0777")
+    directory = PG_VOLUME_ROOT if legacy_root else f"{PG_VOLUME_ROOT}/pgdata"
+    data = _docker("volume", "create").stdout.strip()
+    try:
+        _docker("run", "--rm", "--network=none", "-v", f"{data}:/volume", "--entrypoint", "sh", postgres["image"], "-ec", 'chown "$1" /volume && chmod "$2" /volume', "sh", owner, mode)
+        create = "CREATE TABLE helm_marker (v text); INSERT INTO helm_marker VALUES ('preserved'); SELECT system_identifier FROM pg_control_system()"
+        path, system_id = _query_postgres_volume(postgres, data, create, legacy_entrypoint=legacy_root)
+        assert path == directory
+        query = "SELECT system_identifier, v FROM pg_control_system() CROSS JOIN helm_marker"
+        assert _query_postgres_volume(postgres, data, query) == [directory, f"{system_id}|preserved"]
+    finally:
+        _docker("volume", "rm", data)
 
 
 # --- test_helm_extensions_config_writable ---
@@ -244,6 +446,11 @@ def test_rendered_helm_extensions_config_is_writable_and_seeded(persistence_enab
         assert volumes["home"]["persistentVolumeClaim"]["claimName"].endswith("-home")
     else:
         assert volumes["home"]["emptyDir"] == {}
+
+
+def test_default_workspace_pvc_is_kept_on_uninstall() -> None:
+    pvc = _by_kind(_render_chart(), "PersistentVolumeClaim", "-home")
+    assert pvc["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep"
 
 
 # --- test_helm_image_pull_secrets ---
