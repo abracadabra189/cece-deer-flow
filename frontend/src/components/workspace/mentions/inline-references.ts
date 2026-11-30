@@ -26,6 +26,21 @@ export type ReferenceImagePreviewResolver = (
 
 const pattern =
   /@\[([^\]]*)\]\(ref:(skill|file|attachment|artifact|conversation|extension):([^)]*)\)/g;
+const promptPlaceholderPattern = /\[[^\[\]\r\n]+\]/g;
+
+function appendPromptText(parent: DocumentFragment, text: string) {
+  let end = 0;
+  for (const match of text.matchAll(promptPlaceholderPattern)) {
+    parent.append(document.createTextNode(text.slice(end, match.index)));
+    const placeholder = document.createElement("span");
+    placeholder.className = "cecemate-prompt-placeholder";
+    placeholder.dataset.promptPlaceholder = "true";
+    placeholder.textContent = match[0];
+    parent.append(placeholder);
+    end = match.index + match[0].length;
+  }
+  parent.append(document.createTextNode(text.slice(end)));
+}
 
 export function referenceToken(
   kind: InlineReference["kind"],
@@ -193,6 +208,7 @@ export function renderReferenceEditor(
   resolveImagePreview?: ReferenceImagePreviewResolver,
 ) {
   const references = inlineReferences(text);
+  const placeholderCount = [...text.matchAll(promptPlaceholderPattern)].length;
   const previewUrls = new Map(
     references.map((reference) => [
       `${reference.kind}:${reference.id}`,
@@ -202,7 +218,8 @@ export function renderReferenceEditor(
   const previewKey = JSON.stringify([...previewUrls]);
   if (
     readReferenceEditor(root) === text &&
-    root.dataset.referencePreviewKey === previewKey
+    root.dataset.referencePreviewKey === previewKey &&
+    root.dataset.promptPlaceholderCount === String(placeholderCount)
   ) {
     return;
   }
@@ -210,7 +227,7 @@ export function renderReferenceEditor(
   const fragment = document.createDocumentFragment();
   let end = 0;
   for (const ref of references) {
-    fragment.append(document.createTextNode(text.slice(end, ref.start)));
+    appendPromptText(fragment, text.slice(end, ref.start));
     const token = document.createElement("span");
     token.contentEditable = "false";
     token.dataset.reference = text.slice(ref.start, ref.end);
@@ -323,9 +340,10 @@ export function renderReferenceEditor(
     fragment.append(token);
     end = ref.end;
   }
-  fragment.append(document.createTextNode(text.slice(end)));
+  appendPromptText(fragment, text.slice(end));
   root.replaceChildren(fragment);
   root.dataset.referencePreviewKey = previewKey;
+  root.dataset.promptPlaceholderCount = String(placeholderCount);
   if (caret !== null) focusReferenceAt(root, Math.min(caret, text.length));
 }
 

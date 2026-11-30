@@ -1,6 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { enableSkill, SkillRequestError, uploadSkillArchive } from "./api";
+import {
+  enableSkill,
+  loadFeaturedSkills,
+  SkillRequestError,
+  uploadSkillArchive,
+} from "./api";
 
 import { loadSkills } from ".";
 
@@ -11,6 +16,15 @@ export function useSkills() {
     retry: (count, err) => !(err instanceof SkillRequestError) && count < 3,
   });
   return { skills: data ?? [], isLoading, isFetching, error, refetch };
+}
+
+export function useFeaturedSkills() {
+  const { data, isLoading, error } = useQuery({
+    queryKey: ["skills", "featured"],
+    queryFn: loadFeaturedSkills,
+    retry: (count, err) => !(err instanceof SkillRequestError) && count < 3,
+  });
+  return { featuredSkills: data ?? [], isLoading, error };
 }
 
 export function useEnableSkill() {

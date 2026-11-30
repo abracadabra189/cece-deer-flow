@@ -1608,23 +1608,20 @@ export function InputBox({
       // they join ``additional_kwargs.files`` as completed uploads without a
       // re-upload, and merge with any files uploaded in this send
       // (buildThreadSubmitMessages concatenates the two lists).
-      const artifactFiles: FileInMessage[] = currentReferences
-        .filter((reference) => reference.kind === "artifact")
-        .flatMap((reference) => {
-          const artifact = artifacts.find(
-            (candidate) => candidate.handle === reference.id,
-          );
-          return artifact
-            ? [
-                {
-                  filename: artifact.display_name,
-                  size: 0,
-                  path: artifact.real_ref,
-                  status: "uploaded" as const,
-                },
-              ]
-            : [];
-        });
+      const artifactHandles = new Set([
+        ...currentReferences
+          .filter((reference) => reference.kind === "artifact")
+          .map((reference) => reference.id),
+        ...draftArtifactReferences.map((reference) => reference.id),
+      ]);
+      const artifactFiles: FileInMessage[] = artifacts
+        .filter((artifact) => artifactHandles.has(artifact.handle))
+        .map((artifact) => ({
+          filename: artifact.display_name,
+          size: 0,
+          path: artifact.real_ref,
+          status: "uploaded" as const,
+        }));
       const stagedFiles: FileInMessage[] = [
         ...projectAttachments
           .filter(
@@ -1730,6 +1727,7 @@ export function InputBox({
           }
           sidecar?.clearConversationQuotes(quoteIds);
           setConversationReferences([]);
+          setDraftArtifactReferences([]);
           setProjectAttachments((previous) =>
             previous.filter(
               (attachment) => !sentAttachmentPaths.has(attachment.virtual_path),
@@ -1764,6 +1762,7 @@ export function InputBox({
       artifacts,
       textInput.value,
       conversationReferences,
+      draftArtifactReferences,
       draftKey,
       invalidateDraftSaveTimer,
       onContextChange,
@@ -1814,6 +1813,7 @@ export function InputBox({
             message.files.length ||
             projectAttachments.length ||
             conversationReferences.length ||
+            draftArtifactReferences.length ||
             inlineRefs.length ||
             (sidecar?.conversationQuotes.length ?? 0) ||
             message.text.trimStart().startsWith("/")
@@ -1848,6 +1848,7 @@ export function InputBox({
           message.files.length +
           projectAttachments.length +
           conversationReferences.length +
+          draftArtifactReferences.length +
           inlineRefs.length,
         status,
       });
@@ -1946,6 +1947,7 @@ export function InputBox({
       onPrepareThread,
       projectAttachments.length,
       conversationReferences.length,
+      draftArtifactReferences.length,
       inlineRefs.length,
       sidecar?.conversationQuotes.length,
       status,
@@ -2894,12 +2896,6 @@ export function InputBox({
       const attachmentIds = new Set(
         refs.filter((ref) => ref.kind === "attachment").map((ref) => ref.id),
       );
-      const artifactIds = new Set(
-        refs.filter((ref) => ref.kind === "artifact").map((ref) => ref.id),
-      );
-      setDraftArtifactReferences((previous) =>
-        previous.filter((reference) => artifactIds.has(reference.id)),
-      );
       for (const attachment of attachmentParts) {
         if (!attachmentIds.has(`local:${attachment.id}`)) {
           attachments.remove(attachment.id);
@@ -3713,6 +3709,39 @@ export function InputBox({
             />
           )}
         </div>
+        {homeLayout && draftArtifactReferences.length > 0 && (
+          <div className="cecemate-composer-starter-references">
+            <span className="cecemate-composer-reference-label">参考</span>
+            {draftArtifactReferences.map((reference) => (
+              <span
+                className="cecemate-reference-chip inline-flex items-center"
+                data-removable="true"
+                key={reference.id}
+              >
+                <ComposerAssetIcon
+                  className="cecemate-reference-chip-icon"
+                  name={composerFileIcon(reference.label)}
+                  size={16}
+                />
+                <button
+                  aria-label={`移除${reference.label}`}
+                  className="cecemate-reference-chip-remove"
+                  onClick={() =>
+                    setDraftArtifactReferences((previous) =>
+                      previous.filter((item) => item.id !== reference.id),
+                    )
+                  }
+                  type="button"
+                >
+                  <ComposerAssetIcon name="chip-remove.svg" size={12} />
+                </button>
+                <span className="cecemate-reference-chip-label">
+                  {reference.label}
+                </span>
+              </span>
+            ))}
+          </div>
+        )}
         <ComposerFooter className="cecemate-composer-footer mt-1 flex flex-col gap-1 border-t border-[#f0f3fa] px-0! pt-1.5 pb-0! sm:flex-row sm:flex-nowrap">
           <PromptInputTools className="w-full min-w-0 flex-wrap gap-1.5 sm:w-auto sm:flex-1">
             {homeLayout ? (

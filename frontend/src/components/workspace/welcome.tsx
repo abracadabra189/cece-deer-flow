@@ -2,32 +2,13 @@
 
 import { SparklesIcon } from "lucide-react";
 import Image from "next/image";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useI18n } from "@/core/i18n/hooks";
+import { useFeaturedSkills } from "@/core/skills/hooks";
+import type { FeaturedSkill } from "@/core/skills/type";
 
 const assetRoot = "/images/cecemate-home";
-const examples = [
-  {
-    title: "产业分析一页纸",
-    tag: "一页纸",
-    image: "industry",
-    prompt:
-      "上海半导体产业链全景分析一页纸：\n产业链构成、产业发展水平、头部企业",
-  },
-  {
-    title: "商机清单",
-    tag: "问数",
-    image: "opportunities",
-    prompt: "上海人工智能产业有哪些重点企业？主要分布在哪些园区？",
-  },
-  {
-    title: "企业风险扫描",
-    tag: "报告",
-    image: "risk",
-    prompt: "最近一周新能源产业的企业\n风险监测简报",
-  },
-] as const;
 
 export function Welcome({ skillMode = false }: { skillMode?: boolean }) {
   const { t } = useI18n();
@@ -76,6 +57,7 @@ export function WelcomeExamples({
 }: {
   onStartTask: (prompt: string) => Promise<void>;
 }) {
+  const { featuredSkills, isLoading, error } = useFeaturedSkills();
   const [starting, setStarting] = useState(false);
   async function start(prompt: string) {
     if (starting) return;
@@ -86,29 +68,87 @@ export function WelcomeExamples({
       setStarting(false);
     }
   }
+  if (isLoading || error || featuredSkills.length === 0) return null;
   return (
     <div className="home-examples">
-      {examples.map(({ title, image, tag, prompt }) => (
-        <button
-          type="button"
-          key={image}
+      {featuredSkills.slice(0, 3).map((skill) => (
+        <FeaturedSkillCard
           disabled={starting}
-          onClick={() => void start(prompt)}
-        >
-          <span
-            className="home-card-image"
-            aria-hidden="true"
-            style={{ backgroundImage: `url(${assetRoot}/card-${image}.png)` }}
-          />
-          <div>
-            <strong>
-              {title}
-              <small data-tone={image}>{tag}</small>
-            </strong>
-            <p>{prompt}</p>
-          </div>
-        </button>
+          key={skill.name}
+          onStart={() => void start(skill.prompt)}
+          skill={skill}
+        />
       ))}
     </div>
+  );
+}
+
+function FeaturedSkillCard({
+  disabled,
+  onStart,
+  skill,
+}: {
+  disabled: boolean;
+  onStart: () => void;
+  skill: FeaturedSkill;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const showPreview = () => {
+    if (!skill.hover_video_path) return;
+    setPreviewing(true);
+    void videoRef.current?.play().catch(() => undefined);
+  };
+  const hidePreview = () => {
+    setPreviewing(false);
+    if (!videoRef.current) return;
+    videoRef.current.pause();
+    videoRef.current.currentTime = 0;
+  };
+
+  return (
+    <button
+      disabled={disabled}
+      onClick={onStart}
+      onMouseEnter={showPreview}
+      onMouseLeave={hidePreview}
+      type="button"
+    >
+      <span className="home-card-media" aria-hidden="true">
+        <span
+          className="home-card-static"
+          style={{ backgroundImage: `url(${skill.background_image_path})` }}
+        />
+        {skill.hover_video_path && (
+          <video
+            className="home-card-video"
+            data-visible={previewing ? "true" : undefined}
+            loop
+            muted
+            playsInline
+            preload="auto"
+            ref={videoRef}
+            src={skill.hover_video_path}
+          />
+        )}
+      </span>
+      <div>
+        <strong>
+          <span>{skill.name}</span>
+          {skill.badge_icon_path && (
+            <Image
+              alt=""
+              aria-hidden="true"
+              className="home-card-badge"
+              height={18}
+              src={skill.badge_icon_path}
+              unoptimized
+              width={48}
+            />
+          )}
+        </strong>
+        <p>{skill.description}</p>
+      </div>
+    </button>
   );
 }

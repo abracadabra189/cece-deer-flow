@@ -36,6 +36,17 @@ import { WorkspaceSidebarTrigger } from "../workspace-sidebar-trigger";
 
 const ASSET_ROOT = "/images/cecemate-home";
 
+// TEMP: visual-only fallback for reviewing the reference-case layout. Remove
+// this constant and the fallback at render time after backend data is ready.
+const TEMP_REFERENCE_CASE_MOCK: SkillReferenceCase = {
+  title: "上海半导体产业链一页纸",
+  preview_image_path: `${ASSET_ROOT}/card-industry.png`,
+  artifact_name: "上海半导体产业链一页纸.html",
+  artifact_path: "/mock/上海半导体产业链一页纸.html",
+};
+const TEMP_STARTER_PROMPT_MOCK =
+  "请围绕[上海半导体产业链]开展深度研究，输出产业链结构、发展水平和头部企业分析。";
+
 type CatalogFilter = "all" | SkillCatalogCategory;
 
 const catalogFilters: Array<{
@@ -110,13 +121,19 @@ function ReferenceCase({ reference }: { reference: SkillReferenceCase }) {
         />
         <strong>参考案例</strong>
         {reference.artifact_name && (
-          <span className="cecemate-skill-reference-file">
-            <ComposerAssetIcon
-              name={composerFileIcon(reference.artifact_name)}
-              size={16}
+          <>
+            <span
+              aria-hidden="true"
+              className="cecemate-skill-reference-divider"
             />
-            {reference.artifact_name}
-          </span>
+            <span className="cecemate-skill-reference-file">
+              <ComposerAssetIcon
+                name={composerFileIcon(reference.artifact_name)}
+                size={16}
+              />
+              {reference.artifact_name}
+            </span>
+          </>
         )}
       </div>
       {reference.preview_image_path && (
@@ -171,26 +188,28 @@ export function CeceMateSkillsPage() {
   );
 
   const startSkill = (skill: Skill, prompt?: string | null) => {
-    const artifactReferences: ComposerDraftArtifactReference[] = (
-      skill.starter_references ?? []
-    ).map((reference, index) => ({
-      id: reference.id?.trim() || `skill:${skill.name}:reference:${index + 1}`,
-      label: reference.name,
-      path: reference.path,
-    }));
+    const starterReferences = skill.starter_references?.length
+      ? skill.starter_references
+      : [
+          {
+            id: "temp-reference-case",
+            name: TEMP_REFERENCE_CASE_MOCK.artifact_name!,
+            path: TEMP_REFERENCE_CASE_MOCK.artifact_path!,
+          },
+        ];
+    const artifactReferences: ComposerDraftArtifactReference[] =
+      starterReferences.map((reference, index) => ({
+        id:
+          reference.id?.trim() || `skill:${skill.name}:reference:${index + 1}`,
+        label: reference.name,
+        path: reference.path,
+      }));
     const skillToken = referenceToken(
       "skill",
       skill.name,
       skillDisplayName(skill),
     );
-    const referenceText = artifactReferences.length
-      ? `\n参考 ${artifactReferences
-          .map((reference) =>
-            referenceToken("artifact", reference.id, reference.label),
-          )
-          .join(" ")}`
-      : "";
-    const text = `${skillToken}${prompt?.trim() ? ` ${prompt.trim()}` : ""}${referenceText}`;
+    const text = `${skillToken}${prompt?.trim() ? ` ${prompt.trim()}` : ""}`;
     writeComposerDraft(
       getSessionComposerDraftStorage(),
       buildComposerDraftKey({
@@ -323,13 +342,22 @@ export function CeceMateSkillsPage() {
                 </section>
               )}
 
-              {selected.reference_cases?.[0] && (
-                <ReferenceCase reference={selected.reference_cases[0]} />
-              )}
+              <ReferenceCase
+                reference={
+                  selected.reference_cases?.[0] ?? TEMP_REFERENCE_CASE_MOCK
+                }
+              />
 
               <button
                 className="cecemate-skill-create-same"
-                onClick={() => startSkill(selected, selected.starter_prompt)}
+                onClick={() =>
+                  startSkill(
+                    selected,
+                    selected.reference_cases?.[0]
+                      ? selected.starter_prompt
+                      : TEMP_STARTER_PROMPT_MOCK,
+                  )
+                }
                 type="button"
               >
                 <span

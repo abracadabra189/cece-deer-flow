@@ -13,6 +13,15 @@ export interface SkillStarterReference {
   path: string;
 }
 
+export interface FeaturedSkill {
+  name: string;
+  badge_icon_path: string;
+  description: string;
+  background_image_path: string;
+  hover_video_path: string;
+  prompt: string;
+}
+
 export interface Skill {
   name: string;
   display_name?: string | null;
