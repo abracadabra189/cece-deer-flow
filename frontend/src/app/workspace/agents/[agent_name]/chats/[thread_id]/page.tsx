@@ -731,6 +731,8 @@ export default function AgentChatPage() {
                       agentSkillNames={agent?.skills}
                       agentSkillsLoading={agentSkillsLoading}
                       defaultModelName={agent?.model}
+                      agentReasoning={agent}
+                      inputLocked={hasPendingApproval}
                       knowledgeScopeControl={
                         selectorVisible && knowledgeScope ? (
                           <KnowledgeScopeSelector

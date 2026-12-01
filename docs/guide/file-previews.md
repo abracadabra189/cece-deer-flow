@@ -16,6 +16,10 @@ HTML preview links to sections in the same document (for example, `#summary`)
 scroll within the preview instead of navigating to the authenticated artifact
 directory. This also applies when a base URL is present for relative assets;
 the original downloaded HTML is unchanged.
+For an HTML or SVG artifact, choose **Open in new window** to preview the saved
+file. DeerFlow displays HTML in a sandboxed frame and SVG as an image. Choose
+**Download** to save the original file. The Gateway serves direct links to these
+files as attachments.
 
 Deployments can add binary readers through the optional `artifactPreviews` browser
 contribution; see the [plugin contract](../full-stack-plugins.md#artifact-previews).

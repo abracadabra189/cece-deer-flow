@@ -131,6 +131,7 @@ export function ArtifactFileDetail({
     [filepathFromProps, isWriteFile],
   );
   const filepath = parsedWriteFile?.path ?? filepathFromProps;
+  const filename = getFileName(filepath);
   const { match: pluginPreview, isLoading: pluginPreviewLoading } =
     useArtifactPreviewRenderer(filepath);
   // Keep these local because ChatBox replaces context artifacts with thread state.
@@ -499,7 +500,7 @@ export function ArtifactFileDetail({
         <div className="flex items-center gap-2">
           <ArtifactTitle>
             {isWriteFile ? (
-              <div className="px-2">{getFileName(filepath)}</div>
+              <div className="px-2 wrap-anywhere">{filename}</div>
             ) : (
               <Select
                 value={filepath}
@@ -512,7 +513,10 @@ export function ArtifactFileDetail({
                   }
                 }}
               >
-                <SelectTrigger className="border-none bg-transparent! shadow-none select-none focus:outline-0 active:outline-0">
+                <SelectTrigger
+                  title={filename}
+                  className="max-w-full border-none bg-transparent! shadow-none select-none focus:outline-0 active:outline-0 *:data-[slot=select-value]:block *:data-[slot=select-value]:truncate"
+                >
                   <SelectValue placeholder="Select a file" />
                 </SelectTrigger>
                 <SelectContent className="border-[#dfe6f3] bg-white text-[#26324a] shadow-[0_8px_24px_rgb(20_32_64_/_0.12)] select-none">
@@ -532,10 +536,9 @@ export function ArtifactFileDetail({
             )}
           </ArtifactTitle>
         </div>
-        <div className="flex min-w-0 grow items-center justify-center gap-2">
+        <div className="flex max-w-full flex-wrap items-center gap-2 empty:hidden">
           {artifactViewState.canPreview && (!truncated || isTabular) && (
             <ToggleGroup
-              className="mx-auto"
               type="single"
               variant="outline"
               size="sm"
@@ -578,8 +581,8 @@ export function ArtifactFileDetail({
             </span>
           )}
         </div>
-        <div className="flex items-center gap-2">
-          <ArtifactActions>
+        <div className="ml-auto min-w-0 @lg/artifact:col-start-3">
+          <ArtifactActions className="flex-wrap justify-end">
             {canEdit && !isEditing && (
               <ArtifactAction
                 icon={PencilIcon}
@@ -827,7 +830,7 @@ export function ArtifactFileDetail({
           {!isCodeFile && canPreviewInBrowser && isCeceImage && (
             <div className="cecemate-artifact-image-preview">
               {/* Generated artifact URLs are dynamic and must render at their natural aspect ratio. */}
-              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {}
               <img
                 alt={getFileName(filepath)}
                 src={urlOfArtifact({ filepath, threadId, isMock })}
@@ -852,12 +855,12 @@ export function ArtifactFileDetail({
               src={urlOfArtifact({ filepath, threadId, isMock })}
               // Accessible name for the frame (WCAG frame titles); the PDF
               // branch must not be located by a bare ``iframe:not([title])``.
-              title={getFileName(filepath)}
+              title={filename}
             />
           )}
           {!isCodeFile &&
             !canPreviewInBrowser &&
-            (!ceceMate || pluginPreview || pluginPreviewLoading) && (
+            (!ceceMate || Boolean(pluginPreview) || pluginPreviewLoading) && (
               <PluginArtifactPreview
                 filepath={filepath}
                 threadId={threadId}
