@@ -12,6 +12,11 @@ requests. Unsupported formats offer the original file for download.
 Public Showcase files keep their standalone viewer and download controls available
 without requiring sign-in.
 
+HTML preview links to sections in the same document (for example, `#summary`)
+scroll within the preview instead of navigating to the authenticated artifact
+directory. This also applies when a base URL is present for relative assets;
+the original downloaded HTML is unchanged.
+
 Deployments can add binary readers through the optional `artifactPreviews` browser
 contribution; see the [plugin contract](../full-stack-plugins.md#artifact-previews).
 
