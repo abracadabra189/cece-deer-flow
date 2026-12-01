@@ -2,13 +2,122 @@
 
 import { SparklesIcon } from "lucide-react";
 import Image from "next/image";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useI18n } from "@/core/i18n/hooks";
 import { useFeaturedSkills } from "@/core/skills/hooks";
 import type { FeaturedSkill } from "@/core/skills/type";
+import { cn } from "@/lib/utils";
 
 const assetRoot = "/images/cecemate-home";
+const defaultAvatarAnimationDurationMs = 4042;
+const defaultAvatarAnimationSrc = `${assetRoot}/cecemate-avatar.webp`;
+const smallAvatarAnimationSrc = `${assetRoot}/cecemate-avatar-samll.apng`;
+
+export function CeceMateAvatar({
+  className,
+  variant = "default",
+}: {
+  className?: string;
+  variant?: "default" | "small";
+}) {
+  const [animationBlob, setAnimationBlob] = useState<Blob | null>(null);
+  const [animationUrl, setAnimationUrl] = useState<string | null>(null);
+  const [animationReady, setAnimationReady] = useState(false);
+  const [initialPlayback, setInitialPlayback] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const sourceAnimationUrl =
+    variant === "small" ? smallAvatarAnimationSrc : defaultAvatarAnimationSrc;
+  const animationVisible =
+    animationUrl !== null && (initialPlayback || previewing);
+  const staticVisible = !animationVisible || !animationReady;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+
+    void fetch(sourceAnimationUrl, {
+      cache: "force-cache",
+      signal: controller.signal,
+    })
+      .then((response) => {
+        if (!response.ok) throw new Error("Unable to preload avatar animation");
+        return response.blob();
+      })
+      .then((blob) => {
+        if (!active) return;
+        setAnimationBlob(blob);
+        if (variant === "default") {
+          setAnimationReady(false);
+          setInitialPlayback(true);
+          setAnimationUrl(URL.createObjectURL(blob));
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [sourceAnimationUrl, variant]);
+
+  useEffect(() => {
+    if (!animationUrl?.startsWith("blob:")) return;
+    return () => URL.revokeObjectURL(animationUrl);
+  }, [animationUrl]);
+
+  useEffect(() => {
+    if (variant !== "default" || !initialPlayback || !animationReady) return;
+    const timer = window.setTimeout(
+      () => setInitialPlayback(false),
+      defaultAvatarAnimationDurationMs,
+    );
+    return () => window.clearTimeout(timer);
+  }, [animationReady, initialPlayback, variant]);
+
+  const showPreview = () => {
+    setPreviewing(true);
+    if (!animationBlob || (variant === "default" && initialPlayback)) return;
+    setAnimationReady(false);
+    setAnimationUrl(URL.createObjectURL(animationBlob));
+  };
+  const hidePreview = () => {
+    setPreviewing(false);
+  };
+
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "cecemate-avatar",
+        variant === "small" && "cecemate-avatar-small",
+        className,
+      )}
+      onMouseEnter={showPreview}
+      onMouseLeave={hidePreview}
+    >
+      {staticVisible && <span className="cecemate-avatar-static" />}
+      {animationVisible && animationUrl && (
+        <Image
+          alt=""
+          aria-hidden="true"
+          className="cecemate-avatar-animation"
+          data-visible={animationReady ? "true" : undefined}
+          fill
+          onError={() => {
+            setAnimationReady(false);
+            setInitialPlayback(false);
+            setPreviewing(false);
+          }}
+          onLoad={() => setAnimationReady(true)}
+          sizes={variant === "small" ? "140px" : "120px"}
+          src={animationUrl}
+          unoptimized
+        />
+      )}
+    </span>
+  );
+}
 
 export function Welcome({ skillMode = false }: { skillMode?: boolean }) {
   const { t } = useI18n();
@@ -28,22 +137,15 @@ export function Welcome({ skillMode = false }: { skillMode?: boolean }) {
     );
   return (
     <header className="home-greeting">
-      <span className="home-avatar" aria-hidden="true" />
+      <CeceMateAvatar className="home-avatar" />
       <div>
         <h1 aria-label="Hi, 我是 CeCeMate">
           <Image
-            src={`${assetRoot}/greeting-hi-im.svg`}
+            src={`${assetRoot}/hicecemate.svg`}
             alt=""
             aria-hidden="true"
-            width={129}
-            height={32}
-          />
-          <Image
-            src={`${assetRoot}/greeting-cecemate.svg`}
-            alt=""
-            aria-hidden="true"
-            width={190}
-            height={32}
+            width={380}
+            height={36}
           />
         </h1>
         <p>融合全域产业数据，AI深度解答，生成专业报告，让复杂决策有据可依</p>
@@ -55,7 +157,11 @@ export function Welcome({ skillMode = false }: { skillMode?: boolean }) {
 export function WelcomeExamples({
   onStartTask,
 }: {
-  onStartTask: (prompt: string, skillName: string) => Promise<void>;
+  onStartTask: (
+    prompt: string,
+    skillName: string,
+    displayName: string,
+  ) => void | Promise<void>;
 }) {
   const { featuredSkills, isLoading, error } = useFeaturedSkills();
   const [starting, setStarting] = useState(false);
@@ -63,8 +169,10 @@ export function WelcomeExamples({
     if (starting) return;
     setStarting(true);
     try {
-      await onStartTask(skill.prompt, skill.skill_name);
+      await onStartTask(skill.prompt, skill.skill_name, skill.name);
     } catch {
+      // Keep the cards available when a host callback rejects.
+    } finally {
       setStarting(false);
     }
   }

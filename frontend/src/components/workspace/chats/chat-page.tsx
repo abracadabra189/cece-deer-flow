@@ -14,6 +14,7 @@ import {
   type InputBoxSubmitOptions,
 } from "@/components/workspace/input-box";
 import { KnowledgeScopeSelector } from "@/components/workspace/knowledge-scope-selector";
+import { referenceToken } from "@/components/workspace/mentions/inline-references";
 import {
   MessageList,
   MESSAGE_LIST_DEFAULT_PADDING_BOTTOM,
@@ -28,7 +29,11 @@ import { ThreadRunInputs } from "@/components/workspace/thread-run-inputs";
 import { ThreadTitle } from "@/components/workspace/thread-title";
 import { TodoList } from "@/components/workspace/todo-list";
 import { useActiveGoal } from "@/components/workspace/use-active-goal";
-import { Welcome, WelcomeExamples } from "@/components/workspace/welcome";
+import {
+  CeceMateAvatar,
+  Welcome,
+  WelcomeExamples,
+} from "@/components/workspace/welcome";
 import { WorkspaceSidebarTrigger } from "@/components/workspace/workspace-sidebar-trigger";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { hasPermission, PERMISSIONS } from "@/core/auth/permissions";
@@ -518,14 +523,20 @@ export default function ChatPage() {
       ),
     [thread.messages],
   );
+  const homeSkillDraftSequence = useRef(0);
+  const [homeSkillDraftRequest, setHomeSkillDraftRequest] = useState<{
+    id: number;
+    text: string;
+  } | null>(null);
   const handleWelcomeTask = useCallback(
-    async (prompt: string, skillName: string) => {
-      await handleSubmit(
-        { text: prompt, files: [] },
-        { additionalKwargs: { skill_references: [skillName] } },
-      );
+    (prompt: string, skillName: string, displayName: string) => {
+      const skillToken = referenceToken("skill", skillName, displayName);
+      setHomeSkillDraftRequest({
+        id: ++homeSkillDraftSequence.current,
+        text: `${skillToken}${prompt.trim() ? ` ${prompt.trim()}` : ""}`,
+      });
     },
-    [handleSubmit],
+    [],
   );
   const skillWelcome = searchParams.get("mode") === "skill";
   const showHome = isWelcomeMode && !hasGoal && !hasTodos && !skillWelcome;
@@ -716,13 +727,14 @@ export default function ChatPage() {
                         canCancel={canStopStreaming}
                       />
                       {!isWelcomeMode && (
-                        <span
-                          aria-hidden="true"
+                        <CeceMateAvatar
                           className="cecemate-chat-composer-avatar"
+                          variant="small"
                         />
                       )}
                       <InputBox
                         className="w-full"
+                        draftRequest={homeSkillDraftRequest}
                         homeLayout
                         isWelcomeMode={isWelcomeMode}
                         threadId={threadId}
