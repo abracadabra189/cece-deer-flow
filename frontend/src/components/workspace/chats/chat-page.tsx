@@ -28,7 +28,11 @@ import { ThreadRunInputs } from "@/components/workspace/thread-run-inputs";
 import { ThreadTitle } from "@/components/workspace/thread-title";
 import { TodoList } from "@/components/workspace/todo-list";
 import { useActiveGoal } from "@/components/workspace/use-active-goal";
-import { Welcome, WelcomeExamples } from "@/components/workspace/welcome";
+import {
+  CeceMateAvatar,
+  Welcome,
+  WelcomeExamples,
+} from "@/components/workspace/welcome";
 import { WorkspaceSidebarTrigger } from "@/components/workspace/workspace-sidebar-trigger";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { hasPermission, PERMISSIONS } from "@/core/auth/permissions";
@@ -713,9 +717,9 @@ export default function ChatPage() {
                         canCancel={canStopStreaming}
                       />
                       {!isWelcomeMode && (
-                        <span
-                          aria-hidden="true"
+                        <CeceMateAvatar
                           className="cecemate-chat-composer-avatar"
+                          variant="small"
                         />
                       )}
                       <InputBox

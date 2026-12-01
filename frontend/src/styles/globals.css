@@ -1116,19 +1116,58 @@ body:has(.cecemate-theme) {
   width: 100%;
 }
 .home-greeting {
+  position: relative;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  align-items: flex-start;
+  justify-content: flex-start;
   gap: 20px;
-  min-height: 146px;
+  width: min(573px, 100%);
+  height: 205px;
+  padding-top: 8px;
+  padding-left: 6.5px;
+  flex: none;
   color: #394354;
+  background: center top 32px / 560px 205px no-repeat
+    url("/images/cecemate-home/home-bg.png");
 }
 .home-avatar {
   width: 120px;
-  height: 146px;
+  height: 160px;
   flex: none;
-  background: center / contain no-repeat
+}
+.cecemate-avatar {
+  position: relative;
+  display: block;
+}
+.cecemate-avatar-static,
+.cecemate-avatar-animation {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.cecemate-avatar-static {
+  background: center bottom / contain no-repeat
     url("/images/cecemate-home/cecemate-avatar.png");
+}
+.cecemate-avatar-small .cecemate-avatar-static {
+  background-image: url("/images/cecemate-home/cecemate-avatar-small.png");
+}
+.cecemate-avatar-animation {
+  object-fit: cover;
+  object-position: center bottom;
+  opacity: 0;
+  pointer-events: none;
+}
+.cecemate-avatar-animation[data-visible="true"] {
+  opacity: 1;
+}
+.home-avatar .cecemate-avatar-static {
+  background-position: center;
+}
+.home-avatar .cecemate-avatar-animation {
+  object-position: center;
 }
 .home-greeting h1 {
   display: flex;
@@ -1145,10 +1184,14 @@ body:has(.cecemate-theme) {
   font-style: normal;
   font-weight: 400;
   line-height: 22px;
+  white-space: nowrap;
+}
+.home-greeting > div {
+  transform: translateY(51px);
 }
 .cece-home .home-input-wrap {
   width: 100%;
-  margin: 30px 0 38px;
+  margin: -45px 0 30px;
   padding: 0;
 }
 .cece-ui .cecemate-composer {
@@ -1318,19 +1361,29 @@ body:has(.cecemate-theme) {
     padding: 54px 12px 24px;
   }
   .home-greeting {
+    align-items: center;
+    justify-content: center;
     flex-direction: column;
     gap: 6px;
+    padding: 0;
     text-align: center;
+    background-position: center;
+    background-size: contain;
   }
   .home-avatar {
     height: 80px;
-    width: 66px;
+    width: 60px;
+    transform: translateY(4px);
   }
   .home-greeting p {
     font-size: 12px;
+    white-space: normal;
+  }
+  .home-greeting > div {
+    transform: none;
   }
   .cece-home .home-input-wrap {
-    margin: 20px 0;
+    margin: -12px 0 20px;
   }
   .home-examples {
     grid-template-columns: 1fr;
@@ -1352,9 +1405,6 @@ body:has(.cecemate-theme) {
 .home-nav,
 .cece-home {
   font-family: Arial, "Microsoft YaHei", sans-serif;
-}
-.home-greeting > div {
-  transform: translateY(5px);
 }
 .home-nav [data-sidebar="menu-button"] {
   padding-right: 20px;
@@ -2416,13 +2466,10 @@ body:has(.cecemate-theme) {
 .cecemate-chat-composer-avatar {
   position: absolute;
   z-index: 0;
-  top: -64px;
-  right: 24px;
-  width: 64px;
-  height: 78px;
-  pointer-events: none;
-  background: center bottom / contain no-repeat
-    url("/images/cecemate-home/cecemate-avatar.png");
+  top: -70px;
+  right: 0;
+  width: 140px;
+  height: 70px;
 }
 
 /* CeCeMate page scrollbars. */
