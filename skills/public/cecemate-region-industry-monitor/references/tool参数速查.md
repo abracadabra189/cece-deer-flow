@@ -26,7 +26,7 @@
 | `get_industry_detail` | ⚪ | 可选，空＝全国 | `industry_code`、`industry_type` | 产业简介、企业数、产业链路径 |
 | `get_industry_evaluation` | ⚪ | **必填** | `year` 不传取最新 | 六维评分、优势指标、短板指标 |
 | `get_industry_company_portrait` | ⚪ | 可选 | `park_top_n`（默认 10，上限 50）、`scale_months`（默认 12，上限 24） | 五组分布、区域分布、园区分布、存量与增量趋势、`coverage_note` |
-| `get_industry_chain_tree` | ⚪ | 可选 | `root_code`、`industry_type` | 产业链树 |
+| `get_industry_chain_tree` | 🟢 | 产业树 | `root_code` 必填，`industry_type`、`region_code` 可选 | 嵌套产业树及业务节点编码 |
 | `get_industry_innovation` | 🟢 | 可选 | — | 专利/软著/商标/著作权总量与新增、专利类型分布、年份 |
 | `get_industry_listed_financial` | ⚪ | 可选 | — | 上市企业财务趋势（年/季）、口径说明 |
 | `get_industry_score_region_contrast` | ⚪ | **必填（锚点）** | `contrast_type`、`contrast_range`、`focus_region_codes`（≤10）、`top_n`（默认 10，上限 50）、`dimensions`（默认六维） | 地区对比榜 |
