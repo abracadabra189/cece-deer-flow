@@ -694,19 +694,15 @@ body:has(.cecemate-theme) {
   font-size: 16px;
   font-weight: 500;
 }
-.home-nav-icon-shell,
-.home-nav-icon {
+.home-nav-icon-shell {
   display: block;
   width: 16px;
   height: 16px;
   flex: none;
 }
-.home-nav-icon {
-  background-color: currentColor;
-  mask-position: center;
-  mask-repeat: no-repeat;
-  mask-size: contain;
-  transition: background-color 150ms ease;
+.home-new-task .home-nav-icon-shell {
+  width: 20px;
+  height: 20px;
 }
 .home-nav[data-expanded="false"] .home-nav-link {
   justify-content: center;
