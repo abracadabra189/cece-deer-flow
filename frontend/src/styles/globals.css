@@ -1278,9 +1278,10 @@ body:has(.cecemate-theme) {
   min-width: 0;
   padding: 6px;
   min-height: 250px;
-  border: 1px solid #dae4ed;
-  border-radius: 18px;
-  background: white;
+  border: 1px solid var(--color-gray-grey-400, #e0e6eb);
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 10px 24px 0 rgba(25, 47, 72, 0.08);
   text-align: left;
 }
 .home-examples button:hover {
