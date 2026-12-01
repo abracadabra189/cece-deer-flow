@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { type MouseEvent } from "react";
 
 import { SidebarContent, useSidebar } from "@/components/ui/sidebar";
 import {
@@ -15,12 +16,25 @@ import { useSettingsDialog } from "../settings";
 import { useWorkspaceSidebarExpanded } from "../workspace-sidebar-frame";
 
 const assets = "/images/cecemate-home/";
+const mcpNavigationMessage = {
+  source: "cecemate",
+  type: "cecemate:navigate",
+  target: "mcp-service",
+  path: "/workspace/mcp",
+} as const;
+
 export function HomeNavigation() {
   const expanded = useWorkspaceSidebarExpanded();
   const { openSettings } = useSettingsDialog();
   const { isMobile, setOpenMobile } = useSidebar();
   const closeDrawer = () => {
     if (isMobile) setOpenMobile(false);
+  };
+  const handleMcpNavigation = (event: MouseEvent<HTMLAnchorElement>) => {
+    closeDrawer();
+    if (window.parent === window) return;
+    event.preventDefault();
+    window.parent.postMessage(mcpNavigationMessage, "*");
   };
   return (
     <nav className="home-nav" data-expanded={expanded} aria-label="任务导航">
@@ -55,7 +69,11 @@ export function HomeNavigation() {
             className="home-nav-link"
             href={path}
             aria-label={label}
-            onClick={closeDrawer}
+            onClick={
+              path === mcpNavigationMessage.path
+                ? handleMcpNavigation
+                : closeDrawer
+            }
           >
             <span aria-hidden="true" className="home-nav-icon-shell">
               <span
