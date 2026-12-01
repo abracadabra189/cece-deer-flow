@@ -2,15 +2,15 @@
 name: cecemate-early-stage-project-weekly
 catalog_category: business_scenario
 reference_cases: []
-starter_prompt: 请生成最近一周早期科技项目投资周报，整理融资事件、重点项目与待核实信息。
+starter_prompt: 跟踪[全国][科技赛道]的早期项目融资，重点关注：①本周融资事件；②深度探索重点项目；③热点赛道信号；HTML一页纸形态输出
 starter_references: []
-display_description: display_description_cecemate-early-stage-project-weekly_ABC
+display_description: 监测全国科技领域早期项目,追踪早期融资与热点信号,汇总国内融资动态
 example_queries:
-  - "请生成早期科技项目投资周报，监测国内科技领域早期项目，追踪早期融资与热点信号，汇总融资动态。"
-  - cecemate-early-stage-project-weekly_query2
-  - cecemate-early-stage-project-weekly_query3
+  - "帮我生成一份一级市场早期项目融资看板"
+  - "本周科技赛道天使轮融资监测"
+  - "帮我做个近一个月早期项目融资盘点"
 icon_path: /images/skills/early-stage-project-weekly.svg
-display_name: 早期项目投资周报
+display_name: 早期科技项目投资周报
 description: 当用户需要生成天使轮、Pre-A、A 或 A+ 轮融资的早期科技项目投资周报、早期融资盘点或一级市场早期项目监测报告时使用。
 ---
 
