@@ -456,7 +456,7 @@ def test_docx_without_toc_removes_template_toc_page(tmp_path: Path) -> None:
     assert "TOC \\o" not in document
 
 
-def test_docx_h1_adds_page_break(tmp_path: Path) -> None:
+def test_docx_summary_is_unnumbered_and_body_chapters_flow(tmp_path: Path) -> None:
     pytest.importorskip("docx")
     from docx import Document
     from docx.oxml.ns import qn
@@ -484,7 +484,12 @@ def test_docx_h1_adds_page_break(tmp_path: Path) -> None:
 
     document = Document(out / "分页测试.docx")
     page_breaks = sum(1 for paragraph in document.paragraphs if any(br.attrib.get(qn("w:type")) == "page" for br in paragraph._p.findall(f".//{qn('w:br')}")))
-    assert page_breaks >= 2
+    assert page_breaks == 0
+    assert len(document.sections) == 3
+    assert not document.sections[1].footer.paragraphs[0].text
+    assert document.sections[1]._sectPr.find(qn("w:pgNumType")) is None
+    assert document.sections[2]._sectPr.find(qn("w:pgNumType")).get(qn("w:start")) == "1"
+    assert next(p for p in document.paragraphs if p.text == "摘要").style.name == "TOC Heading"
 
 
 def test_docx_unnumbered_heading_does_not_consume_chapter_number(tmp_path: Path) -> None:
@@ -536,9 +541,10 @@ def test_docx_renderer_round_trip(tmp_path: Path) -> None:
     assert check.returncode == 0, check.stderr
 
 
-def test_docx_toc_uses_static_entries(tmp_path: Path) -> None:
+def test_docx_toc_is_updated_before_delivery(tmp_path: Path) -> None:
     pytest.importorskip("docx")
     payload = _content_payload()
+    payload["meta"]["title"] = "目录分页验证"
     payload["blocks"].insert(0, {"type": "toc", "title": "目录"})
     content = tmp_path / "content.json"
     content.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -546,11 +552,12 @@ def test_docx_toc_uses_static_entries(tmp_path: Path) -> None:
 
     result = _run(SKILL / "scripts" / "render_docx.py", content, "--out", out)
     assert result.returncode == 0, result.stderr
-    with zipfile.ZipFile(out / "行业洞察人工智能企业风险研究报告.docx") as archive:
+    with zipfile.ZipFile(out / f"{payload['meta']['title']}.docx") as archive:
         document = archive.read("word/document.xml").decode("utf-8")
         settings = archive.read("word/settings.xml").decode("utf-8")
-    assert "PAGEREF" in document
-    assert "TOC \\o" not in document
+    assert "TOC" in document
+    assert "TOC " not in document.split("</w:sectPr>", 1)[0]
+    assert "_Toc" in document
     assert "右键更新目录" not in document
     assert "updateFields" in settings
 

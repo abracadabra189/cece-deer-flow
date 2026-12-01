@@ -6,7 +6,7 @@ starter_prompt: 请生成最近一周早期科技项目投资周报，整理融�
 starter_references: []
 display_description: display_description_cecemate-early-stage-project-weekly_ABC
 example_queries:
-  - cecemate-early-stage-project-weekly_query1
+  - "请生成早期科技项目投资周报，监测国内科技领域早期项目，追踪早期融资与热点信号，汇总融资动态。"
   - cecemate-early-stage-project-weekly_query2
   - cecemate-early-stage-project-weekly_query3
 icon_path: /images/skills/early-stage-project-weekly.svg
@@ -20,7 +20,8 @@ description: 当用户需要生成天使轮、Pre-A、A 或 A+ 轮融资的早�
 
 ## 数据与事实边界
 
-- 业务事实仅来自当前会话可用的 CeCe MCP：NER、PEVC、enterprise、person。
+- 融资事件主数据优先使用当前会话可用的 CeCe MCP，主体识别、企业和人物核验也优先 MCP。通用行业资讯与快讯、MCP 缺少的补充字段可按 cece-hydc-data 技能使用 HYDC，并记录来源、时间及口径；不重复查询 MCP 已满足的事实。
+- HYDC 补充材料不能混入主融资事件集合参与笔数或金额统计。MCP 空结果先核对条件，不自动切换来源；主检索与分页失败仍遵循下方中止规则。
 - 每次首次使用某个 MCP 服务时，先阅读模型可见的工具描述，确认工具名、必填参数、分页规则和返回字段；`references/mcp-playbook.md` 是调用意图与历史映射，不替代实时契约。
 - 不把未披露金额显示为零，不猜测投资方、创始人、实控人或持股比例。
 - 正文不出现 MCP、工具名、接口参数、内部字段名或取数过程。

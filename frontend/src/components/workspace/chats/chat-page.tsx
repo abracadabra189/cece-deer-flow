@@ -523,8 +523,11 @@ export default function ChatPage() {
     [thread.messages],
   );
   const handleWelcomeTask = useCallback(
-    async (prompt: string) => {
-      await handleSubmit({ text: prompt, files: [] });
+    async (prompt: string, skillName: string) => {
+      await handleSubmit(
+        { text: prompt, files: [] },
+        { additionalKwargs: { skill_references: [skillName] } },
+      );
     },
     [handleSubmit],
   );

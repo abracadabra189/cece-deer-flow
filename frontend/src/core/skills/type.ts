@@ -15,6 +15,7 @@ export interface SkillStarterReference {
 
 export interface FeaturedSkill {
   name: string;
+  skill_name: string;
   badge_icon_path: string;
   description: string;
   background_image_path: string;

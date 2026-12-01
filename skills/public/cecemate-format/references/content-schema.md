@@ -27,8 +27,12 @@ DOCX / PDF 渲染器只接受这一份结构化输入。HTML 遵循网页规范�
 `meta.title` 和 `meta.date` 必填。`numbering` 取 `chapter`（默认）、`article`
 或 `none`；`article` 用于合同类“第一条”编号。
 
-`meta.chapter_page_break` 默认 `true`：DOCX 每个一级标题前分页；设为 `false`
-可连续排版。
+`meta.chapter_page_break` 默认 `false`，正文各章连续排版。显式设为 `true` 可恢复每章分页。
+摘要标题使用 `{"type":"heading","level":1,"text":"摘要","region":"summary"}`，
+正文首标题使用 `region: "body"`。摘要子标题用二级或三级标题。
+旧输入兼容一级“摘要”“执行摘要”“内容摘要”“报告摘要”，下一个一级标题开始正文。
+封面独立一页，目录与摘要各自新起一页且可自然延续多页，均不显示页码。
+正文从新页开始，页码重置为 1。摘要标题不进入目录，也不占正文编号。
 
 目录是**可选**的：内容里给 `toc` 才生成。没有 `toc` 时，DOCX 模板里的目录页
 会被整页删除，不会留下空白页。
@@ -111,7 +115,8 @@ DOCX / PDF 渲染器只接受这一份结构化输入。HTML 遵循网页规范�
 { "type": "toc", "title": "目录" }
 ```
 
-根据所有 `numbered` 标题生成目录。DOCX 使用静态条目 + `PAGEREF` 页码域，
+DOCX 根据正文一至三级标题生成自动目录并在交付前更新真实页码，摘要不入目录。
+需要 LibreOffice 和 UNO Python，缺少依赖时明确失败，不能交付占位页码。
 content 里的 `toc` 只作为开关；Web 生成锚点链接，PDF 生成静态页码。
 建议把 `toc` 放在 Web/PDF 正文最前面；如前面还有摘要，摘要页也会计入页码。
 
@@ -121,7 +126,7 @@ content 里的 `toc` 只作为开关；Web 生成锚点链接，PDF 生成静态
 { "type": "page_break" }
 ```
 
-用于封面之后、摘要之后、目录之后三处允许的强制分页。
+用于明确要求的强制分页。目录、摘要、正文边界由渲染器处理，无需额外插入。
 
 ### callout
 

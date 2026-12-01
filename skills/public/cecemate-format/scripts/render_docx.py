@@ -13,16 +13,20 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+from copy import deepcopy
 from pathlib import Path
 
 from docx import Document
 from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
-from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, Twips
+from docx.section import Section
 from naming import output_stem
 from numbering import Numbering
+from update_docx_fields import update_fields
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIR.parent
@@ -73,15 +77,14 @@ class DocxRenderer:
         self.docx_path = out_dir / f"{stem}.docx"
         self.figures_dir = out_dir / "figures"
         self.figures_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(template, self.docx_path)
-        self.doc = Document(self.docx_path)
+        self.doc = Document(template)
         self._anchor = None
         self._figure_index = 0
         self._numbering = Numbering()
         self._include_toc = False
         self._body_has_content = False
-        self._chapter_page_break = True
-        self._toc_items: list[tuple[int, str, str]] = []
+        self._chapter_page_break = False
+        self._in_summary = False
         self._heading_index = 0
 
     def _find_anchor(self):
@@ -110,44 +113,46 @@ class DocxRenderer:
             raise RuntimeError("anchor 未初始化")
         self._anchor.addprevious(element)
 
-    @staticmethod
-    def _add_pageref(paragraph, bookmark: str) -> None:
-        begin = OxmlElement("w:fldChar")
-        begin.set(qn("w:fldCharType"), "begin")
-        begin.set(qn("w:dirty"), "true")
-        paragraph.add_run()._r.append(begin)
-
-        instr = OxmlElement("w:instrText")
-        instr.set(qn("xml:space"), "preserve")
-        instr.text = f" PAGEREF {bookmark} \\h "
-        paragraph.add_run()._r.append(instr)
-
-        separate = OxmlElement("w:fldChar")
-        separate.set(qn("w:fldCharType"), "separate")
-        paragraph.add_run()._r.append(separate)
-
-        text = OxmlElement("w:t")
-        text.text = "—"
-        paragraph.add_run()._r.append(text)
-
-        end = OxmlElement("w:fldChar")
-        end.set(qn("w:fldCharType"), "end")
-        paragraph.add_run()._r.append(end)
-
-    def _add_static_toc(self) -> None:
-        title = next((p for p in self.doc.paragraphs if p.style.name == "TOC Heading"), None)
+    def _add_toc(self) -> None:
+        title = next(
+            (p for p in self.doc.paragraphs if p.style.name == "TOC Heading"), None
+        )
         if title is None:
             return
-        cursor = title._p
-        for level, text, bookmark in self._toc_items:
-            paragraph = self.doc.add_paragraph(style="TOC Entry")
-            cursor.addnext(paragraph._p)
-            cursor = paragraph._p
-            paragraph.paragraph_format.left_indent = Cm(0.6 * (level - 1))
-            paragraph.paragraph_format.tab_stops.add_tab_stop(Cm(17.18), WD_TAB_ALIGNMENT.RIGHT)
-            paragraph.add_run(text)
-            paragraph.add_run("\t")
-            self._add_pageref(paragraph, bookmark)
+        paragraph = self.doc.add_paragraph(style="TOC Entry")
+        title._p.addnext(paragraph._p)
+        for kind in ("begin", "separate", "end"):
+            field = OxmlElement("w:fldChar")
+            field.set(qn("w:fldCharType"), kind)
+            paragraph.add_run()._r.append(field)
+            if kind == "begin":
+                instruction = OxmlElement("w:instrText")
+                instruction.set(qn("xml:space"), "preserve")
+                instruction.text = ' TOC \\o "1-3" \\h \\z '
+                paragraph.add_run()._r.append(instruction)
+
+    def _start_numbered_body(self) -> None:
+        """End unnumbered front matter and restart the body at page one."""
+        previous = self._anchor.getprevious()
+        if (
+            previous is not None
+            and previous.tag == qn("w:p")
+            and not "".join(previous.itertext()).strip()
+        ):
+            if previous.findall(f".//{qn('w:br')}"):
+                previous.getparent().remove(previous)
+        section_break = self.doc.add_paragraph()
+        self._insert_before_anchor(section_break._p)
+        preliminary = deepcopy(self.doc.sections[-1]._sectPr)
+        for reference in list(preliminary.findall(qn("w:footerReference"))):
+            preliminary.remove(reference)
+        section_break._p.get_or_add_pPr().append(preliminary)
+        section = Section(preliminary, self.doc._part)
+        section.footer.is_linked_to_previous = False
+        for paragraph in section.footer.paragraphs:
+            paragraph.clear()
+        for node in list(preliminary.findall(qn("w:pgNumType"))):
+            preliminary.remove(node)
 
     def _add_paragraph(self, text: str, style: str) -> None:
         paragraph = self.doc.add_paragraph(style=style)
@@ -159,6 +164,7 @@ class DocxRenderer:
             self._add_inline(paragraph, chunk)
 
     def _add_inline(self, paragraph, text: str) -> None:
+        paragraph.paragraph_format.widow_control = True
         position = 0
         for match in re.finditer(r"\*\*(.+?)\*\*", text):
             if match.start() > position:
@@ -172,11 +178,21 @@ class DocxRenderer:
     def _add_heading(self, level: int, text: str, numbered: bool = True) -> None:
         if level not in (1, 2, 3):
             raise ValueError("heading.level 只能是 1/2/3")
-        if level == 1 and self._chapter_page_break and self._body_has_content:
+        if (
+            level == 1
+            and self._chapter_page_break
+            and self._body_has_content
+            and not self._in_summary
+        ):
             self._add_page_break()
-        paragraph = self.doc.add_paragraph(style=f"Heading {level}")
+        paragraph = self.doc.add_paragraph(
+            style="TOC Heading" if self._in_summary else f"Heading {level}"
+        )
         self._insert_before_anchor(paragraph._p)
-        prefix = self._numbering.prefix(level) if numbered else ""
+        paragraph.paragraph_format.keep_with_next = True
+        prefix = (
+            self._numbering.prefix(level) if numbered and not self._in_summary else ""
+        )
         paragraph.add_run(prefix + text)
         self._heading_index += 1
         if self._include_toc:
@@ -192,7 +208,11 @@ class DocxRenderer:
 
     def _add_data_note(self, block: dict) -> None:
         lines = []
-        for key, label in (("source", "来源"), ("scope", "口径"), ("period", "时间范围")):
+        for key, label in (
+            ("source", "来源"),
+            ("scope", "口径"),
+            ("period", "时间范围"),
+        ):
             if block.get(key):
                 lines.append(f"{label}：{block[key]}")
         limitations = block.get("limitations") or []
@@ -360,7 +380,11 @@ class DocxRenderer:
             self._set_cell_shading(cell, "FBFBFC")
             paragraph = cell.paragraphs[0]
             paragraph.style = self.doc.styles["Table Header"]
-            paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT if column.get("align") == "right" else WD_ALIGN_PARAGRAPH.LEFT
+            paragraph.alignment = (
+                WD_ALIGN_PARAGRAPH.RIGHT
+                if column.get("align") == "right"
+                else WD_ALIGN_PARAGRAPH.LEFT
+            )
             paragraph.add_run(_esc_text(column.get("label", "")))
         self._set_row_flags(table.rows[0], header=True)
 
@@ -373,7 +397,11 @@ class DocxRenderer:
                 cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
                 paragraph = cell.paragraphs[0]
                 paragraph.style = self.doc.styles["Table Text"]
-                paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT if column.get("align") == "right" else WD_ALIGN_PARAGRAPH.LEFT
+                paragraph.alignment = (
+                    WD_ALIGN_PARAGRAPH.RIGHT
+                    if column.get("align") == "right"
+                    else WD_ALIGN_PARAGRAPH.LEFT
+                )
                 paragraph.add_run(_esc_text(value))
 
         source_paragraph = self.doc.add_paragraph(source, style="Source")
@@ -431,7 +459,10 @@ class DocxRenderer:
             image_path = self._svg_to_png(path)
         elif path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
             self._figure_index += 1
-            image_path = self.figures_dir / f"figure-{self._figure_index:02d}{path.suffix.lower()}"
+            image_path = (
+                self.figures_dir
+                / f"figure-{self._figure_index:02d}{path.suffix.lower()}"
+            )
             shutil.copyfile(path, image_path)
         else:
             raise ValueError(f"不支持的图形格式：{path.suffix}")
@@ -439,12 +470,17 @@ class DocxRenderer:
         natural_width = self._natural_width_cm(path)
         requested_width = float(block.get("width_cm") or natural_width)
         width_cm = min(requested_width, natural_width, 17.18)
+        from PIL import Image
+
+        with Image.open(image_path) as image:
+            width_cm = min(width_cm, 20.0 * image.width / image.height)
         paragraph = self.doc.add_paragraph()
         self._insert_before_anchor(paragraph._p)
         paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
         paragraph.paragraph_format.line_spacing = 1.0
         paragraph.paragraph_format.space_before = Pt(6)
         paragraph.paragraph_format.space_after = Pt(6)
+        paragraph.paragraph_format.keep_with_next = True
         paragraph.add_run().add_picture(str(image_path), width=Cm(width_cm))
 
         caption_paragraph = self.doc.add_paragraph(caption, style="Caption")
@@ -460,23 +496,11 @@ class DocxRenderer:
             raise ValueError("meta.date 必填")
         blocks = content.get("blocks") or []
         self._include_toc = any(block.get("type") == "toc" for block in blocks)
-        self._chapter_page_break = bool(meta.get("chapter_page_break", True))
+        self._chapter_page_break = bool(meta.get("chapter_page_break", False))
         mode = str(meta.get("numbering") or "chapter")
-        preview = Numbering(mode)
-        self._toc_items = []
-        heading_index = 0
-        for block in blocks:
-            if block.get("type") != "heading":
-                continue
-            heading_index += 1
-            level = int(block.get("level", 1))
-            text = str(block.get("text", ""))
-            if block.get("numbered", True):
-                text = preview.prefix(level) + text
-            self._toc_items.append((level, text, f"_TocCece{heading_index}"))
         self._find_anchor()
         if self._include_toc:
-            self._add_static_toc()
+            self._add_toc()
         self._numbering = Numbering(mode)
         title = str(meta["title"])
         _replace_placeholders(
@@ -491,17 +515,45 @@ class DocxRenderer:
             },
         )
 
+        body_started = False
         for block in blocks:
             kind = block.get("type")
+            if kind == "toc":
+                continue
+            if kind == "heading":
+                region = block.get("region")
+                if region not in (None, "summary", "body"):
+                    raise ValueError("heading.region 只能是 summary 或 body")
+                summary_title = str(block.get("text", "")).strip() in {
+                    "摘要",
+                    "执行摘要",
+                    "内容摘要",
+                    "报告摘要",
+                }
+                if not body_started and (
+                    region == "summary" or (region is None and summary_title)
+                ):
+                    self._in_summary = True
+                elif region == "body" or (
+                    self._in_summary and int(block.get("level", 1)) == 1
+                ):
+                    self._in_summary = False
+            if not self._in_summary and not body_started:
+                if self._include_toc or any(
+                    b.get("region") == "summary"
+                    or str(b.get("text", "")).strip()
+                    in {"摘要", "执行摘要", "内容摘要", "报告摘要"}
+                    for b in blocks
+                ):
+                    self._start_numbered_body()
+                body_started = True
+                self._body_has_content = False
             if kind == "heading":
                 self._add_heading(
                     int(block.get("level", 1)),
                     str(block.get("text", "")),
                     bool(block.get("numbered", True)),
                 )
-            elif kind == "toc":
-                # 静态目录已按模板 TOC 标题位置插入，内容里的 toc 只作为开关。
-                pass
             elif kind == "paragraph":
                 self._add_paragraph(str(block.get("text", "")), "Body Text")
             elif kind == "list":
@@ -521,7 +573,14 @@ class DocxRenderer:
             if kind not in {"page_break", "toc"}:
                 self._body_has_content = True
 
-        self.doc.save(self.docx_path)
+        if self._include_toc:
+            with tempfile.TemporaryDirectory(prefix=".docx-layout-", dir=self.out_dir) as directory:
+                staged = Path(directory) / self.docx_path.name
+                self.doc.save(staged)
+                update_fields(staged)
+                staged.replace(self.docx_path)
+        else:
+            self.doc.save(self.docx_path)
         return self.docx_path
 
 
@@ -540,7 +599,7 @@ def main() -> int:
         stem = output_stem(content.get("meta") or {})
         renderer = DocxRenderer(args.content, args.out, config, args.template, stem)
         document = renderer.render(content)
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         print(f"DOCX 渲染失败：{exc}", file=sys.stderr)
         return 1
 
@@ -549,6 +608,7 @@ def main() -> int:
             [sys.executable, str(SCRIPT_DIR / "check_doc_required.py"), str(document)],
             text=True,
             capture_output=True,
+            encoding="utf-8",
             check=False,
         )
         if result.returncode != 0:

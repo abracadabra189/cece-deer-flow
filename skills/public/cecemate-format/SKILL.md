@@ -27,6 +27,9 @@ description: 当用户需要交付 CeCeMate 风格的 HTML、DOCX 或 PDF 报告
    - 视觉以信息层级为先：数据页可突出表格与静态 SVG，洞察页可突出结论与关键发现；
      同一页面不要堆叠所有模块；
    - HTML 可使用内联 CSS/JS 和静态 SVG，不强制使用 ECharts 或任何图表库；
+   - 使用报告蓝白灰、细蓝竖线、浅蓝标签、小圆角和紧凑数据层级，
+     按需参考 [报告组件示例](references/html-report-patterns.md)；
+   - 屏幕宽度响应式适配，正文保持舒适行宽，宽表格和图表可展开，打印按 A4 排版；
    - 生成后必须运行 `check_web_required.py`。该脚本只硬校验 Logo 和免责声明，
      不把视觉规则变成机械失败条件。
 3. HTML 输出到 `/mnt/user-data/outputs/<名称>.html`。使用内联 base64 Logo 时，先在
@@ -42,7 +45,7 @@ description: 当用户需要交付 CeCeMate 风格的 HTML、DOCX 或 PDF 报告
        └── chart-02.svg
    ```
 
-5. 图形只提供 SVG / PNG 文件，不要使用 Mermaid 或外部图表库。
+5. DOCX/PDF 图形提供 SVG / PNG 文件。HTML 图形按网页规范选择静态图形或离线可用的交互实现。
 6. **默认只生成 DOCX，绝不默认三件套。** 用户明确要 HTML/PDF 才加格式；
    不要同时调用三个 renderer。
 
@@ -61,7 +64,7 @@ description: 当用户需要交付 CeCeMate 风格的 HTML、DOCX 或 PDF 报告
 
    HTML 不经过 `render.py`，按本技能的网页规范直接交付。
 
-7. `render.py` 已自动运行 DOCX/PDF 的 checker，**不需要再单独 review**。HTML
+7. `render.py` 自动运行 DOCX/PDF 的 checker，DOCX 仍须渲染检查分页与目录页码。HTML
    生成后单独调用 `check_web_required.py`；只有调试单个文档格式时，才单独调用
    `check_doc_required.py` / `check_pdf_required.py`。
 
@@ -91,7 +94,8 @@ description: 当用户需要交付 CeCeMate 风格的 HTML、DOCX 或 PDF 报告
 - DOCX 封面独立成节，A4，上下 2.40cm、左右 1.91cm，页脚只有 PAGE 域；
 - 正文 10.5pt / 17.3pt 固定行距 / 首行缩进 2 字符；
 - 表格 `tblLayout=fixed`、`tblGrid` 列宽、表头跨页重复、行不跨页，数值右对齐；
-- 所有图形宽度不超过 17.18cm、等比缩放；SVG 不含脚本、foreignObject、外链；
+- DOCX/PDF 图形宽度不超过 17.18cm、等比缩放；HTML 图形按容器响应式适配。
+  静态 SVG 不含脚本、foreignObject、外链；
 - 目录页、分页、空白页、孤行、图表跨页、HTML 视觉层级与响应式等，按
   `references/doc-spec.md` 和 `references/web-spec.md` 人工复核。
 
@@ -103,8 +107,11 @@ description: 当用户需要交付 CeCeMate 风格的 HTML、DOCX 或 PDF 报告
   会整页删除。
 - PDF 打印版可使用标题区、指标卡、静态 SVG、结论、矩阵、时间线、数据说明、
   标签、提示块与动作按钮等结构化内容块；HTML 不受这些块约束。
-- `meta.chapter_page_break` 默认 `true`，DOCX 每个一级标题前分页；设为 `false`
-  可连续排版。
+- `meta.chapter_page_break` 默认 `false`，正文连续排版；设为 `true` 可恢复每章分页。
+  摘要标题标记 `region: summary`，正文首标题标记 `region: body`，具体见内容结构规范。
+  封面、目录、摘要不显示页码，正文从 1 开始，目录只收录正文标题。
+  目录交付前由 LibreOffice 更新，沙箱需有 LibreOffice 和 UNO Python（Linux 为 python3-uno）。
+  可用 `CECE_UNO_PYTHON` 指定 UNO Python，依赖缺失时渲染明确报错。
 - `check_web_required.py` 只检查 Logo 与免责声明；`check_doc_required.py`、
   `check_pdf_required.py` 保持各自现有的品牌与交付完整性检查。HTML 的版式、字体、
   表格、颜色、图表数据正确性和实际预览仍需人工复核。

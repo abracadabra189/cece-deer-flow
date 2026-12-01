@@ -1048,6 +1048,56 @@ async def rollback_custom_skill(skill_name: str, body: SkillRollbackRequest, req
         raise HTTPException(status_code=500, detail=f"Failed to roll back custom skill: {str(e)}")
 
 
+class FeaturedSkillResponse(BaseModel):
+    skill_name: str
+    name: str
+    description: str
+    badge_icon_path: str
+    background_image_path: str
+    hover_video_path: str
+    prompt: str
+
+
+class FeaturedSkillsListResponse(BaseModel):
+    featured_skills: list[FeaturedSkillResponse]
+
+
+_FEATURED_SKILLS = [
+    {
+        "name": "早期科技项目投资周报",
+        "badge_icon_path": "/images/cecemate-home/hot-skills/early-stage-project-weekly-badge.svg",
+        "description": "监测国内科技领域早期项目，追踪早期融资与热点信号，汇总融资动态",
+        "background_image_path": "/images/cecemate-home/hot-skills/early-stage-project-weekly-background.png",
+        "hover_video_path": "/images/cecemate-home/hot-skills/early-stage-project-weekly-hover.mp4",
+        "skill_name": "cecemate-early-stage-project-weekly",
+    },
+    {
+        "name": "商机清单",
+        "badge_icon_path": "/images/cecemate-home/hot-skills/business-opportunities-badge.svg",
+        "description": "上海人工智能产业有哪些重点企业？主要分布在哪些园区？",
+        "background_image_path": "/images/cecemate-home/hot-skills/business-opportunities-background.png",
+        "hover_video_path": "/images/cecemate-home/hot-skills/business-opportunities-hover.mp4",
+        "skill_name": "cece-hydc-data",
+    },
+    {
+        "name": "企业风险扫描",
+        "badge_icon_path": "/images/cecemate-home/hot-skills/enterprise-risk-scan-badge.svg",
+        "description": "最近一周新能源产业的企业风险监测简报",
+        "background_image_path": "/images/cecemate-home/hot-skills/enterprise-risk-scan-background.png",
+        "hover_video_path": "/images/cecemate-home/hot-skills/enterprise-risk-scan-hover.mp4",
+        "skill_name": "cecemate-enterprise-risk-report",
+    },
+]
+
+
+@router.get("/skills/featured", response_model=FeaturedSkillsListResponse)
+async def list_featured_skills(request: Request, config: AppConfig = Depends(get_config)) -> FeaturedSkillsListResponse:
+    skills = await asyncio.to_thread(_load_user_skills, config)
+    visible = await _filter_visible_skills(request, config, [skill for skill in skills if skill.enabled])
+    prompts = {skill.name: skill.example_queries[0] for skill in visible if skill.example_queries}
+    return FeaturedSkillsListResponse(featured_skills=[FeaturedSkillResponse(**card, prompt=prompts[card["skill_name"]]) for card in _FEATURED_SKILLS if card["skill_name"] in prompts])
+
+
 @router.get(
     "/skills/{skill_name}",
     response_model=SkillResponse,
