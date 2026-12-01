@@ -1010,6 +1010,10 @@ def test_change_password_reissues_access_and_csrf_in_lockstep_when_preference_ch
     assert "secure" in csrf_cookies[0]
     assert "max-age=604800" in access_cookies[0]
     assert "max-age=604800" in csrf_cookies[0]
+    for name in ("access_token", "deerflow_session_persistent"):
+        cookie = next(h.lower() for h in set_cookies if h.startswith(name + "="))
+        assert "samesite=none" in cookie
+        assert "; secure" in cookie
 
 
 def test_change_password_new_email_registered_after_the_precheck_is_400(monkeypatch):
@@ -1180,6 +1184,10 @@ def test_csrf_cookie_session_only_on_http():
     csrf_cookies = [h for h in _get_set_cookie_headers(resp) if "csrf_token=" in h]
     assert csrf_cookies, "csrf_token cookie not set on HTTP register"
     assert "max-age" not in csrf_cookies[0].lower()
+    for name in ("access_token", "deerflow_session_persistent"):
+        cookie = next(h.lower() for h in _get_set_cookie_headers(resp) if h.startswith(name + "="))
+        assert "samesite=lax" in cookie
+        assert "; secure" not in cookie
 
 
 def test_oidc_callback_access_and_csrf_cookie_lifetime_match_on_https():
@@ -1247,3 +1255,7 @@ def test_oidc_callback_access_and_csrf_cookie_stay_session_only():
     assert "secure" in csrf_cookies[0]
     assert "max-age" not in access_cookies[0]
     assert "max-age" not in csrf_cookies[0]
+    for name in ("access_token", "deerflow_session_persistent"):
+        cookie = next(h for h in set_cookies if h.startswith(name + "="))
+        assert "samesite=none" in cookie
+        assert "; secure" in cookie
