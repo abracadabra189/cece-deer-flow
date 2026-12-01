@@ -1,11 +1,21 @@
 ---
-name: marketing-financial-analysis
+name: cecemate-marketing-financial-analysis
+display_name: 营销前财务三表初筛
+display_description: 面向银行对公客户经理，依据单户企业的财务三表识别营销切口、风险线索和待补材料。
+icon_path: null
+catalog_category: business_scenario
+example_queries:
+  - 请根据我上传的财务三表，做一份营销前初筛报告。
+  - 请分析这家企业近期的现金流和偿债情况，列出首访需要核实的问题。
+  - 我只有一期财务报表，请按现有资料初筛并列出待补材料。
+reference_cases: []
+starter_prompt: 请根据我提供的单户企业财务资料开展营销前初筛，说明关键依据、风险线索和需要补充的材料。
+starter_references: []
 description: |
   面向银行对公客户经理的单户企业营销前财务三表初筛。以“选客户、找资金切口、避踩坑、支持内部汇报”为目标，
   优先解析用户上传或粘贴的三年一期三表主表及其他资料，使用行业洞察 NER 识别主体并统一获取公开信息，
   调用独立的财务风险扫描（融合书籍与专家经验）及财务造假审查 Skill 形成可追溯线索，交付单文件交互式 HTML 报告和 Excel 指标附件。
   不适用于正式贷前尽调、批量企业、贷后管理、额度审批、定价、授信承诺或独立风控复核。
-agent_created: true
 metadata:
   version: 0.31.0
   scenario: marketing_only
