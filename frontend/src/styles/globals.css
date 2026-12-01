@@ -1329,9 +1329,9 @@ body:has(.cecemate-theme) {
   gap: 4px;
   align-items: center;
   font-size: 16px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 24px;
-  color: #272c30;
+  color: #282B2E;
 }
 .home-examples strong > span {
   min-width: 0;
@@ -1348,7 +1348,7 @@ body:has(.cecemate-theme) {
 }
 .home-examples p {
   margin-top: 6px;
-  color: #687480;
+  color: #626A71;
   font-size: 12px;
   line-height: 20px;
   white-space: pre-line;
@@ -2709,24 +2709,60 @@ body:has(.cecemate-theme) {
   gap: 16px;
 }
 .cecemate-skill-card {
+  position: relative;
   display: flex;
   min-width: 0;
   min-height: 98px;
-  padding: 24px 20px;
-  text-align: left;
+  padding: 0 20px;
   align-items: center;
-  gap: 18px;
   background: #fff;
   border: 1px solid #edf2f8;
   border-radius: 16px;
-  cursor: pointer;
   transition:
     background-color 150ms ease,
     border-color 150ms ease;
 }
-.cecemate-skill-card:hover,
-.cecemate-skill-card:focus-visible {
+.cecemate-skill-card[data-interactive="true"]:hover,
+.cecemate-skill-card[data-interactive="true"]:focus-within {
   background: #f5f8fb;
+}
+.cecemate-skill-card-main {
+  display: flex;
+  min-width: 0;
+  min-height: 96px;
+  padding: 24px 48px 24px 0;
+  text-align: left;
+  flex: 1;
+  align-items: center;
+  gap: 18px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+}
+button.cecemate-skill-card-main {
+  cursor: pointer;
+}
+.cecemate-skill-use {
+  position: absolute;
+  top: 24px;
+  right: 20px;
+  display: flex;
+  height: 24px;
+  padding: 0 6px;
+  color: #282b2e;
+  font-size: 12px;
+  line-height: 18px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  background: #fff;
+  border: 1px solid #d3dae1;
+  border-radius: 4px;
+}
+.cecemate-skill-use:hover,
+.cecemate-skill-use:focus-visible {
+  background: #edf2f8;
+  border-color: #d3dae1;
 }
 .cecemate-skill-card-icon {
   width: 44px;
@@ -2989,7 +3025,14 @@ body:has(.cecemate-skill-dialog) [data-slot="dialog-overlay"] {
     grid-template-columns: minmax(0, 1fr);
   }
   .cecemate-skill-card {
-    padding: 16px;
+    padding: 0 16px;
+  }
+  .cecemate-skill-card-main {
+    padding: 16px 48px 16px 0;
+  }
+  .cecemate-skill-use {
+    top: 16px;
+    right: 16px;
   }
   .cecemate-skill-dialog {
     max-height: calc(100vh - 24px);

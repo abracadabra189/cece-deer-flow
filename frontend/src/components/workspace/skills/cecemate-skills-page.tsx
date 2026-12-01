@@ -70,18 +70,17 @@ function skillDescription(skill: Skill) {
 function SkillCard({
   skill,
   onSelect,
+  onUse,
 }: {
   skill: Skill;
   onSelect: (skill: Skill) => void;
+  onUse: (skill: Skill) => void;
 }) {
   const iconPath =
     skill.icon_path?.trim() || `${ASSET_ROOT}/skill-card-default.svg`;
-  return (
-    <button
-      className="cecemate-skill-card"
-      onClick={() => onSelect(skill)}
-      type="button"
-    >
+  const canOpenDetails = skill.catalog_category !== "general_tool";
+  const content = (
+    <>
       <Image
         alt=""
         aria-hidden="true"
@@ -95,7 +94,33 @@ function SkillCard({
         <strong>{skillDisplayName(skill)}</strong>
         <span>{skillDescription(skill)}</span>
       </span>
-    </button>
+    </>
+  );
+
+  return (
+    <article
+      className="cecemate-skill-card"
+      data-interactive={canOpenDetails ? "true" : undefined}
+    >
+      {canOpenDetails ? (
+        <button
+          className="cecemate-skill-card-main"
+          onClick={() => onSelect(skill)}
+          type="button"
+        >
+          {content}
+        </button>
+      ) : (
+        <div className="cecemate-skill-card-main">{content}</div>
+      )}
+      <button
+        className="cecemate-skill-use"
+        onClick={() => onUse(skill)}
+        type="button"
+      >
+        使用
+      </button>
+    </article>
   );
 }
 
@@ -176,14 +201,21 @@ export function CeceMateSkillsPage() {
     [catalogSkills, filter],
   );
 
-  const startSkill = (skill: Skill, prompt?: string | null) => {
-    const artifactReferences: ComposerDraftArtifactReference[] = (
-      skill.starter_references ?? []
-    ).map((reference, index) => ({
-      id: reference.id?.trim() || `skill:${skill.name}:reference:${index + 1}`,
-      label: reference.name,
-      path: reference.path,
-    }));
+  const startSkill = (
+    skill: Skill,
+    prompt?: string | null,
+    includeReferences = false,
+  ) => {
+    const artifactReferences: ComposerDraftArtifactReference[] =
+      includeReferences
+        ? (skill.starter_references ?? []).map((reference, index) => ({
+            id:
+              reference.id?.trim() ||
+              `skill:${skill.name}:reference:${index + 1}`,
+            label: reference.name,
+            path: reference.path,
+          }))
+        : [];
     const skillToken = referenceToken(
       "skill",
       skill.name,
@@ -200,6 +232,22 @@ export function CeceMateSkillsPage() {
         text,
         skillName: null,
         artifactReferences,
+      },
+    );
+    router.push("/workspace/chats/new");
+  };
+
+  const useSkill = (skill: Skill) => {
+    writeComposerDraft(
+      getSessionComposerDraftStorage(),
+      buildComposerDraftKey({
+        userId: user?.id ?? "anonymous",
+        threadId: "new",
+      }),
+      {
+        text: referenceToken("skill", skill.name, skillDisplayName(skill)),
+        skillName: null,
+        artifactReferences: [],
       },
     );
     router.push("/workspace/chats/new");
@@ -250,6 +298,7 @@ export function CeceMateSkillsPage() {
                 key={skill.name}
                 skill={skill}
                 onSelect={setSelected}
+                onUse={useSkill}
               />
             ))}
           </section>
@@ -328,7 +377,9 @@ export function CeceMateSkillsPage() {
 
               <button
                 className="cecemate-skill-create-same"
-                onClick={() => startSkill(selected, selected.starter_prompt)}
+                onClick={() =>
+                  startSkill(selected, selected.starter_prompt, true)
+                }
                 type="button"
               >
                 <span

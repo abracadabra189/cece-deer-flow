@@ -400,6 +400,7 @@ export function InputBox({
   canCreateRuns = true,
   agentSkillNames,
   agentSkillsLoading = false,
+  draftRequest,
   ...props
 }: Omit<ComponentProps<typeof PromptInput>, "onSubmit"> & {
   assistantId?: string | null;
@@ -426,6 +427,10 @@ export function InputBox({
   draftAgentName?: string | null;
   agentSkillNames?: string[] | null;
   agentSkillsLoading?: boolean;
+  draftRequest?: {
+    id: number;
+    text: string;
+  } | null;
   /**
    * The active custom agent's configured default model, if any. Used as the
    * auto-selection fallback so an agent chat honors the agent's own default
@@ -779,6 +784,7 @@ export function InputBox({
   const [textareaFocused, setTextareaFocused] = useState(false);
   const [commandSuggestionIndex, setCommandSuggestionIndex] = useState(0);
   const [hydratedDraftKey, setHydratedDraftKey] = useState<string | null>(null);
+  const appliedDraftRequestIdRef = useRef<number | null>(null);
   const [dismissedCommandSuggestionValue, setDismissedCommandSuggestionValue] =
     useState<string | null>(null);
   const lastGeneratedForAiIdRef = useRef<string | null>(null);
@@ -1281,6 +1287,21 @@ export function InputBox({
     scheduleDraftSave,
     textInput.value,
   ]);
+
+  useEffect(() => {
+    if (
+      !draftRequest ||
+      hydratedDraftKey !== draftKey ||
+      appliedDraftRequestIdRef.current === draftRequest.id
+    ) {
+      return;
+    }
+    appliedDraftRequestIdRef.current = draftRequest.id;
+    setConversationReferences([]);
+    setDraftArtifactReferences([]);
+    setInputPolishUndo(null);
+    setTextInput(draftRequest.text);
+  }, [draftKey, draftRequest, hydratedDraftKey, setTextInput]);
 
   useEffect(() => {
     const goalRequestState = goalRequestStateRef.current;

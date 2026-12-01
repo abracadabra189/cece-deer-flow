@@ -14,6 +14,7 @@ import {
   type InputBoxSubmitOptions,
 } from "@/components/workspace/input-box";
 import { KnowledgeScopeSelector } from "@/components/workspace/knowledge-scope-selector";
+import { referenceToken } from "@/components/workspace/mentions/inline-references";
 import {
   MessageList,
   MESSAGE_LIST_DEFAULT_PADDING_BOTTOM,
@@ -522,14 +523,20 @@ export default function ChatPage() {
       ),
     [thread.messages],
   );
+  const homeSkillDraftSequence = useRef(0);
+  const [homeSkillDraftRequest, setHomeSkillDraftRequest] = useState<{
+    id: number;
+    text: string;
+  } | null>(null);
   const handleWelcomeTask = useCallback(
-    async (prompt: string, skillName: string) => {
-      await handleSubmit(
-        { text: prompt, files: [] },
-        { additionalKwargs: { skill_references: [skillName] } },
-      );
+    (prompt: string, skillName: string, displayName: string) => {
+      const skillToken = referenceToken("skill", skillName, displayName);
+      setHomeSkillDraftRequest({
+        id: ++homeSkillDraftSequence.current,
+        text: `${skillToken}${prompt.trim() ? ` ${prompt.trim()}` : ""}`,
+      });
     },
-    [handleSubmit],
+    [],
   );
   const skillWelcome = searchParams.get("mode") === "skill";
   const showHome = isWelcomeMode && !hasGoal && !hasTodos && !skillWelcome;
@@ -727,6 +734,7 @@ export default function ChatPage() {
                       )}
                       <InputBox
                         className="w-full"
+                        draftRequest={homeSkillDraftRequest}
                         homeLayout
                         isWelcomeMode={isWelcomeMode}
                         threadId={threadId}

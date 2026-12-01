@@ -2,7 +2,7 @@
 
 import { SparklesIcon } from "lucide-react";
 import Image from "next/image";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useI18n } from "@/core/i18n/hooks";
 import { useFeaturedSkills } from "@/core/skills/hooks";
@@ -141,18 +141,11 @@ export function Welcome({ skillMode = false }: { skillMode?: boolean }) {
       <div>
         <h1 aria-label="Hi, 我是 CeCeMate">
           <Image
-            src={`${assetRoot}/greeting-hi-im.svg`}
+            src={`${assetRoot}/hicecemate.svg`}
             alt=""
             aria-hidden="true"
-            width={129}
-            height={32}
-          />
-          <Image
-            src={`${assetRoot}/greeting-cecemate.svg`}
-            alt=""
-            aria-hidden="true"
-            width={190}
-            height={32}
+            width={380}
+            height={36}
           />
         </h1>
         <p>融合全域产业数据，AI深度解答，生成专业报告，让复杂决策有据可依</p>
@@ -164,7 +157,11 @@ export function Welcome({ skillMode = false }: { skillMode?: boolean }) {
 export function WelcomeExamples({
   onStartTask,
 }: {
-  onStartTask: (prompt: string, skillName: string) => Promise<void>;
+  onStartTask: (
+    prompt: string,
+    skillName: string,
+    displayName: string,
+  ) => void | Promise<void>;
 }) {
   const { featuredSkills, isLoading, error } = useFeaturedSkills();
   const [starting, setStarting] = useState(false);
@@ -172,8 +169,10 @@ export function WelcomeExamples({
     if (starting) return;
     setStarting(true);
     try {
-      await onStartTask(skill.prompt, skill.skill_name);
+      await onStartTask(skill.prompt, skill.skill_name, skill.name);
     } catch {
+      // Keep the cards available when a host callback rejects.
+    } finally {
       setStarting(false);
     }
   }
