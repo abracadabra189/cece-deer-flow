@@ -92,7 +92,7 @@ def set_session_cookie(response: Response, request: Request, token: str, *, reme
         value=token,
         httponly=True,
         secure=policy.secure,
-        samesite="none" if policy.secure else "lax",
+        samesite="lax",
         max_age=policy.max_age,
     )
     response.set_cookie(
@@ -100,7 +100,7 @@ def set_session_cookie(response: Response, request: Request, token: str, *, reme
         value="1" if resolved_remember_me else "0",
         httponly=True,
         secure=policy.secure,
-        samesite="none" if policy.secure else "lax",
+        samesite="lax",
         max_age=policy.max_age,
     )
     setattr(request.state, SESSION_COOKIE_MAX_AGE_STATE_ATTR, policy.max_age)

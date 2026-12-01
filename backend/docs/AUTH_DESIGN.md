@@ -181,11 +181,6 @@ SSO / 外部供给的部署需要它：OIDC 的供给策略（`allowed_email_dom
 
 ## CSRF 设计
 
-Gateway 的 `access_token` 和 `deerflow_session_persistent` 在 HTTPS 下使用
-`SameSite=None; Secure`，允许跨站请求携带会话 Cookie；HTTP 下保留 `SameSite=Lax`，
-避免浏览器拒收不带 Secure 的 SameSite=None Cookie。跨站前端还需开启请求凭证，
-并将其来源加入 Gateway 的 CORS 和 Origin 允许列表。浏览器的第三方 Cookie 策略仍然适用。
-
 DeerFlow 使用 Double Submit Cookie：
 
 - 服务端设置 `csrf_token` cookie。
