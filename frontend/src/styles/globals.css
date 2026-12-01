@@ -1246,7 +1246,7 @@ body:has(.cecemate-theme) {
   :is([data-align="block-end"], .cecemate-composer-footer)
   button:not([type="submit"]):not(.cecemate-add-trigger):not(
     .cecemate-model-trigger
-  ):not(.cecemate-mode-trigger) {
+  ):not(.cecemate-mode-trigger):not(.cecemate-context-usage) {
   background: transparent !important;
   color: #42474d;
   padding-inline: 5px !important;
@@ -2555,14 +2555,24 @@ body:has(.cecemate-theme) {
   height: 14px;
   min-width: 14px;
   min-height: 14px;
+  max-width: 14px;
+  max-height: 14px;
+  aspect-ratio: 1 / 1;
   flex: 0 0 14px;
   align-items: center;
   justify-content: center;
   border-radius: 50%;
 }
 .cecemate-context-usage-ring > span {
+  display: block;
   width: 9px;
   height: 9px;
+  min-width: 9px;
+  min-height: 9px;
+  max-width: 9px;
+  max-height: 9px;
+  aspect-ratio: 1 / 1;
+  flex: 0 0 9px;
   background: #fff;
   border-radius: 50%;
 }
