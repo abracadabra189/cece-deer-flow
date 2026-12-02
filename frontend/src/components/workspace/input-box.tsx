@@ -22,6 +22,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ChangeEvent,
   type ComponentProps,
   type ClipboardEvent,
@@ -68,6 +69,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import type { Agent } from "@/core/agents/types";
 import { fetch } from "@/core/api/fetcher";
 import {
   collectThreadArtifactPaths,
@@ -104,6 +106,11 @@ import {
   retireProjectAttachments,
   useStagedProjectAttachments,
 } from "@/core/projects/composer-attach";
+import {
+  getThreadEffortOverride,
+  reconcileThreadEffort,
+  subscribe,
+} from "@/core/settings/store";
 import {
   buildReferenceMessageMetadata,
   type SidecarContext,
@@ -386,6 +393,8 @@ export function InputBox({
   projectId,
   draftAgentName,
   defaultModelName,
+  agentReasoning,
+  inputLocked,
   knowledgeScopeControl,
   initialValue,
   onContextChange,
@@ -438,6 +447,8 @@ export function InputBox({
    * (issue #4336). ``null`` / undefined = no agent default → use models[0].
    */
   defaultModelName?: string | null;
+  inputLocked?: boolean;
+  agentReasoning?: Pick<Agent, "thinking_enabled" | "reasoning_effort"> | null;
   /** Optional knowledge-scope control rendered directly after mode. */
   knowledgeScopeControl?: React.ReactNode;
   initialValue?: string;
@@ -474,7 +485,11 @@ export function InputBox({
     options?: InputBoxSubmitOptions,
   ) => void | Promise<void>;
   onStop?: () => void;
-  onBusySubmit?: (text: string, mode: RunInputMode) => Promise<unknown>;
+  onBusySubmit?: (
+    text: string,
+    mode: RunInputMode,
+    files: File[],
+  ) => Promise<unknown>;
   /**
    * Whether the caller's role holds `runs:cancel` (RFC #4063 Phase 4).
    * Defaults to true so callers that don't resolve permissions (pre-Phase-4
@@ -491,11 +506,10 @@ export function InputBox({
   canCreateRuns?: boolean;
 }) {
   const { locale, t } = useI18n();
-  const [runInputMode, setRunInputMode] = useState<RunInputMode>("queue");
+  const runInputMode: RunInputMode = "queue";
   const [runInputSending, setRunInputSending] = useState(false);
   const runInputInFlight = useRef(false);
   const canSendBusyInput = !!onBusySubmit && canCreateRuns;
-  useEffect(() => setRunInputMode("queue"), [threadId]);
   const queryClient = useQueryClient();
   const mentionListId = useId();
   const mentionPickerRef = useRef<MentionPickerHandle>(null);
@@ -619,7 +633,7 @@ export function InputBox({
     () => [
       ...attachmentParts.map((attachment) => ({
         id: `local:${attachment.id}`,
-        label: attachment.filename || "附件",
+        label: attachment.filename?.length ? attachment.filename : "附件",
       })),
       ...projectAttachments
         .filter((attachment) => !attachment.source_document_id)
@@ -924,6 +938,11 @@ export function InputBox({
     uploadLimits,
   ]);
 
+  const threadEffort = useSyncExternalStore(
+    subscribe,
+    () => getThreadEffortOverride(threadId),
+    () => undefined,
+  );
   useEffect(() => {
     if (models.length === 0) {
       return;
@@ -944,6 +963,9 @@ export function InputBox({
       : undefined;
     const fallbackModel =
       currentModel ?? agentDefaultModel ?? ceceDefaultModel ?? models[0]!;
+    if (threadEffort && typeof context.model_name === "string") {
+      reconcileThreadEffort(threadId, context.model_name, fallbackModel);
+    }
     const nextModelName = fallbackModel.name;
     const requestedMode =
       homeLayout && isWelcomeMode
@@ -954,7 +976,10 @@ export function InputBox({
     // map it through the aliases / default instead of sending it verbatim.
     const nextEffort = resolveReasoningEffort(
       fallbackModel,
-      context.reasoning_effort,
+      threadEffort ??
+        context.reasoning_effort ??
+        agentReasoning?.reasoning_effort ??
+        undefined,
     );
 
     if (
@@ -982,6 +1007,9 @@ export function InputBox({
     isWelcomeMode,
     onContextChange,
     welcomeModeSelection,
+    threadId,
+    threadEffort,
+    agentReasoning?.reasoning_effort,
   ]);
 
   const selectedModel = useMemo(() => {
@@ -1830,8 +1858,6 @@ export function InputBox({
           if (runInputInFlight.current)
             return Promise.reject(new Error("input-in-flight"));
           if (
-            !message.text.trim() ||
-            message.files.length ||
             projectAttachments.length ||
             conversationReferences.length ||
             draftArtifactReferences.length ||
@@ -1839,6 +1865,10 @@ export function InputBox({
             (sidecar?.conversationQuotes.length ?? 0) ||
             message.text.trimStart().startsWith("/")
           ) {
+            toast.info(t.inputBox.runInputUnsupported);
+            return Promise.reject(new Error("busy-input-unsupported"));
+          }
+          if (!message.text.trim() || message.files.length > 0) {
             toast.info(t.inputBox.runInputTextOnly);
             return Promise.reject(new Error("text-input-required"));
           }
@@ -1846,7 +1876,7 @@ export function InputBox({
           runInputInFlight.current = true;
           setRunInputSending(true);
           try {
-            await onBusySubmit(message.text, runInputMode);
+            await onBusySubmit(message.text, runInputMode, []);
             return;
           } finally {
             runInputInFlight.current = false;
@@ -1970,13 +2000,16 @@ export function InputBox({
       conversationReferences.length,
       draftArtifactReferences.length,
       inlineRefs.length,
+      reportUploadLimitViolations,
       sidecar?.conversationQuotes.length,
       status,
       submitThreadMessage,
       t.inputBox.goalTooLong,
       t.inputBox.pleaseWaitStreaming,
       t.inputBox.runInputTextOnly,
+      t.inputBox.runInputUnsupported,
       t.inputBox.startTurnUnavailable,
+      uploadLimits,
     ],
   );
 
@@ -2051,7 +2084,11 @@ export function InputBox({
   const isComposerDisabled = disabled === true;
   const isMockThread = isMock === true;
   const composerLocked =
-    isComposerDisabled || polishingInput || mentionBusy || runInputSending;
+    isComposerDisabled ||
+    inputLocked === true ||
+    polishingInput ||
+    mentionBusy ||
+    runInputSending;
   const showMentions =
     !disabled &&
     !polishingInput &&
@@ -2159,7 +2196,7 @@ export function InputBox({
     const handleArtifactReferenceRequest = (event: Event) => {
       if (composerLocked) return;
       const detail = (event as CustomEvent<ArtifactReferenceRequest>).detail;
-      if (!detail || detail.threadId !== threadId) return;
+      if (detail?.threadId !== threadId) return;
       const artifact = artifacts.find(
         (item) => item.handle === detail.artifactHandle,
       );
@@ -2450,6 +2487,13 @@ export function InputBox({
   // the stop affordance (gated above), so the send denial only applies to
   // the send state.
   const sendDenied = status !== "streaming" && !canCreateRuns;
+  const submitTitle = stopDenied
+    ? t.inputBox.stopStreamingUnavailable
+    : sendDenied
+      ? t.inputBox.startTurnUnavailable
+      : status === "streaming"
+        ? t.inputBox.stopRun
+        : undefined;
   const inputPolishUndoAvailable =
     !polishingInput &&
     inputPolishUndo !== null &&
@@ -3975,7 +4019,7 @@ export function InputBox({
                     "cecemate-submit bg-transparent p-0 shadow-none hover:bg-transparent",
                 )}
                 disabled={
-                  composerLocked ||
+                  (status !== "streaming" && composerLocked) ||
                   stopDenied ||
                   sendDenied ||
                   (status !== "streaming" &&
@@ -3983,34 +4027,12 @@ export function InputBox({
                     attachmentParts.length === 0 &&
                     projectAttachments.length === 0 &&
                     inlineRefs.length === 0) ||
-                  (status !== "streaming" &&
-                    conversationReferencesUnavailable)
+                  (status !== "streaming" && conversationReferencesUnavailable)
                 }
                 variant="outline"
                 status={status}
-                {...(status === "streaming" && canSendBusyInput
-                  ? {
-                      "aria-label": t.inputBox.stopRun,
-                      title: t.inputBox.stopRun,
-                    }
-                  : {})}
-                // A bare disabled square reads as a broken composer; explain
-                // the permission boundary (native title, since a Radix
-                // tooltip won't fire on a disabled button). Spread
-                // conditionally: an explicitly-undefined aria-label would
-                // clobber PromptInputSubmit's default aria-label="Submit"
-                // and strip the submit control's accessible name.
-                {...(stopDenied
-                  ? {
-                      "aria-label": t.inputBox.stopStreamingUnavailable,
-                      title: t.inputBox.stopStreamingUnavailable,
-                    }
-                  : sendDenied
-                    ? {
-                        "aria-label": t.inputBox.startTurnUnavailable,
-                        title: t.inputBox.startTurnUnavailable,
-                      }
-                    : {})}
+                aria-label={submitTitle ?? t.inputBox.send}
+                title={submitTitle}
                 onClick={(e) => {
                   if (status === "streaming") {
                     e.preventDefault();

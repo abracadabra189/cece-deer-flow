@@ -1,7 +1,11 @@
 import type { Message } from "@langchain/langgraph-sdk";
 
 import { getBackendBaseURL } from "../config";
-import { extractPresentFilesFromMessage } from "../messages/utils";
+import { indexToolResults } from "../messages/tool-result";
+import {
+  extractPresentFilesFromMessage,
+  hasPresentFiles,
+} from "../messages/utils";
 import { isStaticWebsiteOnly } from "../static-mode";
 import type { AgentThreadState } from "../threads";
 
@@ -116,8 +120,15 @@ export function collectThreadArtifactPaths(
   stateArtifacts: readonly string[],
   messages: readonly Message[],
 ): readonly string[] {
+  let toolResults: ReturnType<typeof indexToolResults<Message>> | undefined;
+  const resultsAt = (index: number) =>
+    (toolResults ??= indexToolResults(messages)).get(index);
   const presented = messages
-    .flatMap((message) => extractPresentFilesFromMessage(message))
+    .flatMap((message, index) =>
+      hasPresentFiles(message)
+        ? extractPresentFilesFromMessage(message, resultsAt(index) ?? [])
+        : [],
+    )
     .filter(
       (path): path is string =>
         typeof path === "string" && path.startsWith("/mnt/"),

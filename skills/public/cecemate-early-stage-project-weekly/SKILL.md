@@ -2,15 +2,15 @@
 name: cecemate-early-stage-project-weekly
 catalog_category: business_scenario
 reference_cases: []
-starter_prompt: 请生成最近一周早期科技项目投资周报，整理融资事件、重点项目与待核实信息。
+starter_prompt: 跟踪[全国][科技赛道]的早期项目融资，重点关注：①本周融资事件；②深度探索重点项目；③热点赛道信号；HTML一页纸形态输出
 starter_references: []
-display_description: display_description_cecemate-early-stage-project-weekly_ABC
+display_description: 监测全国科技领域早期项目,追踪早期融资与热点信号,汇总国内融资动态
 example_queries:
-  - "请生成早期科技项目投资周报，监测国内科技领域早期项目，追踪早期融资与热点信号，汇总融资动态。"
-  - cecemate-early-stage-project-weekly_query2
-  - cecemate-early-stage-project-weekly_query3
+  - "帮我生成一份一级市场早期项目融资看板"
+  - "本周科技赛道天使轮融资监测"
+  - "帮我做个近一个月早期项目融资盘点"
 icon_path: /images/skills/early-stage-project-weekly.svg
-display_name: 早期项目投资周报
+display_name: 早期科技项目投资周报
 description: 当用户需要生成天使轮、Pre-A、A 或 A+ 轮融资的早期科技项目投资周报、早期融资盘点或一级市场早期项目监测报告时使用。
 ---
 
@@ -33,23 +33,27 @@ description: 当用户需要生成天使轮、Pre-A、A 或 A+ 轮融资的早�
 - 范围：默认全国；用户可指定区域或产业。
 - 交付：在 `/mnt/user-data/workspace/<报告名>/` 保存原始数据、标准化事件、汇总结果与必要图形；按 `cecemate-format` 的网页规范直接生成 `/mnt/user-data/outputs/<报告名>.html`，并运行其 HTML 校验脚本。用户未指定时，报告名使用 `早期科技项目融资周报_YYYY年第WW周`。
 
+## 执行编排
+
+取数前读取 `references/execution-plan.md`。使用 `scripts/report_data.py` 直接导入已有 MCP 原始响应、记录查询进度并按项目读取证据；统计由导入脚本衔接 `scripts/prepare_data.py`。调用方法见 `references/data-pipeline.md`。所有原业务维度、重点项目与同业数量、完整分页及报告结构继续按原规范。
+
+完整响应留在文件中，模型填写简短来源清单；固定程序负责字段转换和计算。用 `view` 读取所需模块及项目，报告主表和图表程序直接读取保存的数据文件。长文件用 write_file 保存，Bash 只执行短命令。
+
 ## 工作流
 
 1. 确认报告周期、区域、产业及是否纳入种子轮；没有歧义时直接采用默认值。
 2. 阅读 `references/mcp-playbook.md`，用 PEVC 检索周期内融资事件，逐页原样保存至工作目录的 `raw/`，并按实时工具契约翻页至空列表。
-3. 按 `references/data-contract.md` 做核心字段体检、标准化、复合去重、轮次与金额校验，再一次性计算全部汇总指标。
-4. 从事件中选出 5–10 个重点项目。仅对这些项目调用 enterprise 与 person 做企业信息、图谱、股权和历史融资补充；详细顺序见 MCP playbook。
+3. 按 `references/data-pipeline.md` 导入原始响应，由固定脚本完成字段映射、完整分页检查，衔接 `prepare_data.py` 完成 `references/data-contract.md` 的校验、去重和统计。先检查导入问题，再读取汇总和重点候选。
+4. 从事件中选出 5–10 个重点项目。按 MCP playbook 复用已有结果，再补齐企业、图谱、股权、团队、历史融资与人物关系维度；同一主体、条件和口径不重复查询。证据不足时宁可少选，不凑数量。
 5. 阅读 `references/report-spec.md`，根据同一份汇总结果与已核验事实组织报告。事实、观察、待核事项分开写。
 6. 读取 `/mnt/skills/public/cecemate-format/SKILL.md` 及其 `references/web-spec.md`，基于同一份已核验的汇总结果直接生成完整 HTML，写入 `/mnt/user-data/outputs/<报告名>.html`。按网页规范放置页头和页脚 Logo、`main` 末尾的免责声明；运行 `python /mnt/skills/public/cecemate-format/scripts/check_web_required.py /mnt/user-data/outputs/<报告名>.html`，未通过则修正后重检。HTML 不调用 `render.py`。
 7. 按 `references/quality-checklist.md` 自检，通过后才交付文件路径、关键数字与数据缺口说明。
 
+用户已指定的日期与轮次直接执行。本周查询成功且完整分页为零时，交付零事件报告，明确实际日期、轮次与查询截至日；重点项目和赛道结论按无样本处理，不编造项目，也不擅自改查上周、整月或其他轮次。只有关键范围确实缺失且无法采用默认值时才澄清。一次请求完成取数与报告，预算收尾不冒充完整交付。
+
 ## 失败与降级
 
-- 融资事件主检索失败：中止交付并说明失败服务、周期和已尝试的查询条件；不得以其他来源替代。
-- 融资事件分页中途失败：默认中止交付，不把已取得页面当作完整周期数据；只有用户明确接受不完整报告时，才交付“截至第 N 页”的结果，并在标题、数据说明和交付消息中标明不完整。
-- 企业详情、图谱或人物穿透失败：保留已取得的融资事实，将该项目标为“待核”或“仅融资信息”，并改选次优项目补足深度分析。
-- 实控人只能以企业图谱返回的主体标识为起点继续查询；不能通过同名人搜索、法定代表人或推测替代。
-- 工具或字段与 playbook 不一致：以实时工具描述为准，记录数据限制，不臆造新参数。
+主融资检索与分页失败、企业详情重试、图谱及人物缺失、字段漂移的统一处理见 references/mcp-playbook.md 的“失败处理”。主数据完整性要求优先于通用 HYDC 补缺规则。实际工具契约与历史映射不一致时以实时契约为准，记录缺口，不臆造参数或主体标识。
 
 ## 参考资料
 

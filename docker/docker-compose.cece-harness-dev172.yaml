@@ -80,6 +80,8 @@ services:
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-}
       # 公网 HTTP（按 IP/域名访问）下也持久化会话 Cookie，否则关浏览器即掉登录。
       DEER_FLOW_AUTH_ALLOW_INSECURE_PERSISTENT_COOKIE: ${DEER_FLOW_AUTH_ALLOW_INSECURE_PERSISTENT_COOKIE:-}
+      MCP_PLATFORM_API_URL: ${MCP_PLATFORM_API_URL:-http://172.25.18.161:9722}
+      MCP_PLATFORM_PAGE_URL: ${MCP_PLATFORM_PAGE_URL:-https://openplatform-xhzjds-test.cnfic.com.cn/}
       NO_PROXY: ${NO_PROXY:-}${NO_PROXY:+,}localhost,127.0.0.1,::1,gateway,frontend,nginx,postgres,redis,host.docker.internal
       no_proxy: ${no_proxy:-}${no_proxy:+,}localhost,127.0.0.1,::1,gateway,frontend,nginx,postgres,redis,host.docker.internal
     env_file:

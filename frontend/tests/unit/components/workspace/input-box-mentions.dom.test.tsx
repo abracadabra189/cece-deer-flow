@@ -184,6 +184,7 @@ rs.mock("@/core/projects/hooks", () => ({
   }),
 }));
 rs.mock("@/core/threads/hooks", () => ({
+  useThreadTokenUsage: () => ({ data: undefined }),
   useInfiniteThreads: () => ({
     data: {
       pages: [
@@ -578,7 +579,7 @@ describe("unified composer mentions", () => {
     );
     const editor = container.querySelector('[contenteditable="true"]')!;
     await waitFor(() =>
-      expect(editor.textContent).toBe("Use ✦research  carefully"),
+      expect(editor.textContent).toBe("Use research  carefully"),
     );
     fireEvent.keyDown(editor, { key: "Enter" });
     await waitFor(() => expect(submit).toHaveBeenCalled());
@@ -903,7 +904,7 @@ describe("reference review regressions", () => {
       artifact_url: "/artifact",
     });
     await waitFor(() => expect(materialized).toHaveBeenCalledTimes(1));
-    expect(container.textContent).toContain("✦research");
+    expect(container.textContent).toContain("research");
   });
 });
 
@@ -1060,7 +1061,7 @@ describe("reference discovery failures and polish round trips", () => {
     await waitFor(() =>
       expect(
         container.querySelector('[contenteditable="true"]')?.textContent,
-      ).toBe("Use ✦research-tools first, then ✦research."),
+      ).toBe("Use research-tools first, then research."),
     );
     expect(
       screen
@@ -1093,4 +1094,20 @@ describe("reference discovery failures and polish round trips", () => {
       "research",
     ]);
   });
+});
+
+it("keeps cancellation available while approvals lock new input", async () => {
+  const stop = rs.fn();
+  renderComposer("approval-stop", rs.fn(), rs.fn(), {
+    status: "streaming",
+    inputLocked: true,
+    onStop: stop,
+  });
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox").disabled).toBe(true);
+  const submit = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Stop current task",
+  });
+  expect(submit.disabled).toBe(false);
+  fireEvent.click(submit);
+  expect(stop).toHaveBeenCalledOnce();
 });

@@ -4,7 +4,7 @@ catalog_category: general_tool
 reference_cases: []
 starter_prompt: 请围绕我指定的行业撰写咨询分析报告，包含核心结论、市场格局、关键驱动与风险。
 starter_references: []
-display_description: display_description_consulting-analysis_ABC
+display_description: 按用户要求生成、撰写专业研究报告，覆盖但不限于市场规模与增速、产业链结构、竞争格局、驱动与制约因素、趋势判断、策略建议等。该能力分为两个阶段：1.生成结构化分析框架，包含章节大纲、数据查询需求以及分析逻辑；2.在其他能力完成数据采集后，输出最终的咨询级报告，报告具备结构化论述、内嵌图表以及战略洞察。
 example_queries:
   - consulting-analysis_query1
   - consulting-analysis_query2

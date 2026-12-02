@@ -125,6 +125,36 @@ Tests: `html-assets.dom.test.ts`, `artifact-file-preview.dom.test.tsx`,
 6. Components subscribe to thread state and render updates
 
 AI message grouping uses `extractContentFromMessage()` to identify visible answer content. A non-empty content array may contain only Anthropic thinking blocks; keep it in `assistant:processing` until answer content arrives. Cover both streamed snapshots in `tests/unit/core/messages/utils.test.ts`.
+- **Two thread identities.** A new chat has a display ID before the SDK has a
+  `threadId`. Key local-turn state on the displayed conversation so that it
+  survives the moment the SDK ID appears.
+- **Creating a run is not retried.** Only the first `POST /runs/stream` has retries
+  off, because a retry after an ambiguous failure creates a second run. Stream
+  reads keep the SDK retry budget.
+- **Every LangGraph SDK client takes `withGatewaySession` as `onRequest`.** The
+  SDK leaves fetch at the browser's `same-origin` credentials. A client without
+  the hook sends no session cookie to a directly configured Gateway, so its
+  requests return 401 while REST calls through `fetcher.ts` still work.
+- **A stream gap is not the end of a run.** When the server reports a replay gap,
+  reload durable state and rejoin. Do not finish the turn and do not cancel the
+  backend run.
+- **Do not rejoin a completed run.** Recovery's runs read can be stale, so run IDs
+  the mounted hook has seen complete stay excluded. A run no stream follows gets
+  no `onFinish`; poll that read for its end.
+- **Unsupported stream modes fail before the request.** Forwarding part of the
+  list, or defaulting to `values`, hides a caller bug.
+- **Stream updates use the SDK `throttle: true` mode.** A numeric delay changes
+  the trailing-debounce behaviour on a continuous stream; validate that before you
+  switch.
+- **No timers during render.** Streamed tool updates re-render often. Schedule
+  timers in an effect with cleanup.
+- **`onFinish` runs inside the SDK's stream `try`.** A throw from it reports
+  the finished run as a stream error, so `useThreadStream` contains its page
+  listener. Browser APIs such as `new Notification()` can throw even after
+  feature detection, so keep their failures inside the caller.
+- **Queue and Steer.** Release a rejected attempt only after an HTTP 409 with no
+  recovered receipt. After an uncertain failure keep its run, request ID and
+  draft, because the server may have accepted the input.
 
 Inline `<think>` extraction scans code and reasoning openers in source order. Code tags stay in answer/copy data, including unfinished streaming spans. Blank lines, headings, thematic breaks, interrupting lists and fences end inline spans; ATX spans also end at the heading's newline. Fenced/indented code stays protected; indentation cannot interrupt a paragraph. Fences opened after list markers scan to a matching closer or the end of the list item, with tab-aware container indentation; their closers must not open a new top-level fence. Outside inline code, a backslash escapes one backtick, not the whole run. Real reasoning closes independently of Markdown inside it. Preserve the content-keyed cache and no-tag fast path.
 
@@ -134,6 +164,23 @@ invalidate/refetch that metadata prefix. This fences delayed pre-move reads and
 restarts initial reads that have no cached snapshot. Search and project-thread
 lists are invalidated on settlement. Keep the delayed-read regression in
 `tests/unit/core/threads/move-thread.dom.test.tsx` for moves and removal.
+- **Match by message ID.** History, checkpoint and live copies of a message are
+  overlaid by message ID. Provider tool-call IDs repeat across runs.
+- **One message, two renderers.** A tool-calling AI message can also carry visible
+  text, and a streaming text message can gain tool calls later. It is drawn by the
+  processing group first and by the settled bubble afterwards, so text and
+  reasoning order must be the same in both.
+- **Run-scoped displays have one anchor.** Duration and workspace-change badges
+  belong to a run, and a run can end in several assistant bubbles. Choose the
+  anchor in `core/messages` and render it once.
+- **Tool failures come from structured status.** Use `core/messages/tool-error.ts`.
+  Classifying result text marks normal output as an error.
+- **Tool-call args are model output.** A tool schema can make `description` an
+  object, and a malformed call can carry anything. Read display text with
+  `stringArg` from `core/tools/utils.ts`, because an object rendered as a React
+  child throws and no error boundary keeps it from replacing the page.
+- **Exports read every persisted page.** The loaded window and the compacted
+  checkpoint both omit messages.
 
 The chat header's context-window control is intentionally persistent: while `context_usage` is unavailable, `ContextUsageBadge` renders a gauge placeholder rather than unmounting; once data arrives, the same position shows the percentage. `useThreadTokenUsage` retains placeholder data only when the response `thread_id` still matches the active route, so same-thread refetches do not flicker and cross-thread navigation never displays the previous chat's usage.
 

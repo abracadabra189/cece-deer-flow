@@ -28,6 +28,7 @@ import {
   collectThreadArtifactPaths,
 } from "@/core/artifacts/utils";
 import { useI18n } from "@/core/i18n/hooks";
+import { indexToolResults } from "@/core/messages/tool-result";
 import { extractPresentFilesFromMessage } from "@/core/messages/utils";
 import { env } from "@/env";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -152,10 +153,14 @@ const ChatBoxContent: React.FC<ChatBoxProps> = ({
   const toolArtifacts = thread.values.tool_artifacts;
   const presentedArtifactCreatedAt = useMemo(() => {
     const createdAtByPath = new Map<string, string>();
-    for (const message of thread.messages) {
+    const results = indexToolResults(thread.messages);
+    for (const [index, message] of thread.messages.entries()) {
       const createdAt = message.additional_kwargs?.deerflow_created_at;
       if (typeof createdAt !== "string" || !createdAt) continue;
-      for (const filepath of extractPresentFilesFromMessage(message)) {
+      for (const filepath of extractPresentFilesFromMessage(
+        message,
+        results.get(index) ?? [],
+      )) {
         createdAtByPath.set(filepath, createdAt);
       }
     }
