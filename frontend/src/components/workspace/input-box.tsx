@@ -28,6 +28,7 @@ import {
   type ClipboardEvent,
   type FormEvent,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
 } from "react";
 import { flushSync } from "react-dom";
 import { toast } from "sonner";
@@ -172,6 +173,7 @@ import {
   ARTIFACT_REFERENCE_REQUEST_EVENT,
   type ArtifactReferenceRequest,
 } from "./artifacts/artifact-reference-event";
+import { requestComposerAttachmentPreview } from "./artifacts/composer-attachment-preview-event";
 import {
   CECE_COMPOSER_ASSET_ROOT,
   ComposerAssetIcon,
@@ -681,6 +683,101 @@ export function InputBox({
       inlineReferenceImagePreviews.get(`${reference.kind}:${reference.id}`) ??
       null,
     [inlineReferenceImagePreviews],
+  );
+  const openComposerAttachmentPreview = useCallback(
+    ({
+      id,
+      filename,
+      url,
+      mediaType,
+      file,
+      filepath,
+    }: {
+      id: string;
+      filename: string;
+      url?: string;
+      mediaType?: string;
+      file?: File;
+      filepath?: string;
+    }) => {
+      if (!url) return;
+      requestComposerAttachmentPreview({
+        id: `composer:${id}`,
+        threadId,
+        filename,
+        url,
+        mediaType,
+        file,
+        filepath,
+      });
+    },
+    [threadId],
+  );
+  const openInlineReferencePreview = useCallback(
+    (reference: InlineReference) => {
+      if (reference.kind === "attachment") {
+        const localAttachment = attachmentParts.find(
+          (attachment) => `local:${attachment.id}` === reference.id,
+        );
+        if (localAttachment) {
+          openComposerAttachmentPreview({
+            id: reference.id,
+            filename: localAttachment.filename ?? reference.label,
+            url: localAttachment.url,
+            mediaType: localAttachment.mediaType,
+            file: localAttachment.file,
+          });
+          return;
+        }
+
+        const projectAttachment = projectAttachments.find(
+          (attachment) => `project:${attachment.virtual_path}` === reference.id,
+        );
+        if (projectAttachment) {
+          openComposerAttachmentPreview({
+            id: reference.id,
+            filename: projectAttachment.filename,
+            url: projectAttachment.artifact_url,
+            filepath: projectAttachment.virtual_path,
+          });
+        }
+        return;
+      }
+
+      if (reference.kind === "file") {
+        const projectAttachment = projectAttachments.find(
+          (attachment) => attachment.source_document_id === reference.id,
+        );
+        if (projectAttachment) {
+          openComposerAttachmentPreview({
+            id: reference.id,
+            filename: projectAttachment.filename,
+            url: projectAttachment.artifact_url,
+            filepath: projectAttachment.virtual_path,
+          });
+        }
+      }
+    },
+    [attachmentParts, openComposerAttachmentPreview, projectAttachments],
+  );
+  const handleInlineEditorClick = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      const target = event.target as HTMLElement;
+      const token = target.closest<HTMLElement>("[data-reference]");
+      if (
+        token &&
+        event.currentTarget.contains(token) &&
+        !target.closest(".cecemate-reference-chip-remove")
+      ) {
+        const [reference] = inlineReferences(token.dataset.reference ?? "");
+        if (reference) openInlineReferencePreview(reference);
+      }
+
+      if (event.target === event.currentTarget) {
+        focusContentEditableEnd(inlineSkillTextRef.current);
+      }
+    },
+    [openInlineReferencePreview],
   );
   const hasInlineReferences = inlineRefs.length > 0;
   const conversationReferencesUnavailable =
@@ -3405,7 +3502,7 @@ export function InputBox({
       listId={mentionListId}
       query={mentionQuery?.query ?? ""}
       searchInput={mentionButtonOpen}
-      skillsOnly={mentionButtonOpen}
+      skillsOnly={homeLayout || mentionButtonOpen}
       skills={mentionSkills}
       selectedSkills={inlineRefs
         .filter((ref) => ref.kind === "skill")
@@ -3467,17 +3564,19 @@ export function InputBox({
           </div>
         </div>
       )}
-      {showMentions && !showIntegratedSkillPicker && (
-        <div
-          className={cn(
-            "absolute right-0 left-0 z-50 overflow-y-auto px-1",
-            mentionPlacement.above ? "bottom-full mb-2" : "top-full mt-2",
-          )}
-          style={{ maxHeight: mentionPlacement.maxHeight }}
-        >
-          {mentionPicker}
-        </div>
-      )}
+      {showMentions &&
+        !showIntegratedSkillPicker &&
+        !(homeLayout && isWelcomeMode) && (
+          <div
+            className={cn(
+              "absolute right-0 left-0 z-50 overflow-y-auto px-1",
+              mentionPlacement.above ? "bottom-full mb-2" : "top-full mt-2",
+            )}
+            style={{ maxHeight: mentionPlacement.maxHeight }}
+          >
+            {mentionPicker}
+          </div>
+        )}
       {showCommandSuggestions && !showMentions && (
         <div className="absolute right-0 bottom-full left-0 z-40 mb-2 px-1">
           <div
@@ -3527,11 +3626,13 @@ export function InputBox({
         )}
         disabled={composerLocked}
         data-skill-picker-placement={
-          showIntegratedSkillPicker
-            ? isWelcomeMode
-              ? "bottom"
-              : "top"
-            : undefined
+          homeLayout && isWelcomeMode && showMentions
+            ? "bottom"
+            : showIntegratedSkillPicker
+              ? isWelcomeMode
+                ? "bottom"
+                : "top"
+              : undefined
         }
         globalDrop
         multiple
@@ -3569,7 +3670,18 @@ export function InputBox({
               <PromptInputAttachments className="contents p-0">
                 {(attachment) => (
                   <div className="max-w-60">
-                    <PromptInputAttachment data={attachment} />
+                    <PromptInputAttachment
+                      data={attachment}
+                      onClick={() =>
+                        openComposerAttachmentPreview({
+                          id: `local:${attachment.id}`,
+                          filename: attachment.filename ?? "附件",
+                          url: attachment.url,
+                          mediaType: attachment.mediaType,
+                          file: attachment.file,
+                        })
+                      }
+                    />
                   </div>
                 )}
               </PromptInputAttachments>
@@ -3583,10 +3695,23 @@ export function InputBox({
                     className="flex h-7 max-w-full items-center gap-1.5 rounded-md border border-[#dfe7f6] bg-white py-0 pr-1 pl-2 text-xs font-medium text-[#4d5a70] shadow-[0_1px_1px_rgb(20_32_64_/_0.03)]"
                     data-testid="project-attachment-chip"
                   >
-                    <PaperclipIcon className="size-3 shrink-0 text-[#4f8bff]" />
-                    <span className="max-w-40 truncate">
-                      {attachment.filename}
-                    </span>
+                    <button
+                      className="flex min-w-0 cursor-pointer items-center gap-1.5"
+                      onClick={() =>
+                        openComposerAttachmentPreview({
+                          id: `project:${attachment.virtual_path}`,
+                          filename: attachment.filename,
+                          url: attachment.artifact_url,
+                          filepath: attachment.virtual_path,
+                        })
+                      }
+                      type="button"
+                    >
+                      <PaperclipIcon className="size-3 shrink-0 text-[#4f8bff]" />
+                      <span className="max-w-40 truncate">
+                        {attachment.filename}
+                      </span>
+                    </button>
                     <button
                       aria-label={t.inputBox.removeProjectAttachment}
                       className="focus-visible:ring-primary/40 -mr-0.5 ml-0.5 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm transition-colors hover:bg-[#edf3ff] focus-visible:ring-2 focus-visible:outline-none"
@@ -3638,11 +3763,7 @@ export function InputBox({
           {homeLayout || hasInlineReferences || inlineEditorActive ? (
             <div
               className="cecemate-inline-editor max-h-[150px] min-h-6 w-full min-w-0 cursor-text overflow-y-auto text-[13.5px] leading-[1.85] break-words whitespace-pre-wrap"
-              onClick={(event) => {
-                if (event.target === event.currentTarget) {
-                  focusContentEditableEnd(inlineSkillTextRef.current);
-                }
-              }}
+              onClick={handleInlineEditorClick}
             >
               <span
                 aria-label={placeholder}
@@ -4043,8 +4164,10 @@ export function InputBox({
             )}
           </PromptInputTools>
         </ComposerFooter>
-        {showIntegratedSkillPicker && isWelcomeMode && mentionPicker}
       </PromptInput>
+      {homeLayout && isWelcomeMode && showMentions && (
+        <div className="cecemate-skill-picker-overlay">{mentionPicker}</div>
+      )}
       {!isWelcomeMode && (
         <div className="absolute right-0 -bottom-[17px] left-0 z-0 h-4 bg-white"></div>
       )}

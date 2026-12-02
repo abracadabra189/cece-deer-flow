@@ -3,31 +3,18 @@ import { describe, expect, test } from "@rstest/core";
 import { findSuggestionTemplatePlaceholder } from "@/core/suggestions/placeholders";
 
 describe("findSuggestionTemplatePlaceholder", () => {
-  test("finds Chinese [主题] and returns correct range", () => {
+  test("finds an empty placeholder and returns correct range", () => {
     const result = findSuggestionTemplatePlaceholder(
-      "深入浅出的研究一下[主题]，并总结发现。",
+      "深入浅出的研究一下[]，并总结发现。",
     );
-    expect(result).toEqual({ start: 9, end: 13 });
+    expect(result).toEqual({ start: 9, end: 11 });
   });
 
-  test("finds English [topic] and returns correct range", () => {
+  test("finds a whitespace-only placeholder", () => {
     const result = findSuggestionTemplatePlaceholder(
-      "Write a blog post about the latest trends on [topic]",
+      "Write a blog post about [   ]",
     );
-    expect(result).toEqual({ start: 45, end: 52 });
-  });
-
-  test("finds Chinese [来源] placeholder", () => {
-    const result =
-      findSuggestionTemplatePlaceholder("从[来源]收集数据并创建报告。");
-    expect(result).not.toBeNull();
-  });
-
-  test("finds English [source] placeholder", () => {
-    const result = findSuggestionTemplatePlaceholder(
-      "Collect data from [source] and create a report.",
-    );
-    expect(result).not.toBeNull();
+    expect(result).toEqual({ start: 24, end: 29 });
   });
 
   test("returns null for normal text without brackets", () => {
@@ -42,16 +29,22 @@ describe("findSuggestionTemplatePlaceholder", () => {
     ).toBeNull();
   });
 
+  test("returns null for editable skill template defaults", () => {
+    expect(
+      findSuggestionTemplatePlaceholder(
+        "跟踪[全国][科技赛道]的早期项目融资",
+      ),
+    ).toBeNull();
+  });
+
   test("returns null for empty text", () => {
     expect(findSuggestionTemplatePlaceholder("")).toBeNull();
   });
 
-  test("detects placeholder case-insensitively for English", () => {
+  test("returns null when brackets contain a default value", () => {
     expect(
       findSuggestionTemplatePlaceholder("Research [Topic] deeply"),
-    ).not.toBeNull();
-    expect(
-      findSuggestionTemplatePlaceholder("Research [TOPIC] deeply"),
-    ).not.toBeNull();
+    ).toBeNull();
+    expect(findSuggestionTemplatePlaceholder("从[来源]收集数据")).toBeNull();
   });
 });

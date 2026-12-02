@@ -343,7 +343,7 @@ export function MentionPicker({
         )}
       >
         {ceceMate && skillsOnly ? (
-          <span>技能</span>
+          <span>技能与指令</span>
         ) : searchInput ? (
           <input
             aria-label={labels.mentionSearch}

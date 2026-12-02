@@ -641,7 +641,8 @@ body:has(.cecemate-theme) {
   background: #f7f7f9;
   border: 0;
 }
-.cecemate-theme [data-slot="sidebar-inset"]:has(.cece-home) {
+.cecemate-theme [data-slot="sidebar-inset"]:has(.cece-home),
+.cecemate-theme [data-slot="sidebar-inset"]:has(.cecemate-skills-page) {
   margin: 10px;
   overflow: hidden;
   border-radius: 16px;
@@ -680,10 +681,13 @@ body:has(.cecemate-theme) {
     linear-gradient(0deg, #f3f9ff 0%, #f3f9ff 100%),
     linear-gradient(90deg, #f0fbff 0%, #ecf5ff 100%);
 }
-.home-nav[data-expanded="true"] .home-new-task,
-.home-nav[data-expanded="true"] .home-nav-link {
+.home-nav[data-expanded="true"] .home-new-task {
   width: calc(100% - 16px);
   margin-inline: 8px;
+}
+.home-nav[data-expanded="true"] .home-nav-link {
+  width: 100%;
+  padding-inline: 8px;
 }
 .home-nav-link {
   display: flex;
@@ -713,17 +717,17 @@ body:has(.cecemate-theme) {
   padding: 4px;
   border-radius: 6px;
 }
-.home-nav[data-expanded="false"]
-  .home-new-task
-  + .home-nav-link
-  .home-nav-icon-shell,
 .home-nav[data-expanded="false"] .home-nav-link:hover .home-nav-icon-shell {
   background: #eaf0f5;
 }
-.home-nav-link:hover,
 .home-history-header button:hover,
 .home-preferences:hover {
   color: #168dff;
+}
+.home-nav[data-expanded="true"] .home-nav-link:hover {
+  color: #3f4449;
+  border-radius: 6px;
+  background: #eeeef2;
 }
 .home-preferences {
   display: flex;
@@ -1281,11 +1285,15 @@ body:has(.cecemate-theme) {
   border: 1px solid var(--color-gray-grey-400, #e0e6eb);
   border-radius: 16px;
   background: #fff;
-  box-shadow: 0 10px 24px 0 rgba(25, 47, 72, 0.08);
+  box-shadow: none;
   text-align: left;
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease;
 }
 .home-examples button:hover {
   border-color: #8bc5ff;
+  box-shadow: 0 10px 24px 0 rgba(25, 47, 72, 0.08);
 }
 .home-card-media {
   position: relative;
@@ -1328,7 +1336,7 @@ body:has(.cecemate-theme) {
   font-size: 16px;
   font-weight: 500;
   line-height: 24px;
-  color: #282B2E;
+  color: #282b2e;
 }
 .home-examples strong > span {
   min-width: 0;
@@ -1345,13 +1353,14 @@ body:has(.cecemate-theme) {
 }
 .home-examples p {
   margin-top: 6px;
-  color: #626A71;
+  color: #626a71;
   font-size: 12px;
   line-height: 20px;
   white-space: pre-line;
 }
 @media (max-width: 767px) {
-  .cecemate-theme [data-slot="sidebar-inset"]:has(.cece-home) {
+  .cecemate-theme [data-slot="sidebar-inset"]:has(.cece-home),
+  .cecemate-theme [data-slot="sidebar-inset"]:has(.cecemate-skills-page) {
     margin: 4px;
   }
   .cece-home > main {
@@ -1938,6 +1947,23 @@ body:has(.cecemate-theme) {
   border-top: 1px solid var(--color-gray-grey-300, #edf2f8) !important;
   border-radius: 0 0 14px 14px !important;
 }
+.cece-ui .cecemate-composer[data-skill-picker-placement="bottom"] {
+  border-radius: 16px 16px 0 0;
+}
+.cecemate-skill-picker-overlay {
+  position: absolute;
+  z-index: 50;
+  top: calc(100% - 1px);
+  right: 0;
+  left: 0;
+}
+.cecemate-skill-picker-overlay .cecemate-skill-picker {
+  width: 100%;
+  border: 1.2px solid #87c5ff;
+  border-top: 1px solid var(--color-gray-grey-300, #edf2f8);
+  border-radius: 0 0 16px 16px;
+  box-shadow: 0 18px 36px rgba(43, 171, 214, 0.16);
+}
 .cecemate-skill-picker-heading {
   margin: 0 0 8px;
   padding: 0;
@@ -1995,6 +2021,10 @@ body:has(.cecemate-theme) {
 }
 .cecemate-chat-panel-group {
   padding: 8px;
+  background: #f7f7f9;
+}
+.cecemate-home-result-panel-group {
+  padding: 8px 0 8px 8px;
   background: #f7f7f9;
 }
 .cecemate-chat-surface,
@@ -2313,6 +2343,23 @@ body:has(.cecemate-theme) {
 }
 .cecemate-artifact-browser-preview {
   background: #fff;
+}
+.cecemate-composer-media-preview {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 360px;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: #fff;
+}
+.cecemate-composer-media-preview video {
+  max-width: 100%;
+  max-height: 100%;
+}
+.cecemate-composer-media-preview audio {
+  width: min(100%, 520px);
 }
 .cecemate-artifact-unsupported {
   display: flex;

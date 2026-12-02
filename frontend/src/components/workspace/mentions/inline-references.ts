@@ -245,7 +245,10 @@ export function renderReferenceEditor(
                 ? "extension-mention-chip"
                 : "inline-skill-reference";
     token.className =
-      "cecemate-reference-chip inline-flex items-center gap-1 align-baseline font-medium select-all " +
+      "cecemate-reference-chip inline-flex items-center gap-1 align-baseline font-medium " +
+      (ref.kind === "file" || ref.kind === "attachment"
+        ? "cursor-pointer select-none "
+        : "select-all ") +
       (ref.kind === "skill"
         ? "text-blue-600 dark:text-blue-400"
         : ref.kind === "file"
@@ -257,6 +260,9 @@ export function renderReferenceEditor(
               : ref.kind === "extension"
                 ? "text-teal-600 dark:text-teal-400"
                 : "text-violet-600 dark:text-violet-400");
+    if (ref.kind === "file" || ref.kind === "attachment") {
+      token.addEventListener("mousedown", (event) => event.preventDefault());
+    }
     const icon = document.createElement("img");
     icon.alt = "";
     icon.setAttribute("aria-hidden", "true");

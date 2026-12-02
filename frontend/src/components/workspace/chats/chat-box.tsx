@@ -1,4 +1,3 @@
-import { FilesIcon, XIcon } from "lucide-react";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -8,14 +7,11 @@ import {
   usePanelRef,
 } from "react-resizable-panels";
 
-import { ConversationEmptyState } from "@/components/ai-elements/conversation";
-import { Button } from "@/components/ui/button";
 import {
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Sheet,
   SheetContent,
@@ -35,6 +31,11 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 
 import { CeceMateArtifactPanel } from "../artifacts/cecemate-artifact-panel";
+import { ComposerAttachmentPreview } from "../artifacts/composer-attachment-preview";
+import {
+  COMPOSER_ATTACHMENT_PREVIEW_EVENT,
+  type ComposerAttachmentPreview as ComposerAttachmentPreviewData,
+} from "../artifacts/composer-attachment-preview-event";
 import { useArtifacts } from "../artifacts/context";
 import { useMaybeBrowserView } from "../browser-view/context";
 import {
@@ -58,13 +59,6 @@ const ArtifactFileDetail = dynamic(
   () =>
     import("../artifacts/artifact-file-detail").then(
       (module) => module.ArtifactFileDetail,
-    ),
-  { loading: RightPanelLoading },
-);
-const ArtifactFileList = dynamic(
-  () =>
-    import("../artifacts/artifact-file-list").then(
-      (module) => module.ArtifactFileList,
     ),
   { loading: RightPanelLoading },
 );
@@ -139,12 +133,75 @@ const ChatBoxContent: React.FC<ChatBoxProps> = ({
     setArtifacts,
     select: selectArtifact,
     deselect,
+    returnToList,
     selectedArtifact,
   } = useArtifacts();
   const sidecar = useMaybeSidecar();
   const sidecarOpen = sidecar?.open ?? false;
   const browserView = useMaybeBrowserView();
   const browserViewOpen = browserEnabled && (browserView?.open ?? false);
+  const [composerAttachmentPreviews, setComposerAttachmentPreviews] = useState<
+    ComposerAttachmentPreviewData[]
+  >([]);
+  const [
+    activeComposerAttachmentPreviewId,
+    setActiveComposerAttachmentPreviewId,
+  ] = useState<string | null>(null);
+  const composerAttachmentPreview = useMemo(
+    () =>
+      composerAttachmentPreviews.find(
+        (preview) => preview.id === activeComposerAttachmentPreviewId,
+      ) ?? null,
+    [activeComposerAttachmentPreviewId, composerAttachmentPreviews],
+  );
+  useEffect(() => {
+    const handleComposerAttachmentPreview = (event: Event) => {
+      const preview = (event as CustomEvent<ComposerAttachmentPreviewData>)
+        .detail;
+      if (preview?.threadId !== threadId) return;
+
+      returnToList();
+      setComposerAttachmentPreviews((current) => {
+        const index = current.findIndex((item) => item.id === preview.id);
+        if (index < 0) return [...current, preview];
+        const next = [...current];
+        next[index] = preview;
+        return next;
+      });
+      setActiveComposerAttachmentPreviewId(preview.id);
+      sidecar?.close();
+      browserView?.close();
+      messageDetails?.close({ restoreFocus: false });
+      setArtifactsOpen(true);
+    };
+
+    window.addEventListener(
+      COMPOSER_ATTACHMENT_PREVIEW_EVENT,
+      handleComposerAttachmentPreview,
+    );
+    return () => {
+      window.removeEventListener(
+        COMPOSER_ATTACHMENT_PREVIEW_EVENT,
+        handleComposerAttachmentPreview,
+      );
+    };
+  }, [
+    browserView,
+    messageDetails,
+    returnToList,
+    setArtifactsOpen,
+    sidecar,
+    threadId,
+  ]);
+
+  useEffect(() => {
+    setComposerAttachmentPreviews([]);
+    setActiveComposerAttachmentPreviewId(null);
+  }, [threadId]);
+
+  useEffect(() => {
+    if (selectedArtifact) setActiveComposerAttachmentPreviewId(null);
+  }, [selectedArtifact]);
 
   const [autoSelectFirstArtifact, setAutoSelectFirstArtifact] = useState(true);
   // A reopened thread's values carry no `artifacts` (see
@@ -240,6 +297,7 @@ const ChatBoxContent: React.FC<ChatBoxProps> = ({
   const rightPanelOpen = activeRightPanel !== null;
   const [renderedRightPanel, setRenderedRightPanel] =
     useState<RightPanelKind | null>(activeRightPanel);
+  const useCeceResultLayout = ceceLayout || renderedRightPanel === "artifacts";
 
   const resizableIdBase = useMemo(() => {
     return pathname.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
@@ -395,78 +453,52 @@ const ChatBoxContent: React.FC<ChatBoxProps> = ({
       return <SidecarPanel />;
     }
     if (renderedRightPanel === "artifacts") {
-      if (ceceLayout) {
-        return (
-          <CeceMateArtifactPanel
-            artifacts={artifacts}
-            artifactEntries={toolArtifacts}
-            artifactCreatedAtFallback={presentedArtifactCreatedAt}
-            onClose={() => setArtifactsOpen(false)}
-            renderDetail={(filepath) => (
+      return (
+        <CeceMateArtifactPanel
+          artifacts={artifacts}
+          artifactEntries={toolArtifacts}
+          artifactCreatedAtFallback={presentedArtifactCreatedAt}
+          composerPreview={composerAttachmentPreview}
+          composerPreviews={composerAttachmentPreviews}
+          onCloseComposerPreview={(id) => {
+            setComposerAttachmentPreviews((current) =>
+              current.filter((preview) => preview.id !== id),
+            );
+            setActiveComposerAttachmentPreviewId((current) =>
+              current === id ? null : current,
+            );
+          }}
+          onSelectComposerPreview={(id) => {
+            returnToList();
+            setActiveComposerAttachmentPreviewId(id);
+          }}
+          onClose={() => setArtifactsOpen(false)}
+          renderDetail={(filepath) =>
+            composerAttachmentPreview?.id === filepath ? (
+              composerAttachmentPreview.filepath ? (
+                <ArtifactFileDetail
+                  ceceMate
+                  className="size-full"
+                  filepath={composerAttachmentPreview.filepath}
+                  threadId={threadId}
+                />
+              ) : (
+                <ComposerAttachmentPreview
+                  preview={composerAttachmentPreview}
+                />
+              )
+            ) : (
               <ArtifactFileDetail
                 ceceMate
                 className="size-full"
                 filepath={filepath}
                 threadId={threadId}
               />
-            )}
-            selectedArtifact={selectedArtifact}
-            threadId={threadId}
-          />
-        );
-      }
-      return (
-        <div className="border-border bg-card relative flex size-full flex-col overflow-hidden rounded-xl border">
-          <header className="border-border flex h-12 shrink-0 items-center border-b px-4">
-            <h2 className="text-sm font-semibold">{t.common.resultArea}</h2>
-          </header>
-          <div className="border-border shrink-0 border-b px-4 pt-2">
-            <span className="border-ring text-ring inline-flex items-center gap-1 border-b-2 px-2 pb-2 text-sm font-semibold">
-              {t.common.resultArtifacts}
-              <span className="text-muted-foreground text-xs font-medium">
-                {artifacts.length}
-              </span>
-            </span>
-          </div>
-          <div className="absolute top-2 right-2 z-30">
-            <Button
-              aria-label={t.common.close}
-              size="icon-sm"
-              title={t.common.close}
-              variant="ghost"
-              onClick={() => {
-                setArtifactsOpen(false);
-              }}
-            >
-              <XIcon />
-            </Button>
-          </div>
-          <div className="min-h-0 grow">
-            {selectedArtifact ? (
-              <ArtifactFileDetail
-                className="size-full"
-                filepath={selectedArtifact}
-                threadId={threadId}
-              />
-            ) : artifacts.length === 0 ? (
-              <div className="grid size-full place-items-center p-4">
-                <ConversationEmptyState
-                  icon={<FilesIcon />}
-                  title="暂未选择产物"
-                  description="请从对话中的产物入口打开预览"
-                />
-              </div>
-            ) : (
-              <ScrollArea className="size-full">
-                <ArtifactFileList
-                  className="p-4"
-                  files={artifacts}
-                  threadId={threadId}
-                />
-              </ScrollArea>
-            )}
-          </div>
-        </div>
+            )
+          }
+          selectedArtifact={selectedArtifact}
+          threadId={threadId}
+        />
       );
     }
     return null;
@@ -475,11 +507,12 @@ const ChatBoxContent: React.FC<ChatBoxProps> = ({
     selectedArtifact,
     threadId,
     artifacts,
+    composerAttachmentPreview,
+    composerAttachmentPreviews,
     toolArtifacts,
     presentedArtifactCreatedAt,
-    ceceLayout,
+    returnToList,
     setArtifactsOpen,
-    t,
   ]);
 
   if (isMobile) {
@@ -538,7 +571,10 @@ const ChatBoxContent: React.FC<ChatBoxProps> = ({
       onLayoutChanged={handlePanelGroupLayoutChanged}
       className={cn(
         "[container-type:inline-size] size-full min-h-0",
-        ceceLayout && "cecemate-chat-panel-group",
+        ceceLayout
+          ? "cecemate-chat-panel-group"
+          : renderedRightPanel === "artifacts" &&
+              "cecemate-home-result-panel-group",
         // The sized flex item is the library's own `[data-panel]` element, not
         // the child `className` lands on, so the open/close transition has to be
         // addressed from here.
@@ -554,7 +590,7 @@ const ChatBoxContent: React.FC<ChatBoxProps> = ({
         <div
           className={cn(
             "relative size-full min-h-0 min-w-0",
-            ceceLayout && "cecemate-chat-surface",
+            useCeceResultLayout && "cecemate-chat-surface",
           )}
           id="chat"
         >
@@ -567,7 +603,7 @@ const ChatBoxContent: React.FC<ChatBoxProps> = ({
         disabled={!rightPanelOpen}
         className={cn(
           "bg-[#e5eaf5] opacity-60 transition-opacity duration-200 ease-out hover:opacity-100 motion-reduce:transition-none",
-          ceceLayout &&
+          useCeceResultLayout &&
             (rightPanelOpen
               ? "cecemate-chat-panel-gap"
               : "cecemate-chat-panel-gap-closed"),
@@ -588,7 +624,7 @@ const ChatBoxContent: React.FC<ChatBoxProps> = ({
           aria-hidden={!rightPanelOpen}
           className={cn(
             "size-full min-h-0 min-w-0 overflow-hidden border-l border-[#e5eaf5] bg-[#f5f7fa] transition-opacity duration-[280ms] ease-out motion-reduce:transition-none",
-            ceceLayout && "cecemate-artifact-surface",
+            useCeceResultLayout && "cecemate-artifact-surface",
             rightPanelOpen ? "opacity-100" : "pointer-events-none opacity-0",
           )}
           id="artifacts"
@@ -596,7 +632,9 @@ const ChatBoxContent: React.FC<ChatBoxProps> = ({
           <div
             className={cn(
               "ml-auto h-full",
-              renderedRightPanel === "artifacts" && !ceceLayout ? "p-4" : "p-0",
+              renderedRightPanel === "artifacts" && !useCeceResultLayout
+                ? "p-4"
+                : "p-0",
             )}
             style={
               pinnedContentWidth === null

@@ -1879,6 +1879,10 @@ export function upsertThreadInSearchCache(
         return {
           ...thread,
           ...t,
+          // The run-created snapshot carries the newest lifecycle state.
+          // Preserve the richer cached title/metadata below, but do not let
+          // its stale idle status hide the running indicator in the sidebar.
+          status: thread.status,
           metadata: {
             ...(thread.metadata ?? {}),
             ...(t.metadata ?? {}),
@@ -1897,11 +1901,52 @@ export function upsertThreadInInfiniteCache(
   queryClient: QueryClient,
   thread: AgentThread,
 ) {
+  const mergeCachedThread = (cached: AgentThread): AgentThread =>
+    cached.thread_id === thread.thread_id
+      ? {
+          ...thread,
+          ...cached,
+          // Keep cached display data while applying the new run state.
+          status: thread.status,
+          metadata: {
+            ...(thread.metadata ?? {}),
+            ...(cached.metadata ?? {}),
+          },
+          values: {
+            ...thread.values,
+            ...cached.values,
+          },
+        }
+      : cached;
+  const mergePages = (data: InfiniteThreadsData): InfiniteThreadsData => ({
+    ...data,
+    pages: data.pages.map((page) => ({
+      ...page,
+      threads: page.threads.map(mergeCachedThread),
+    })),
+  });
+
   // Run-created snapshots do not carry archive metadata. Let the server
   // decide membership instead of injecting a running chat into both views.
+  // Existing rows are safe to update, though, and the home sidebar uses an
+  // archived:false cache, so mirror the lifecycle state there immediately.
   const hasArchiveFilter = ({ queryKey }: { queryKey: readonly unknown[] }) =>
     typeof (queryKey[2] as InfiniteThreadsParams | undefined)?.archived ===
     "boolean";
+  queryClient.setQueriesData(
+    {
+      queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX,
+      exact: false,
+      predicate: hasArchiveFilter,
+    },
+    (oldData: InfiniteThreadsData | undefined) => {
+      if (!oldData) return oldData;
+      const exists = oldData.pages.some((page) =>
+        page.threads.some((cached) => cached.thread_id === thread.thread_id),
+      );
+      return exists ? mergePages(oldData) : oldData;
+    },
+  );
   void queryClient.invalidateQueries({
     queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX,
     predicate: hasArchiveFilter,
@@ -1917,31 +1962,14 @@ export function upsertThreadInInfiniteCache(
         return oldData;
       }
 
-      const merged = oldData.pages.map((page) => ({
-        ...page,
-        threads: page.threads.map((t) =>
-          t.thread_id === thread.thread_id
-            ? {
-                ...thread,
-                ...t,
-                metadata: {
-                  ...(thread.metadata ?? {}),
-                  ...(t.metadata ?? {}),
-                },
-                values: {
-                  ...thread.values,
-                  ...t.values,
-                },
-              }
-            : t,
-        ),
-      }));
+      const mergedData = mergePages(oldData);
+      const merged = mergedData.pages;
 
       const exists = merged.some((page) =>
         page.threads.some((t) => t.thread_id === thread.thread_id),
       );
       if (exists) {
-        return { ...oldData, pages: merged };
+        return mergedData;
       }
 
       const firstPage = merged[0] ?? {

@@ -429,11 +429,11 @@ describe("goal request lifecycle", () => {
 
 describe("findSuggestionTemplatePlaceholder", () => {
   it("locates a topic/source placeholder", () => {
-    const found = findSuggestionTemplatePlaceholder("Research [topic] deeply");
+    const found = findSuggestionTemplatePlaceholder("Research [] deeply");
     expect(found).not.toBeNull();
     expect(
-      found && "Research [topic] deeply".slice(found.start, found.end),
-    ).toBe("[topic]");
+      found && "Research [] deeply".slice(found.start, found.end),
+    ).toBe("[]");
   });
 
   it("returns null when no placeholder is present", () => {

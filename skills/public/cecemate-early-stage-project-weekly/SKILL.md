@@ -31,7 +31,7 @@ description: 当用户需要生成天使轮、Pre-A、A 或 A+ 轮融资的早�
 - 周期：用户未指定时，使用上一完整自然周（周一至周日）；周次使用日期库的 ISO 周编号计算，不手工估算。用户指定日期区间时按其要求。
 - 轮次：天使轮、Pre-A 轮、A 轮、A+ 轮；种子轮仅在用户明确要求时纳入。
 - 范围：默认全国；用户可指定区域或产业。
-- 交付：在 `/mnt/user-data/workspace/<报告名>/` 保存原始数据、标准化事件、汇总结果与必要图形；按 `cecemate-format` 的网页规范直接生成 `/mnt/user-data/outputs/<报告名>.html`，并运行其 HTML 校验脚本。用户未指定时，报告名使用 `早期科技项目融资周报_YYYY年第WW周`。
+- 交付：在 `/mnt/user-data/workspace/<报告名>/` 保存原始数据、标准化事件、汇总结果与必要图形；按本技能 `references/visual-style.md` 直接生成 `/mnt/user-data/outputs/<报告名>.html`，品牌与免责声明沿用 `cecemate-format` 并运行其 HTML 校验。默认波浪版，可按用户要求切换竖纹版或科技版。用户未指定时，报告名使用 `早期科技项目融资周报_YYYY年第WW周`。
 
 ## 执行编排
 
@@ -46,7 +46,7 @@ description: 当用户需要生成天使轮、Pre-A、A 或 A+ 轮融资的早�
 3. 按 `references/data-pipeline.md` 导入原始响应，由固定脚本完成字段映射、完整分页检查，衔接 `prepare_data.py` 完成 `references/data-contract.md` 的校验、去重和统计。先检查导入问题，再读取汇总和重点候选。
 4. 从事件中选出 5–10 个重点项目。按 MCP playbook 复用已有结果，再补齐企业、图谱、股权、团队、历史融资与人物关系维度；同一主体、条件和口径不重复查询。证据不足时宁可少选，不凑数量。
 5. 阅读 `references/report-spec.md`，根据同一份汇总结果与已核验事实组织报告。事实、观察、待核事项分开写。
-6. 读取 `/mnt/skills/public/cecemate-format/SKILL.md` 及其 `references/web-spec.md`，基于同一份已核验的汇总结果直接生成完整 HTML，写入 `/mnt/user-data/outputs/<报告名>.html`。按网页规范放置页头和页脚 Logo、`main` 末尾的免责声明；运行 `python /mnt/skills/public/cecemate-format/scripts/check_web_required.py /mnt/user-data/outputs/<报告名>.html`，未通过则修正后重检。HTML 不调用 `render.py`。
+6. 成稿阶段读取 `references/visual-style.md`，复用共用布局、样式和所选封面资源。视觉以本技能三种主题为准，品牌资源与校验沿用 `cecemate-format`；基于同一份已核验的汇总结果直接写完整 HTML，页头与页脚保留 Logo，`main` 末尾保留免责声明。运行 `python /mnt/skills/public/cecemate-format/scripts/check_web_required.py /mnt/user-data/outputs/<报告名>.html`。HTML 不调用 `render.py`，不改变取数或统计逻辑。
 7. 按 `references/quality-checklist.md` 自检，通过后才交付文件路径、关键数字与数据缺口说明。
 
 用户已指定的日期与轮次直接执行。本周查询成功且完整分页为零时，交付零事件报告，明确实际日期、轮次与查询截至日；重点项目和赛道结论按无样本处理，不编造项目，也不擅自改查上周、整月或其他轮次。只有关键范围确实缺失且无法采用默认值时才澄清。一次请求完成取数与报告，预算收尾不冒充完整交付。
@@ -60,4 +60,5 @@ description: 当用户需要生成天使轮、Pre-A、A 或 A+ 轮融资的早�
 - 首次取数或字段异常时阅读 `references/mcp-playbook.md`。
 - 清洗、去重、金额或分类时阅读 `references/data-contract.md`。
 - 编写正文与 HTML 信息架构时阅读 `references/report-spec.md`。
+- 生成 HTML 时阅读 `references/visual-style.md`，只加载所选主题资源。
 - 交付前阅读 `references/quality-checklist.md`。
