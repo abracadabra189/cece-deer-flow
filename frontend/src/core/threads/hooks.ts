@@ -157,7 +157,7 @@ type SendMessageOptions = {
   onSent?: () => void;
 };
 
-export const THREAD_RUN_RECURSION_LIMIT = 1000;
+export const THREAD_RUN_RECURSION_LIMIT = 2000;
 export const HITL_APPROVAL_ACCEPTANCE_TIMEOUT_MS = 10_000;
 
 type PausedRunContext = {

@@ -481,8 +481,10 @@ in a single run. The unified Gateway path uses the top-level `recursion_limit`
 from `config.yaml` (default `100`) when a request does not provide one. Clients
 can still set `recursion_limit` explicitly in the request body, and a valid
 request value takes precedence. Scheduled-task launches do not take a client body: they
-use `scheduler.recursion_limit` from `config.yaml` (default `1000`, matching
-the web UI). For safety, the Gateway clamps any supplied
+use `scheduler.recursion_limit` from `config.yaml` (default `1000`). The web UI
+requests `2000`; the CeCe dev172 configuration sets `max_recursion_limit: 2000`
+to allow that request. Other deployments retain their configured ceiling.
+For safety, the Gateway clamps any supplied
 or configured value to a server ceiling (`max_recursion_limit` in `config.yaml`,
 default `1000`) so a single run cannot execute unbounded graph steps (runaway
 LLM cost / DoS); invalid or non-positive request values fall back to the
