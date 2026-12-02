@@ -89,7 +89,6 @@ import {
 import { useConversationReferencesCapability } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import { polishInputDraft } from "@/core/input-polish/api";
-import { formatTokenCount } from "@/core/messages/usage";
 import {
   isHiddenFromUIMessage,
   type FileInMessage,
@@ -138,12 +137,8 @@ import {
   type ComposerDraftArtifactReference,
   writeComposerDraft,
 } from "@/core/threads/composer-draft";
-import { useThreadTokenUsage } from "@/core/threads/hooks";
 import type { RunInputMode } from "@/core/threads/run-inputs";
-import {
-  selectContextUsage,
-  threadTokenUsageQueryKey,
-} from "@/core/threads/token-usage";
+import { threadTokenUsageQueryKey } from "@/core/threads/token-usage";
 import { textOfMessage } from "@/core/threads/utils";
 import {
   formatUploadSize,
@@ -180,7 +175,6 @@ import {
   composerFileIcon,
   composerModelIcon,
 } from "./cecemate/composer-assets";
-import { formatContextUsagePercentage } from "./context-usage-format";
 import {
   abortGoalRequest,
   beginGoalRequest,
@@ -232,6 +226,7 @@ import {
   ModelPickerContent,
   ModelPickerTrigger,
 } from "./model-picker-content";
+import { RunTokenUsageRing } from "./run-token-usage-ring";
 import { ReferenceAttachmentSummary, useMaybeSidecar } from "./sidecar";
 import {
   normalizeGoalStatusRead,
@@ -540,13 +535,10 @@ export function InputBox({
   const { models } = useModels();
   const { user } = useAuth();
   const { thread, isMock } = useThread();
+  const [runUsageSubmissionKey, setRunUsageSubmissionKey] = useState(0);
   const [draftArtifactReferences, setDraftArtifactReferences] = useState<
     ComposerDraftArtifactReference[]
   >([]);
-  const threadTokenUsage = useThreadTokenUsage(threadId, {
-    enabled: homeLayout && !isMock,
-  });
-  const contextUsage = selectContextUsage(threadTokenUsage.data);
   const artifacts = useMemo<ArtifactEntry[]>(() => {
     const toolArtifacts = thread.values?.tool_artifacts ?? [];
     const artifactPaths = collectThreadArtifactPaths(
@@ -1885,7 +1877,10 @@ export function InputBox({
           );
         },
       };
-      const submit = () => onSubmit?.(message, submitOptions);
+      const submit = () => {
+        setRunUsageSubmissionKey((key) => key + 1);
+        return onSubmit?.(message, submitOptions);
+      };
 
       // Guard against submitting before the initial model auto-selection
       // effect has flushed thread settings to storage/state.
@@ -3166,7 +3161,7 @@ export function InputBox({
       }
 
       const text =
-        readReferenceClipboard(event.clipboardData) ||
+        readReferenceClipboard(event.clipboardData) ??
         event.clipboardData.getData("text/plain");
       if (!text) {
         return;
@@ -3376,57 +3371,17 @@ export function InputBox({
     threadId,
   ]);
 
-  const contextPercentage = Math.max(
-    0,
-    Math.min(100, contextUsage?.percentage ?? 0),
-  );
-  const formattedContextPercentage =
-    formatContextUsagePercentage(contextUsage?.percentage) ?? "0";
-  const contextNearLimit = contextPercentage >= 85;
   const contextUsageControl = homeLayout ? (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          aria-label={`上下文已使用 ${formattedContextPercentage}%`}
-          className="cecemate-context-usage"
-          type="button"
-        >
-          <span
-            className="cecemate-context-usage-ring"
-            data-warning={contextNearLimit ? "true" : undefined}
-            style={{
-              background: `conic-gradient(${contextNearLimit ? "#e62c3b" : "#528bff"} ${contextPercentage}%, ${contextNearLimit ? "#ffd0d0" : "#d0e0ff"} 0)`,
-            }}
-          >
-            <span />
-          </span>
-        </button>
-      </TooltipTrigger>
-      <TooltipContent
-        align="center"
-        className="cecemate-context-tooltip"
-        side="top"
-        sideOffset={10}
-      >
-        <p className="cecemate-context-tooltip-summary">
-          <span>上下文已使用</span>
-          <span className="cecemate-context-tooltip-tokens">
-            {formatTokenCount(contextUsage?.tokenCount ?? 0)}/
-            {contextUsage?.maxContextTokens
-              ? formatTokenCount(contextUsage.maxContextTokens)
-              : "--"}
-          </span>
-          <strong data-warning={contextNearLimit ? "true" : undefined}>
-            {formattedContextPercentage}%
-          </strong>
-        </p>
-        {contextNearLimit ? (
-          <p className="cecemate-context-tooltip-warning">
-            接近上限，继续对话将自动压缩早期内容
-          </p>
-        ) : null}
-      </TooltipContent>
-    </Tooltip>
+    <RunTokenUsageRing
+      threadId={isWelcomeMode ? undefined : threadId}
+      ownerId={user?.id}
+      running={
+        thread.isLoading || status === "streaming" || status === "submitted"
+      }
+      submitting={status === "submitted"}
+      submissionKey={runUsageSubmissionKey}
+      enabled={!isMock}
+    />
   ) : null;
   const modeMenu = (
     <DropdownMenu>
