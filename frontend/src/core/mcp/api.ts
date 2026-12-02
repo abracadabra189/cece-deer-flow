@@ -29,6 +29,34 @@ async function readErrorDetail(
   return typeof error.detail === "string" ? error.detail : fallback;
 }
 
+export async function requestMCPLoginUrl(): Promise<string> {
+  const response = await fetch(`${getBackendBaseURL()}/api/mcp/login`, {
+    method: "POST",
+  });
+  if (!response.ok) {
+    throw new MCPConfigRequestError(
+      response.status,
+      await readErrorDetail(response, "MCP 平台登录失败，请稍后重试"),
+    );
+  }
+
+  const result = (await response.json()) as { url?: unknown };
+  if (typeof result.url !== "string" || result.url.trim().length === 0) {
+    throw new Error("MCP 平台未返回有效跳转地址");
+  }
+
+  const url = result.url.trim();
+  try {
+    const parsedUrl = new URL(url);
+    if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+      throw new Error();
+    }
+  } catch {
+    throw new Error("MCP 平台返回的跳转地址无效");
+  }
+  return url;
+}
+
 export async function loadMCPConfig(scope: MCPScope = "deployment") {
   const response = await fetch(`${getBackendBaseURL()}${configPath(scope)}`);
   if (!response.ok) {
