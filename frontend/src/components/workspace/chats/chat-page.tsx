@@ -14,7 +14,6 @@ import {
   type InputBoxSubmitOptions,
 } from "@/components/workspace/input-box";
 import { KnowledgeScopeSelector } from "@/components/workspace/knowledge-scope-selector";
-import { referenceToken } from "@/components/workspace/mentions/inline-references";
 import {
   MessageList,
   MESSAGE_LIST_DEFAULT_PADDING_BOTTOM,
@@ -529,11 +528,10 @@ export default function ChatPage() {
     text: string;
   } | null>(null);
   const handleWelcomeTask = useCallback(
-    (prompt: string, skillName: string, displayName: string) => {
-      const skillToken = referenceToken("skill", skillName, displayName);
+    (prompt: string) => {
       setHomeSkillDraftRequest({
         id: ++homeSkillDraftSequence.current,
-        text: `${skillToken}${prompt.trim() ? ` ${prompt.trim()}` : ""}`,
+        text: prompt.trim(),
       });
     },
     [],
