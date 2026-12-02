@@ -6,9 +6,9 @@ starter_prompt: 请为我指定的企业生成风险监控报告，涵盖经营�
 starter_references: []
 display_description: 围绕单一企业开展查询与问答，生成风险监测报告并援引交付文档
 example_queries:
-  - "请生成最近一周新能源产业的企业风险监测简报。"
-  - cecemate-enterprise-risk-report_query2
-  - cecemate-enterprise-risk-report_query3
+  - "帮我给整理一份上海市类脑智能产业的企业清单，并对这些企业企业做一份月度风险监控报告"
+  - "帮我做一份本月江苏省生物制造产业新成立企业的风险监控报告"
+  - "浙江省过去一周哪些企业有新的融资动向？帮我对这些企业生成一份风险监控周报"
 icon_path: /images/skills/enterprise-risk-report.svg
 display_name: 企业风险监测报告
 description: 当用户要求对单家或多家企业生成风险监控报告/月报等交付型文档时，优先使用本技能（适用于各类企业风险监控报告场景，优先于临时生成的 autoskill）。仅覆盖"生成报告"这一场景；查询、问答、筛选企业等意图不属于本技能。
