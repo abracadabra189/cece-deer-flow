@@ -151,7 +151,9 @@ def render_tree(spec, theme):
     inner, y = [], 10
     colors = ["#5B8FF9", "#30BF78", "#E88CA5"]
     for bi, b in enumerate(blocks):
-        inner.append(_text(20, y + 14, f"{b['name']}（{b.get('count', '')} 家企业）", theme, 13, bold=True, fill=colors[bi % 3]))
+        cnt = b.get("count")
+        suffix = f"（{cnt} 家企业）" if cnt not in (None, "") else ""
+        inner.append(_text(20, y + 14, f"{b['name']}{suffix}", theme, 13, bold=True, fill=colors[bi % 3]))
         y += rh * 0.9
         bx0, bx1, bx2 = 40, 210, 400
         n = len(b["mids"])

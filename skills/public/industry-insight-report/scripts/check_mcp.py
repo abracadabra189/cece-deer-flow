@@ -61,17 +61,19 @@ def main():
             if items:
                 items = sorted(items, key=lambda i: (int(i.get("级别") or 99), 0 if i.get("产业名称") == a.industry else 1))
                 primary = items[0]
+                primary_code = primary.get("产业编码") or primary.get("产业代码")
                 result["resolution"] = {"system": system, "primary": primary,
-                                        "matches": [{"code": i.get("产业代码"), "name": i.get("产业名称"),
+                                        "matches": [{"code": i.get("产业编码") or i.get("产业代码"),
+                                                     "name": i.get("产业名称"),
                                                      "level": i.get("级别")} for i in items[:5]]}
                 if a.region:
                     try:
                         with MCPClient(f"http://{host}:18908/cece-mcp-servers/industry/stream") as ind:
                             ev = ind.call("get_industry_evaluation", {
-                                "industry_code": primary.get("产业代码"), "industry_type": system,
+                                "industry_code": primary_code, "industry_type": system,
                                 "region_code": a.region})
                             pt = ind.call("get_industry_company_portrait", {
-                                "industry_code": primary.get("产业代码"), "industry_type": system,
+                                "industry_code": primary_code, "industry_type": system,
                                 "region_code": a.region, "scale_months": 24})
                         result["probe"] = {
                             "evaluation": {"status": ev.get("状态码"), "summary": ev.get("摘要")},

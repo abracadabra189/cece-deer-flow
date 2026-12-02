@@ -30,7 +30,12 @@ if not HOST:
 
     HOST = next((h for h in ("127.0.0.1", "host.docker.internal") if _probe(h)), "127.0.0.1")
 URL = "http://{h}:{p}/cece-mcp-servers/{n}/stream"
-NER_URL, ENT_URL, IND_URL = URL.format(h=HOST, p=18906, n="NER"), URL.format(h=HOST, p=18907, n="enterprise"), URL.format(h=HOST, p=18908, n="industry")
+NER_URL = URL.format(h=HOST, p=18906, n="NER")
+ENT_URL = URL.format(h=HOST, p=18907, n="enterprise")
+IND_URL = URL.format(h=HOST, p=18908, n="industry")
+TAL_URL = URL.format(h=HOST, p=18912, n="talent")
+POL_URL = URL.format(h=HOST, p=18913, n="policy")
+RES_URL = URL.format(h=HOST, p=18914, n="research")
 SYSTEMS = ["SELECTED", "CSF", "NSEI", "GB", "DE"]
 
 
@@ -46,8 +51,11 @@ def resolve_industry(keyword: str):
             if not items:
                 continue
 
+            def code_of(i):
+                return i.get("产业编码") or i.get("产业代码")
+
             def rank(i):
-                name = i.get("产业名称") or ""
+                name = i.get("产业名称") or i.get("行业名称") or ""
                 try:
                     level = int(i.get("级别") or 99)
                 except ValueError:
@@ -57,11 +65,12 @@ def resolve_industry(keyword: str):
 
             ordered = sorted(items, key=rank)
             primary = ordered[0]
-            level, itype = rank(primary)[0], primary.get("产业类型") or system
-            siblings = [i.get("产业代码") for i in ordered
-                        if i.get("产业类型") == itype and rank(i)[0] == level
-                        and keyword in (i.get("产业名称") or "")]
-            codes = [c for c in siblings if c][:4] or [primary.get("产业代码")]
+            level = rank(primary)[0]
+            itype = primary.get("产业体系") or primary.get("产业类型") or system
+            siblings = [code_of(i) for i in ordered
+                        if (i.get("产业体系") or i.get("产业类型")) == itype and rank(i)[0] == level
+                        and keyword in (i.get("产业名称") or i.get("行业名称") or "")]
+            codes = [c for c in siblings if c][:4] or [code_of(primary)]
             return primary, codes, system
     return None, [], None
 
@@ -89,8 +98,8 @@ def main():
     if any("\u4e00" <= ch <= "\u9fff" for ch in keyword):
         primary, sibling_codes, system = resolve_industry(keyword)
         if primary:
-            code = primary.get("产业代码") or code
-            itype = primary.get("产业类型") or system or itype
+            code = primary.get("产业编码") or primary.get("产业代码") or code
+            itype = primary.get("产业体系") or primary.get("产业类型") or system or itype
             codes = [c for c in sibling_codes if c] or [code]
         save("ner_resolution", {"primary": primary, "codes": codes, "system": itype})
     region = a.region_code
@@ -104,9 +113,18 @@ def main():
         "fin_overview": ("get_industry_financing_overview", {"industry_codes": codes, "industry_type": itype, "region_code": region}),
         "fin_trend": ("get_industry_financing_trend", {"industry_codes": codes, "industry_type": itype, "region_code": region}),
         "fin_events": ("get_industry_financing_events", {"industry_codes": codes, "industry_type": itype, "region_code": region,
-                                                       "financing_type": "创投融资", "page": 1, "page_size": 10}),
+                                                       "financing_type": "创投融资", "page": 1, "page_size": 50}),
         "fin_investors": ("get_industry_investors", {"industry_codes": codes, "industry_type": itype, "region_code": region,
-                                                    "page": 1, "page_size": 10}),
+                                                    "page": 1, "page_size": 50}),
+        "industry_detail": ("get_industry_detail", {"industry_code": code, "industry_type": itype, "region_code": region}),
+        "region_contrast": ("get_industry_score_region_contrast", {
+            "industry_code": code, "industry_type": itype, "region_code": region,
+            "contrast_type": "CITY_CONTRAST", "contrast_range": "IN_NATION", "top_n": 10}),
+        "listed_fin": ("get_industry_listed_financial", {
+            "industry_code": code, "industry_type": itype, "region_code": region}),
+        "policy_list": ("get_industry_policy_list", {
+            "industry_code": code, "industry_type": itype, "region_code": region,
+            "page": 1, "page_size": 10}),
     }
     try:
         with MCPClient(IND_URL) as mc:
@@ -115,16 +133,86 @@ def main():
                     save(name, mc.call(tool, args))
                 except MCPError as e:
                     meta["limitations"].append({"dataset": name, "reason": str(e)[:200]})
+
+            # 政策正文（前 5 条）
+            policy_items = []
+            pp = raw / "policy_list.json"
+            if pp.exists():
+                policy_items = (json.loads(pp.read_text(encoding="utf-8")).get("数据") or {}).get("政策列表") or []
+            details = []
+            for p in policy_items[:5]:
+                pid = p.get("政策编号") or p.get("政策ID") or p.get("id")
+                if pid in (None, ""):
+                    continue
+                try:
+                    details.append({"policy_id": str(pid),
+                                    "detail": mc.call("get_industry_policy_detail", {"policy_id": str(pid)})})
+                except MCPError as e:
+                    meta["limitations"].append({"dataset": "policy_detail", "reason": str(e)[:200]})
+            if details:
+                save("policy_details", details)
+
+            # 专利名称样本：最近年 + 3 年前 + 5 年前（每年最多 100 件）
+            year = int((a.as_of or dt.date.today().isoformat())[:4])
+            for y in sorted({year, year - 3, year - 5}, reverse=True):
+                try:
+                    save(f"patents_{y}", mc.call("get_industry_patent_list", {
+                        "industry_code": code, "industry_type": itype, "region_code": region,
+                        "application_year": str(y), "sort_by": "申请日期", "sort_desc": True,
+                        "page": 1, "page_size": 100}))
+                except MCPError as e:
+                    meta["limitations"].append({"dataset": f"patents_{y}", "reason": str(e)[:200]})
     except MCPError as e:
         meta["limitations"].append({"dataset": "industry_mcp", "reason": str(e)[:200]})
 
     try:
         with MCPClient(ENT_URL) as ec:
-            save("ent_top", ec.call("find_companies", {
+            top = ec.call("find_companies", {
                 "industry_codes": codes, "industry_type": itype, "region_codes": [region],
-                "sort_by": "综合评分", "sort_order": "降序", "page": 1, "page_size": 10}))
+                "sort_by": "综合评分", "sort_order": "降序", "page": 1, "page_size": 10})
+            save("ent_top", top)
+            data = (top.get("数据") or top) if isinstance(top, dict) else {}
+            items = data.get("items") or data.get("企业列表") or data.get("列表") or []
+            names = [it.get("companyName") or it.get("企业名称") for it in items[:10]]
+            details = []
+            for i, name in enumerate([n for n in names if n], 1):
+                entry = {"rank": i, "name": name}
+                try:
+                    entry["ip"] = ec.call("get_enterprise_intellectual_property", {
+                        "company_name": name, "types": ["专利", "商标", "软件著作权"], "top_n": 1, "page": 1})
+                except MCPError as e:
+                    entry["ip_error"] = str(e)[:200]
+                if i <= 3:
+                    try:
+                        entry["qualification"] = ec.call("get_enterprise_qualification_honor", {"company_name": name})
+                    except MCPError as e:
+                        entry["qualification_error"] = str(e)[:200]
+                details.append(entry)
+            if details:
+                save("ent_detail", details)
     except MCPError as e:
         meta["limitations"].append({"dataset": "ent_top", "reason": str(e)[:200]})
+
+    # 明细增强：研报 / 人才（政策走 industry 政策库，含正文）
+    for label, url, tool, args in [
+        ("reports", RES_URL, "search_reports",
+         {"keyword": keyword, "page": 1, "page_size": 5}),
+        ("talent", TAL_URL, "get_talent_industry_links",
+         {"industry_code": code, "industry_type": itype, "region_code": region}),
+    ]:
+        try:
+            with MCPClient(url) as c:
+                save(label, c.call(tool, args))
+        except MCPError as e:
+            meta["limitations"].append({"dataset": label, "reason": str(e)[:200]})
+
+    if not (raw / "policy_list.json").exists():
+        try:
+            with MCPClient(POL_URL) as c:
+                save("policies", c.call("policy_advance_search", {
+                    "keyword": keyword, "region_code": [region], "page": 1, "page_size": 50}))
+        except MCPError as e:
+            meta["limitations"].append({"dataset": "policies", "reason": str(e)[:200]})
 
     (raw / "manifest.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({"mode": "mcp", "industry_code": code, "industry_type": itype,

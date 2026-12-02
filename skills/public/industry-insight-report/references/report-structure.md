@@ -13,28 +13,30 @@
 | 章 | 节 | 展示点 | 数据集 | 图表 |
 | --- | --- | --- | --- | --- |
 | 一 产业评分 | 1.1 综合评分 | 综合分、全国/区域排名、等级 | score | score_bar + 排名卡 |
-|  | 1.2 分项维度 | 六维分值 | score.dims | radar |
-| 二 产业图谱 | 2.1 链条结构 | 上/中/下游环节树与环节企业数 | chain | tree（三块） |
-| 三 企业画像 | 3.1 企业趋势 | 存量/新注册序列、同比 | ent_trend | bar_grouped |
-|  | 3.2 企业结构 | 上市/专精特新/高新技术占比 | ent_structure | pyramid |
-|  | 3.3 注册资本 | 区间分布 | ent_capital | donut |
-|  | 3.4 经营年限 | 区间分布 | ent_age | donut |
-|  | 3.5 区域分布 | 分区 Top10 + 地图 | ent_region | map(缺 geojson 降级 hbar) + table |
-|  | 3.6 龙头企业 | 企业评分 Top10 | ent_top | table |
-| 四 产业创新 | 4.1 专利公开趋势 | 四类型序列 | patent_trend | bar_stacked |
-|  | 4.2 专利价值 | 综合分分布 + 三维分项 | patent_value | donut + bubble_grid |
-|  | 4.3 关键技术 | Top10 | patent_tech | table |
-|  | 4.4 区域专利 | Top10 分类型 | patent_region | table |
-|  | 4.5 专利申请人 | Top10 分类型 | patent_applicant | table |
-| 五 产业发展 | 5.1 产业财务 | 营收/资产指数序列 | fin_index | line_index ×2 |
-|  | 5.2 投融资 | 趋势/类型/轮次/区域/事件/机构 | fin_trend, fin_type, fin_round, fin_region, fin_events, fin_inst | dual_bar_line, donut, donut, hbar, table, table |
-|  | 5.3 产业载体 | 园区入驻 Top10 + 占比 Top10 | parks, parks_ratio | table ×2 |
+|  | 1.2 分项维度 | 六维分值、最高/最低维度文字解释 | score.dims | radar |
+|  | 1.3 区域对标 | 同产业城市六维对比、对标差距 | benchmark | table + bar_grouped |
+| 二 产业图谱 | 2.1 产业概念与范畴 | 产业简介、统计编码/路径、战略定位 | industry_intro, framework.focus.positioning | 文字 |
+|  | 2.2 产业规模与结构 | 存量/在营、CAGR、链段/细分方向 | ent_trend, chain, stats | tree + 文字 |
+| 三 企业画像 | 3.1 企业趋势 | 存量/新注册序列、同比、CAGR | ent_trend, stats | bar_grouped |
+|  | 3.2 企业结构 | 上市/专精特新/高新技术占比（可得时） | ent_structure | pyramid |
+|  | 3.3 注册资本 | 区间分布、中位数/P25/P75、500/1000 万以下占比 | ent_capital, stats | donut |
+|  | 3.4 经营年限 | 区间分布、中位数/P25/P75 | ent_age, stats | donut |
+|  | 3.5 区域分布 | 分区 Top10、CR3/CR5/HHI、规模与质量对照 | ent_region, stats | hbar + table |
+|  | 3.6 龙头企业 | 企业评分 Top10、区域分布 | ent_top | table |
+|  | 3.7 龙头企业深化 | 知产/资质台账 + 逐家企业简析 | ent_detail, ent_top | table + 文字 |
+| 四 产业创新 | 4.1 专利公开趋势 | 四类型序列、结构占比、CAGR | patent_trend, patent_summary, stats | bar_stacked |
+|  | 4.2 技术关键词 | 年度专利名称高频词与变化 | patent_keywords | table |
+|  | 4.3 研报观点 | 研报标题/机构/日期/评级 | research_reports | table |
+| 五 产业发展 | 5.1 上市企业财务 | 营收、毛利率、净利率、ROE、资产负债率 | listed_fin | table |
+|  | 5.2 投融资 | 趋势/类型/区域/事件/机构、CAGR/CR3 | fin_trend, fin_type, fin_region, fin_events, fin_inst, stats | dual_bar_line, hbar, table |
+|  | 5.3 产业载体 | 园区入驻 Top10 + 占比 | parks | table |
+|  | 5.4 政策文本分析 | 政策层级/类型/主题、政策主旨摘要、政策工具 | policies, policy_analysis | table + 文字 |
 
 ## 2. 增强章（样张之外，强制）
 
 - 六 方法论与数据口径：评分模型（六维、满分 100）、企业价值模型（六维 0-100）、专利价值模型（三维 0-10）说明；数据截至日、来源、口径与限制声明（缺失数据集逐条列明）。
-- 七 结论与建议：仅由校验过数据支撑的条件式建议；事实与推断分句。
-- 附录 A 指标定义；附录 B 全量数据表（Top10 之外完整表，若数据可得）；附录 C 图表索引（图号/图题/页码）。
+- 七 结论与建议：3–5 条核心结论（评分、结构、区域、创新、资本）；按政府/企业/投资机构提出建议；附风险提示与下一步监测指标。仅由校验过数据支撑，事实与推断分句。
+- 附录 A 指标定义。数据未获取到的章节不生成，不保留空标题或“暂缺”占位段。
 
 ## 3. 数据范围块（强制）
 
@@ -42,14 +44,14 @@
 
 ## 4. 表格规范
 
-跨页重复表头；数值右对齐千分位；单位入表头；表题上、表注下；长文本列限宽换行，单元格超 6 行截断并指向附录 B。
+跨页重复表头；数值右对齐千分位；单位入表头；表题上、表注下；长文本列限宽换行，单元格超 6 行截断并在表注说明。
 
 ## 5. 分析推理规范（每节三段）
 
 1. 观察（What）：只引用数据包数字的模板事实段（槽位插值，话术对齐样张）。
 2. 归因（Why）：分析段，须标注依据或列为假设；禁止无源因果。
 3. 含义（So What）：条件式含义/建议；风险与异动用红色强调，事实强调用蓝色。
-事实句与推断句不得混在同一句；缺数据写"数据暂缺"，不推测填充。
+事实句与推断句不得混在同一句；未获取到数据的章节直接跳过，不用“数据暂缺”占位，不推测填充。
 
 ## 6. 数字与文本规范
 

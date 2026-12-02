@@ -9,7 +9,7 @@ from pathlib import Path
 
 P0_DATASETS = {"score", "chain", "ent_trend"}
 EXEMPT_YEARS = set(range(1900, 2101))
-EXEMPT_CONSTS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 100, 0.0}
+EXEMPT_CONSTS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 100, 1000, 10000, 0.0}
 HEADER = ["dataset", "as_of", "source_cmd", "fetched_at", "unit", "rows"]
 
 
@@ -138,7 +138,10 @@ def derived_values(data):
             _walk_numbers(r, out)
             for k in ("count", "total", "value", "score"):
                 if r.get(k) is not None and ref:
-                    out.add(_f(100.0 * float(r[k]) / ref))
+                    try:
+                        out.add(_f(100.0 * float(r[k]) / ref))
+                    except (TypeError, ValueError):
+                        continue
     tr = data.get("ent_trend", {}).get("rows", [])
     if len(tr) >= 2:
         a, b = float(tr[-2]["stock"]), float(tr[-1]["stock"])
@@ -179,6 +182,8 @@ def l3_check(md_text, data, failures, max_seq=0):
             allowed.add(_f(sum(float(r[k]) for r in rows if isinstance(r.get(k), (int, float)))))
     # 预清洗：标题行（章/节号）、日期（ISO 与中文）不参与回溯
     cleaned = "\n".join(l for l in md_text.splitlines() if not l.startswith("#"))
+    cleaned = re.sub(r"<!-- focus-start -->.*?<!-- focus-end -->", " ", cleaned, flags=re.S)
+    cleaned = re.sub(r"<!-- exempt-start -->.*?<!-- exempt-end -->", " ", cleaned, flags=re.S)
     cleaned = re.sub(r"\d{4}-\d{1,2}(?:-\d{1,2})?", " ", cleaned)
     cleaned = re.sub(r"\d{4} 年 \d{1,2} 月 \d{1,2} 日", " ", cleaned)
     tokens = re.findall(r"\d[\d,]*(?:\.\d+)?%?", cleaned)

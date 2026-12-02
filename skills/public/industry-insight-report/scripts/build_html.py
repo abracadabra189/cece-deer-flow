@@ -8,7 +8,7 @@ import re
 import sys
 from pathlib import Path
 
-CONTENT_H = 243.0  # mm
+CONTENT_H = 230.0  # mm；留 13mm 安全余量（CSS 内容区 243mm）
 CONTENT_W = 178.0
 
 
@@ -41,20 +41,23 @@ def est_h(b, charts):
     if t == "chart":
         return charts.get(b["chart_id"], {}).get("h_mm", 90) + 16
     if t == "table":
+        row_mm = 8 + max(0, len(b.get("headers", [])) - 6) * 1.5
         h = 9
         for row in b["rows"]:
             lines = max(1, min(6, max(math.ceil(len(str(c)) / 14) for c in row)))
-            h += 8 * lines
+            h += row_mm * lines
         return h + 6
     return 8
 
 
 def split_table(b, avail):
     """返回 (fit_block_or_None, rest_block_or_None)"""
-    head_h, row_hs = 9, []
+    head_h = 9
+    row_mm = 8 + max(0, len(b.get("headers", [])) - 6) * 1.5
+    row_hs = []
     for row in b["rows"]:
         lines = max(1, min(6, max(math.ceil(len(str(c)) / 14) for c in row)))
-        row_hs.append(8 * lines)
+        row_hs.append(row_mm * lines)
     total = head_h + sum(row_hs) + 6
     if total <= avail:
         return b, None

@@ -28,6 +28,11 @@ def build_spec(block, data, meta):
     if t == "tree":
         return {"type": t, "blocks": rows[0]["blocks"]}
     if t == "bar_grouped":
+        if ds == "benchmark":
+            dims = ["产业规模", "优质企业", "创新能力", "融资能力", "产业效益", "成长能力"]
+            return {"type": t, "categories": dims,
+                    "series": [{"name": r.get("region", ""), "values": [r.get(d) for d in dims]} for r in rows],
+                    "unit": "(分)"}
         return {"type": t, "categories": [str(r.get("period") or r.get("year")) for r in rows],
                 "series": [{"name": "企业总数", "values": [r["stock"] for r in rows]},
                            {"name": "新注册企业数", "values": [r["new_reg"] for r in rows]}], "unit": "(家)"}
@@ -53,11 +58,12 @@ def build_spec(block, data, meta):
         key = block.get("value_key", "total")
         return {"type": t, "items": [{"name": r["name"], "value": r[key]} for r in rows]}
     if t == "bar_stacked":
-        return {"type": t, "categories": [str(r["year"]) for r in rows],
-                "series": [{"name": "发明申请", "values": [r["fa"] for r in rows]},
-                           {"name": "实用新型", "values": [r["sy"] for r in rows]},
-                           {"name": "外观设计", "values": [r["wg"] for r in rows]},
-                           {"name": "发明授权", "values": [r["fs"] for r in rows]}], "unit": "(件)"}
+        series = [{"name": "发明申请", "values": [r["fa"] for r in rows]},
+                  {"name": "实用新型", "values": [r["sy"] for r in rows]},
+                  {"name": "外观设计", "values": [r["wg"] for r in rows]},
+                  {"name": "发明授权", "values": [r["fs"] for r in rows]}]
+        series = [s for s in series if any(v for v in s["values"])]
+        return {"type": t, "categories": [str(r["year"]) for r in rows], "series": series, "unit": "(件)"}
     if t == "bubble_grid":
         m = rows[0]
         return {"type": t, "rows": m["dims_rows"], "cols": m["cols"], "matrix": m["matrix"]}
