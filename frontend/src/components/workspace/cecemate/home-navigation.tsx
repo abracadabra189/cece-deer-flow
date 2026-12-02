@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { toast } from "sonner";
 
 import { SidebarContent, useSidebar } from "@/components/ui/sidebar";
 import {
@@ -16,6 +17,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { requestMCPLoginUrl } from "@/core/mcp/api";
 import { cn } from "@/lib/utils";
 
 import { RecentChatList } from "../recent-chat-list";
@@ -24,12 +26,26 @@ import { useWorkspaceSidebarExpanded } from "../workspace-sidebar-frame";
 
 const assets = "/images/cecemate-home/";
 const iconAnimationDurationMs = 1000;
+const mcpWorkspacePath = "/workspace/mcp";
 const mcpNavigationMessage = {
   source: "cecemate",
   type: "cecemate:navigate",
   target: "mcp-service",
-  path: "/workspace/mcp",
 } as const;
+
+function getParentOrigin() {
+  try {
+    return window.parent.location.origin;
+  } catch {
+    if (!document.referrer) return null;
+    try {
+      const origin = new URL(document.referrer).origin;
+      return origin === "null" ? null : origin;
+    } catch {
+      return null;
+    }
+  }
+}
 
 function HomeNavigationLink({
   children,
@@ -123,14 +139,57 @@ export function HomeNavigation() {
   const expanded = useWorkspaceSidebarExpanded();
   const { openSettings } = useSettingsDialog();
   const { isMobile, setOpenMobile } = useSidebar();
+  const mcpLoginPending = useRef(false);
   const closeDrawer = () => {
     if (isMobile) setOpenMobile(false);
   };
   const handleMcpNavigation = (event: MouseEvent<HTMLAnchorElement>) => {
-    closeDrawer();
-    if (window.parent === window) return;
     event.preventDefault();
-    window.parent.postMessage(mcpNavigationMessage, "*");
+    closeDrawer();
+    if (mcpLoginPending.current) return;
+
+    const embedded = window.parent !== window;
+    const parentOrigin = embedded ? getParentOrigin() : null;
+    if (embedded && !parentOrigin) {
+      toast.error("无法确认父页面来源，请稍后重试");
+      return;
+    }
+
+    // Open the tab during the click event so browsers do not block it after
+    // the asynchronous login request completes.
+    const standaloneTab = embedded
+      ? null
+      : window.open("about:blank", "_blank");
+    if (!embedded && !standaloneTab) {
+      toast.error("新标签页被浏览器拦截，请允许弹出窗口后重试");
+      return;
+    }
+    if (standaloneTab) standaloneTab.opener = null;
+
+    mcpLoginPending.current = true;
+    void requestMCPLoginUrl()
+      .then((url) => {
+        if (embedded) {
+          if (!parentOrigin) return;
+          window.parent.postMessage(
+            { ...mcpNavigationMessage, path: url },
+            parentOrigin,
+          );
+          return;
+        }
+        standaloneTab?.location.replace(url);
+      })
+      .catch((error: unknown) => {
+        standaloneTab?.close();
+        toast.error(
+          error instanceof Error
+            ? error.message
+            : "MCP 平台登录失败，请稍后重试",
+        );
+      })
+      .finally(() => {
+        mcpLoginPending.current = false;
+      });
   };
   return (
     <nav className="home-nav" data-expanded={expanded} aria-label="任务导航">
@@ -154,7 +213,7 @@ export function HomeNavigation() {
       </HomeNavigationLink>
       {[
         { label: "技能", path: "/workspace/skills", icon: "nav-skills" },
-        { label: "MCP服务", path: "/workspace/mcp", icon: "nav-mcp" },
+        { label: "MCP服务", path: mcpWorkspacePath, icon: "nav-mcp" },
       ].map(({ label, path, icon }) => {
         const navigationLink = (
           <HomeNavigationLink
@@ -163,9 +222,7 @@ export function HomeNavigation() {
             aria-label={label}
             icon={icon}
             onClick={
-              path === mcpNavigationMessage.path
-                ? handleMcpNavigation
-                : closeDrawer
+              path === mcpWorkspacePath ? handleMcpNavigation : closeDrawer
             }
           >
             {expanded && label}
