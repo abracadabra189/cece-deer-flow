@@ -1,11 +1,12 @@
 /**
- * Regex matching known suggestion template placeholders.
+ * Regex matching empty suggestion-template placeholders.
  *
- * Skill starter prompts use square-bracketed text for fields the user must
- * replace, for example `[上海半导体产业链]`. Keep the match on one line and do
- * not consume nested brackets so ordinary surrounding prompt text is intact.
+ * Any content inside square brackets is an editable default and may be sent
+ * as-is. Only an empty pair of brackets (optionally containing whitespace) is
+ * considered unresolved.
  */
-export const SUGGESTION_TEMPLATE_PLACEHOLDER_PATTERN = /\[[^\[\]\r\n]+\]/;
+export const SUGGESTION_TEMPLATE_PLACEHOLDER_PATTERN =
+  /\[[\t ]*\]/;
 
 /**
  * Locates an unreplaced suggestion template placeholder in the given text.

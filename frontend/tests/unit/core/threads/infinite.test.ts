@@ -321,6 +321,7 @@ describe("upsertThreadInInfiniteCache", () => {
     const ids = cache?.pages[0]?.threads.map((t) => t.thread_id);
     expect(ids).toEqual(["a", "b"]);
     expect(cache?.pages[0]?.threads[0]?.values.title).toBe("Old title");
+    expect(cache?.pages[0]?.threads[0]?.status).toBe("busy");
   });
 });
 
@@ -537,5 +538,22 @@ test("run-created snapshots without archive metadata cannot insert into filtered
   expect(client.getQueryData(archivedKey)).toEqual(empty);
   expect(client.getQueryState(recentKey)?.isInvalidated).toBe(true);
   expect(client.getQueryState(archivedKey)?.isInvalidated).toBe(true);
+  client.clear();
+});
+
+test("run-created snapshots update existing rows in filtered lists", () => {
+  const client = new QueryClient();
+  const recentKey = [...INFINITE_THREADS_QUERY_KEY_PREFIX, { archived: false }];
+  client.setQueryData(
+    recentKey,
+    makeInfiniteData([[makeThread("running-thread", "Existing title")]]),
+  );
+  upsertThreadInInfiniteCache(client, {
+    ...makeThread("running-thread", "New title"),
+    status: "busy",
+  });
+  const cached = client.getQueryData<InfiniteThreadsData>(recentKey);
+  expect(cached?.pages[0]?.threads[0]?.status).toBe("busy");
+  expect(cached?.pages[0]?.threads[0]?.values.title).toBe("Existing title");
   client.clear();
 });
