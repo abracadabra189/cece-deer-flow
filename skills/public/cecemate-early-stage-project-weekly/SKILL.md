@@ -27,7 +27,7 @@ description: 当用户需要生成天使轮、Pre-A、A 或 A+ 轮融资的早�
 1. 用pevc_search_financing_companies查实际日期与轮次，顺序翻页至空列表，不传金额区间。指定产业或区域且缺标识时才用entity_resolve解析；无筛选需求不查。工具参数见references/mcp-playbook.md，已知参数直接复用。
 2. 原始响应落盘，按references/data-pipeline.md导入report_data.py，调用prepare统计一次，再用view读取最终summary、rankings和分页events。成功后直接用结果，不读脚本源码、不写临时统计、不重分类、不打印全量原文。
 3. 从已有结果选最多3个项目，每个写融资事实和1–2句原始简介或标签说明。没有简介就少写，缺字段标未披露；不补查企业工商、股权、人物、历史融资、同行或基金/LP，不强制项目数量、六板块或关系表。
-4. 按references/report-spec.md组织短报，再读visual-style.md及所选主题。默认波浪版，也支持竖纹版和科技版；直接写一个内联样式、Logo内嵌的HTML到/mnt/user-data/outputs/。布局完成后不因装饰或措辞反复重写。
+4. 按references/report-spec.md组织短报，再读visual-style.md。用户指定时用指定主题，否则在三种样式中随机抽一种；直接写一个内联样式、Logo内嵌的HTML到/mnt/user-data/outputs/。布局完成后不因装饰或措辞反复重写。
 5. 最后只确认：分页已完整、页面数字引用同一统计、HTML可交付。品牌校验正常只运行一次；有明确错误时局部修正并复查。用present_files交付，回复文件和一句数据口径。
 
 ## 底线
