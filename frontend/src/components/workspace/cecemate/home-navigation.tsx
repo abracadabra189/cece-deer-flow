@@ -2,7 +2,13 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { type MouseEvent } from "react";
+import {
+  type ComponentProps,
+  type MouseEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { SidebarContent, useSidebar } from "@/components/ui/sidebar";
 import {
@@ -10,18 +16,108 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 
 import { RecentChatList } from "../recent-chat-list";
 import { useSettingsDialog } from "../settings";
 import { useWorkspaceSidebarExpanded } from "../workspace-sidebar-frame";
 
 const assets = "/images/cecemate-home/";
+const iconAnimationDurationMs = 1000;
 const mcpNavigationMessage = {
   source: "cecemate",
   type: "cecemate:navigate",
   target: "mcp-service",
   path: "/workspace/mcp",
 } as const;
+
+function HomeNavigationLink({
+  children,
+  icon,
+  iconSize = 16,
+  ...props
+}: ComponentProps<typeof Link> & { icon: string; iconSize?: number }) {
+  const [hovered, setHovered] = useState(false);
+  const [animationUrl, setAnimationUrl] = useState<string>();
+  const [animationReady, setAnimationReady] = useState(false);
+  const finishTimer = useRef<number>(undefined);
+
+  useEffect(() => {
+    if (!hovered) return;
+    const controller = new AbortController();
+    let playbackUrl: string | undefined;
+
+    void fetch(`${assets}${icon}.apng`, {
+      cache: "force-cache",
+      signal: controller.signal,
+    })
+      .then((response) => {
+        if (!response.ok)
+          throw new Error("Unable to load navigation icon animation");
+        return response.blob();
+      })
+      .then((blob) => {
+        if (controller.signal.aborted) return;
+        playbackUrl = URL.createObjectURL(blob);
+        setAnimationUrl(playbackUrl);
+      })
+      .catch(() => undefined);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(finishTimer.current);
+      if (playbackUrl) URL.revokeObjectURL(playbackUrl);
+    };
+  }, [hovered, icon]);
+
+  const showStaticIcon = () => {
+    setAnimationReady(false);
+    setAnimationUrl(undefined);
+  };
+
+  return (
+    <Link
+      {...props}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => {
+        setHovered(false);
+        showStaticIcon();
+      }}
+    >
+      <span aria-hidden="true" className="home-nav-icon-shell">
+        <span className="relative block">
+          <Image
+            alt=""
+            className={animationReady ? "invisible" : undefined}
+            height={iconSize}
+            src={`${assets}${icon}.png`}
+            unoptimized
+            width={iconSize}
+          />
+          {animationUrl && (
+            <Image
+              alt=""
+              className={cn("absolute inset-0", !animationReady && "opacity-0")}
+              height={iconSize}
+              onError={showStaticIcon}
+              onLoad={() => {
+                setAnimationReady(true);
+                finishTimer.current = window.setTimeout(
+                  showStaticIcon,
+                  iconAnimationDurationMs,
+                );
+              }}
+              src={animationUrl}
+              unoptimized
+              width={iconSize}
+            />
+          )}
+        </span>
+      </span>
+      {children}
+    </Link>
+  );
+}
 
 export function HomeNavigation() {
   const expanded = useWorkspaceSidebarExpanded();
@@ -38,19 +134,15 @@ export function HomeNavigation() {
   };
   return (
     <nav className="home-nav" data-expanded={expanded} aria-label="任务导航">
-      <Link
+      <HomeNavigationLink
         className="home-new-task"
         href="/workspace/chats/new"
         aria-label="开启新任务"
         title="开启新任务"
         onClick={closeDrawer}
+        icon="new-task-icon"
+        iconSize={20}
       >
-        <Image
-          src={assets + "new-task-icon.svg"}
-          alt=""
-          width={20}
-          height={20}
-        />
         {expanded && (
           <Image
             src={assets + "new-task-label.svg"}
@@ -59,33 +151,25 @@ export function HomeNavigation() {
             height={22}
           />
         )}
-      </Link>
+      </HomeNavigationLink>
       {[
         { label: "技能", path: "/workspace/skills", icon: "nav-skills" },
         { label: "MCP服务", path: "/workspace/mcp", icon: "nav-mcp" },
       ].map(({ label, path, icon }) => {
         const navigationLink = (
-          <Link
+          <HomeNavigationLink
             className="home-nav-link"
             href={path}
             aria-label={label}
+            icon={icon}
             onClick={
               path === mcpNavigationMessage.path
                 ? handleMcpNavigation
                 : closeDrawer
             }
           >
-            <span aria-hidden="true" className="home-nav-icon-shell">
-              <span
-                className="home-nav-icon"
-                style={{
-                  WebkitMaskImage: `url(${assets}${icon}.svg)`,
-                  maskImage: `url(${assets}${icon}.svg)`,
-                }}
-              />
-            </span>
             {expanded && label}
-          </Link>
+          </HomeNavigationLink>
         );
         return (
           <Tooltip key={path} open={expanded ? false : undefined}>

@@ -5,6 +5,51 @@ import { expect, test } from "@playwright/test";
 import { MOCK_THREAD_ID, mockLangGraphAPI } from "./utils/mock-api";
 
 test.describe("Sidebar navigation", () => {
+  for (const expanded of [true, false]) {
+    test(`CeCeMate navigation icons play once per hover (expanded=${expanded})`, async ({
+      baseURL,
+      context,
+      page,
+    }) => {
+      await context.addCookies([
+        { name: "sidebar_state", value: String(expanded), url: baseURL! },
+      ]);
+      mockLangGraphAPI(page);
+      await page.goto("/workspace/chats/new");
+
+      const navigation = page.getByRole("navigation", { name: "任务导航" });
+      await expect(navigation).toHaveAttribute(
+        "data-expanded",
+        String(expanded),
+      );
+      for (const [label, name] of [
+        ["开启新任务", "new-task-icon"],
+        ["技能", "nav-skills"],
+        ["MCP服务", "nav-mcp"],
+      ] as const) {
+        const link = navigation.getByRole("link", { name: label, exact: true });
+        const staticIcon = link.locator(`img[src$="/${name}.png"]`);
+        const animation = link.locator('img[src^="blob:"]');
+        await expect(staticIcon).toBeVisible();
+        await expect(animation).toHaveCount(0);
+
+        await link.hover();
+        await expect(staticIcon).toBeHidden();
+        const firstPlayback = await animation.getAttribute("src");
+        await expect(staticIcon).toBeVisible();
+        await expect(animation).toHaveCount(0);
+
+        await page.mouse.move(0, 0);
+        await link.hover();
+        await expect(staticIcon).toBeHidden();
+        await expect(animation).not.toHaveAttribute("src", firstPlayback!);
+        await page.mouse.move(0, 0);
+        await expect(staticIcon).toBeVisible();
+        await expect(animation).toHaveCount(0);
+      }
+    });
+  }
+
   test.describe("collapsed mobile navigation", () => {
     test.use({ hasTouch: true });
     for (const width of [390, 767]) {

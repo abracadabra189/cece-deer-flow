@@ -3992,43 +3992,55 @@ export function InputBox({
             </ModelPicker>
             {homeLayout && modeMenu}
 
-            {status === "streaming" && canSendBusyInput && (
+            {status === "streaming" &&
+              canSendBusyInput &&
+              Boolean(textInput.value.trim()) && (
+                <PromptInputSubmit
+                  aria-label={t.inputBox.runInputSend}
+                  className={cn(
+                    "size-8 rounded-full border-0 bg-linear-to-br from-[#2563eb] to-[#7b5cff] text-white shadow-[0_3px_10px_rgb(57_110_255_/_0.38)] hover:from-[#1d4ed8] hover:to-[#6844ed]",
+                    homeLayout &&
+                      "cecemate-submit bg-transparent p-0 shadow-none hover:bg-transparent",
+                  )}
+                  status={runInputSending ? "submitted" : "ready"}
+                  variant="outline"
+                  disabled={composerLocked || !textInput.value.trim()}
+                />
+              )}
+            {!(
+              status === "streaming" &&
+              canSendBusyInput &&
+              Boolean(textInput.value.trim())
+            ) && (
               <PromptInputSubmit
-                aria-label={t.inputBox.runInputSend}
-                className="size-8 rounded-full border border-[#d6def2] bg-white text-[#2563eb] shadow-none hover:bg-[#eef3ff]"
-                status={runInputSending ? "submitted" : "ready"}
+                className={cn(
+                  "size-8 rounded-full border-0 bg-linear-to-br from-[#2563eb] to-[#7b5cff] text-white shadow-[0_3px_10px_rgb(57_110_255_/_0.38)] hover:from-[#1d4ed8] hover:to-[#6844ed]",
+                  homeLayout &&
+                    "cecemate-submit bg-transparent p-0 shadow-none hover:bg-transparent",
+                )}
+                disabled={
+                  (status !== "streaming" && composerLocked) ||
+                  stopDenied ||
+                  sendDenied ||
+                  (status !== "streaming" &&
+                    !(textInput.value ?? "").trim() &&
+                    attachmentParts.length === 0 &&
+                    projectAttachments.length === 0 &&
+                    inlineRefs.length === 0) ||
+                  (status !== "streaming" && conversationReferencesUnavailable)
+                }
                 variant="outline"
-                disabled={composerLocked || !textInput.value.trim()}
+                status={status}
+                aria-label={submitTitle ?? t.inputBox.send}
+                title={submitTitle}
+                onClick={(e) => {
+                  if (status === "streaming") {
+                    e.preventDefault();
+                    handleStopStreaming();
+                  }
+                }}
               />
             )}
-            <PromptInputSubmit
-              className={cn(
-                "size-8 rounded-full border-0 bg-linear-to-br from-[#2563eb] to-[#7b5cff] text-white shadow-[0_3px_10px_rgb(57_110_255_/_0.38)] hover:from-[#1d4ed8] hover:to-[#6844ed]",
-                homeLayout &&
-                  "cecemate-submit bg-transparent p-0 shadow-none hover:bg-transparent",
-              )}
-              disabled={
-                (status !== "streaming" && composerLocked) ||
-                stopDenied ||
-                sendDenied ||
-                (status !== "streaming" &&
-                  !(textInput.value ?? "").trim() &&
-                  attachmentParts.length === 0 &&
-                  projectAttachments.length === 0 &&
-                  inlineRefs.length === 0) ||
-                (status !== "streaming" && conversationReferencesUnavailable)
-              }
-              variant="outline"
-              status={status}
-              aria-label={submitTitle ?? t.inputBox.send}
-              title={submitTitle}
-              onClick={(e) => {
-                if (status === "streaming") {
-                  e.preventDefault();
-                  handleStopStreaming();
-                }
-              }}
-            />
           </PromptInputTools>
         </ComposerFooter>
         {showIntegratedSkillPicker && isWelcomeMode && mentionPicker}
