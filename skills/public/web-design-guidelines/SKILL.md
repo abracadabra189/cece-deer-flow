@@ -15,6 +15,7 @@ metadata:
   author: vercel
   version: "1.0.0"
   argument-hint: <file-or-pattern>
+icon_path: /images/skills/web-design-guidelines.svg
 ---
 
 # Web Interface Guidelines

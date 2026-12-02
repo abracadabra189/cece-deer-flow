@@ -2,7 +2,7 @@
 name: cecemate-marketing-financial-analysis
 display_name: 营销前财务三表初筛
 display_description: 面向银行对公客户经理，依据单户企业的财务三表识别营销切口、风险线索和待补材料。
-icon_path: null
+icon_path: /images/skills/marketing-financial-analysis.svg
 catalog_category: business_scenario
 example_queries:
   - 请根据我上传的财务三表，做一份营销前初筛报告。

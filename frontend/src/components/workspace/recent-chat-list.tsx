@@ -241,7 +241,7 @@ export function ThreadSidebarItem({
   // The open thread is being read, so it never shows the dot (the chat page
   // clears its server-side unread state).
   const unread = thread.unread === true && !isActive;
-  const statusIcon = home ? homeTaskStatus(thread.status, unread) : null;
+  const showFailureIcon = home && thread.status === "error";
   const rowLabel = unread
     ? unreadLabelOfThread(branchLabel ?? title, t, origin)
     : branchLabel;
@@ -301,16 +301,13 @@ export function ThreadSidebarItem({
               {unread && !home && <ThreadUnreadDot />}
             </span>
           )}
-          {statusIcon && (
+          {showFailureIcon && (
             <Image
-              alt={statusIcon.label}
-              className={cn(
-                "home-task-status",
-                statusIcon.icon === "busy" && "animate-spin",
-              )}
+              alt="出错"
+              className="home-task-status"
               height={12}
-              src={`/images/cecemate-home/task-${statusIcon.icon}.svg`}
-              title={statusIcon.label}
+              src="/images/cecemate-home/task-error.svg"
+              title="出错"
               width={12}
             />
           )}
@@ -499,19 +496,6 @@ export function ThreadSidebarItem({
       />
     </SidebarMenuItem>
   );
-}
-
-function homeTaskStatus(status: AgentThread["status"], unread: boolean) {
-  switch (status) {
-    case "busy":
-      return { icon: "busy", label: "运行中" };
-    case "interrupted":
-      return { icon: "interrupted", label: "已中断" };
-    case "error":
-      return { icon: "error", label: "出错" };
-    default:
-      return unread ? { icon: "unread", label: "未读" } : null;
-  }
 }
 
 export function RecentChatList({ home = false }: { home?: boolean } = {}) {

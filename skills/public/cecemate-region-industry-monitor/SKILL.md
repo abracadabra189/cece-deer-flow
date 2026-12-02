@@ -3,7 +3,7 @@ name: cecemate-region-industry-monitor
 display_name: 区域产业发展监测报告
 display_description: 围绕指定区域与产业，分析产业结构、活跃度、区域对标及政策动态，生成监测报告。
 catalog_category: business_scenario
-icon_path: null
+icon_path: /images/skills/region-industry-monitor.svg
 example_queries:
   - 请生成上海市低空经济产业发展监测报告。
   - 请生成浦东新区生物医药产业发展监测报告，并与同层级地区对比。
