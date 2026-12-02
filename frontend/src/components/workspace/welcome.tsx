@@ -19,21 +19,37 @@ const PROMPT_ONLY_FEATURED_SKILL = "商机清单";
 
 function HiCeceMateTitle() {
   const [animationRevision, setAnimationRevision] = useState(0);
+  const [animationReady, setAnimationReady] = useState(false);
+
+  const replayAnimation = () => {
+    setAnimationReady(false);
+    setAnimationRevision((revision) => revision + 1);
+  };
 
   return (
-    <h1
-      aria-label="Hi, 我是 CeCeMate"
-      onMouseEnter={() => setAnimationRevision((revision) => revision + 1)}
-    >
-      <Image
-        key={animationRevision}
-        src={`${assetRoot}/hicecemate.svg?shine=${animationRevision}`}
-        alt=""
-        aria-hidden="true"
-        width={380}
-        height={36}
-        unoptimized
-      />
+    <h1 aria-label="Hi, 我是 CeCeMate" onMouseEnter={replayAnimation}>
+      <span className="home-greeting-title-art" aria-hidden="true">
+        <Image
+          src={`${assetRoot}/hicecemate.svg`}
+          alt=""
+          width={380}
+          height={36}
+          unoptimized
+        />
+        {animationRevision > 0 && (
+          <Image
+            key={animationRevision}
+            className="home-greeting-title-animation"
+            data-ready={animationReady ? "true" : undefined}
+            src={`${assetRoot}/hicecemate.svg?shine=${animationRevision}`}
+            alt=""
+            width={380}
+            height={36}
+            onLoad={() => setAnimationReady(true)}
+            unoptimized
+          />
+        )}
+      </span>
     </h1>
   );
 }

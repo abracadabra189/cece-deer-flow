@@ -1128,7 +1128,7 @@ body:has(.cecemate-theme) {
   flex: none;
   color: #394354;
   background: center top 32px / 560px 205px no-repeat
-    url("/images/cecemate-home/home-bg.png");
+    url("/images/cecemate-home/ai_animation_pc.svg");
 }
 .home-avatar {
   width: 120px;
@@ -1174,8 +1174,26 @@ body:has(.cecemate-theme) {
   align-items: center;
   gap: 8px;
 }
-.home-greeting h1 img {
+.home-greeting-title-art {
+  position: relative;
+  display: block;
+  width: 380px;
+  max-width: 100%;
+  height: 36px;
   flex: none;
+}
+.home-greeting-title-art img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.home-greeting-title-animation {
+  opacity: 0;
+}
+.home-greeting-title-animation[data-ready="true"] {
+  opacity: 1;
 }
 .home-greeting p {
   margin-top: 12px;
