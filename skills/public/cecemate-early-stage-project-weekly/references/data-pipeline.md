@@ -1,74 +1,43 @@
-# 原始响应导入与按需读取
+# 固定数据命令
 
-脚本只处理已取得的响应，不发起网络请求、不需要凭据。使用固定脚本完成字段转换，不为本期融资数据重新编写转换程序。完整事实留在 evidence 文件，预览仅用于选取当前需要核验的数据。
+只导入已返回的融资响应，不联网。使用report_data.py，不读源码或另写转换程序。
 
-## 导入清单
+## 来源清单
 
-在工作目录用 write_file 保存 manifest.json。scope 是本期实际范围，每批保持一致；queries 每项保存真实工具名、实际完整参数和该次响应文件路径。source 使用工具实际提供的落盘路径；未外置的小响应用 result 保存原始 JSON，二者只选一个。失败用 failure 记录真实错误。NER 的标识直接保存在 scope，不导入为企业事实。
+用write_file保存manifest.json，每批可只包含新页；scope始终与实际查询一致。
 
 ```json
 {
-  "scope": {
-    "start_date": "2026-11-23",
-    "end_date": "2026-11-29",
-    "rounds": ["天使轮", "Pre-A轮", "A轮", "A+轮"],
-    "region": "",
-    "industry_code": "",
-    "as_of": "2026-12-02",
-    "timezone": "Asia/Shanghai"
-  },
-  "queries": [
-    {
-      "tool": "pevc_search_financing_companies",
-      "arguments": {
-        "start_date": "2026-11-23",
-        "end_date": "2026-11-29",
-        "finance_rounds": ["天使轮", "Pre-A轮", "A轮", "A+轮"],
-        "page": 1,
-        "page_size": 50
-      },
-      "source": "<该次实际响应文件路径>"
-    }
-  ]
+  "scope": {"start_date":"2026-11-23","end_date":"2026-11-29","rounds":["天使轮","Pre-A轮","A轮","A+轮"]},
+  "queries": [{
+    "tool":"pevc_search_financing_companies",
+    "arguments":{"start_date":"2026-11-23","end_date":"2026-11-29","finance_rounds":["天使轮","Pre-A轮","A轮","A+轮"],"page":1,"page_size":50},
+    "source":"<实际响应文件路径>"
+  }]
 }
 ```
 
-日期、轮次按用户条件替换。例如“本周天使轮”只用本周至截至日以及 `["天使轮"]`。限定产业时 scope 与实际入参同时保存已核验的 industry_code、industry_type；日期与参数不一致会拒绝该融资页。
+日期与轮次按用户要求替换；有产业、区域筛选时把真实条件同时写入scope和arguments。source直接使用工具返回的原始落盘路径，小响应用result保存原始JSON，二者择一。不要把整份响应抄进对话。原始页自动保存在evidence，queries.json记录导入和分页，成功数据可复用。
+
+## 导入和一次统计
 
 ```bash
 python3 /mnt/skills/public/cecemate-early-stage-project-weekly/scripts/report_data.py import /mnt/user-data/workspace/<报告名>/data /mnt/user-data/workspace/<报告名>/manifest.json
-```
-
-脚本保存 queries.json、data.json 和 evidence/ 原始及解析快照。同 scope、工具、参数的成功结果直接复用；失败后可导入修复的同次响应，保留历史尝试。程序复用不代替模型查进度：发起补查前先核对已有查询与原始证据。
-
-导入返回非零时用 issues 查看原因。主分页尚未到终止空页时出现 `terminal empty page missing` 是待完成状态，继续相同条件的下一页并导入；其他结构、业务错误先处理，不把未知结构当作无数据。每批清单只需添加新响应，已导入结果保留。
-
-## 读取与核验
-
-```bash
-python3 /mnt/skills/public/cecemate-early-stage-project-weekly/scripts/report_data.py view /mnt/user-data/workspace/<报告名>/data
-python3 /mnt/skills/public/cecemate-early-stage-project-weekly/scripts/report_data.py view /mnt/user-data/workspace/<报告名>/data --module issues
-python3 /mnt/skills/public/cecemate-early-stage-project-weekly/scripts/report_data.py view /mnt/user-data/workspace/<报告名>/data --module projects --company '<工商全称>' --limit 5
-```
-
-模块有 events、companies、projects、relations、peers、summary、queries、issues，以及 basic、graphy、shareholders、management、history、person、fund。默认 summary 返回范围、分页进度、缺项和重点候选，不是最终去重统计。分页预览用 offset/limit，默认每次 10 条，上限 100 条。
-
-列表与长文本预览会显示条数或长度，不能据预览省略号断言没有其他关系。需要完整事实时从 queries 找 extracted 文件，用其 JSON Pointer 读取具体字段和分页；`.data.json` 已去除 MCP 包装。例如图谱实际返回关系列表时：
-
-```bash
-python3 /mnt/skills/public/cecemate-early-stage-project-weekly/scripts/report_data.py view /mnt/user-data/workspace/<报告名>/data --evidence evidence/<实际extracted文件名>.data.json --pointer /关系列表 --offset 0 --limit 10
-```
-
-Pointer 按实际字段填写，不猜键名。字符串读取的 offset/limit 单位为字符；对象和数组为字段或条目数。图表和主表程序直接读取保存的完整数据，不将完整文件打印回对话。peer 查询默认标“待业务核验”，需要结合原始简介、产品与目标市场核验，不能将 pending 状态视为失败而无限重复查询。不同关键词返回相同候选的异常另行检查。
-
-## 统计与成稿
-
-融资分页连续且确认空页后运行：
-
-```bash
 python3 /mnt/skills/public/cecemate-early-stage-project-weekly/scripts/report_data.py prepare /mnt/user-data/workspace/<报告名>/data --output-dir /mnt/user-data/workspace/<报告名>/processed-v1
 ```
 
-脚本按固定中文字段转换原始融资行，衔接 prepare_data.py，生成 events.json、summary.json、rankings.json、excluded.json 和统计进度。来源金额单位明确为万元时将精确数字字符串转换为数值；模糊金额不估算。个别行未返回产业标签时保留事件、记录缺项；整页缺少该字段时要求核对结构。原始响应始终不改写。
+尚未取得终止空页时，import可能返回terminal empty page missing，继续相同条件下一页并导入即可；其他明确错误按提示处理，失败不能冒充空页。分页完整后prepare衔接既有统计脚本，成功即继续成稿，不重复人工检查。输出目录必须全新，恢复时直接用已存在的成功统计。
 
-summary.json 和 rankings.json 是最终统计依据；模型按项目读取证据写分析。全部重点项目、六行关系和同业要求按 report-spec.md 核验，不将导入成功等同业务完整。完成后用 write_file 保存简短 freeze.json，记录 scope、统计目录、重点项目、已核验维度及实际缺口。新增主数据时使用新统计目录重算，避免手动修改不同章节数字。
+## 读取成稿数据
+
+```bash
+python3 /mnt/skills/public/cecemate-early-stage-project-weekly/scripts/report_data.py view /mnt/user-data/workspace/<报告名>/data --statistics-dir /mnt/user-data/workspace/<报告名>/processed-v1
+python3 /mnt/skills/public/cecemate-early-stage-project-weekly/scripts/report_data.py view /mnt/user-data/workspace/<报告名>/data --statistics-dir /mnt/user-data/workspace/<报告名>/processed-v1 --module rankings
+python3 /mnt/skills/public/cecemate-early-stage-project-weekly/scripts/report_data.py view /mnt/user-data/workspace/<报告名>/data --statistics-dir /mnt/user-data/workspace/<报告名>/processed-v1 --module events --offset 0 --limit 10
+```
+
+第一条是最终KPI、轮次、排除原因和产业链；第二条是金额前三和节点前十；第三条按需分页读取主表。大主表可由页面数据处理直接读取完整events.json，避免全量打印回上下文。金额为精确十进制字符串或null，直接使用格式化金额，不重复计算。
+
+需要项目简介时，默认view（不传statistics-dir）有前5个金额候选及融资列表里的company_profile；最多选3家写短述。简介预览不足就只写已有标签和融资事实，不继续钻取。列表预览的count是总数，items最多前8项，投资方“等N家”用count，不把items长度当总数。
+
+queries.json/data.json/evidence是原始记录，processed-v1内events/summary/rankings/excluded是统一主口径。无需维护项目维度状态、核查档案或freeze。旧数据需要新版解析时在新目录重导已有快照，不重新请求成功页面。

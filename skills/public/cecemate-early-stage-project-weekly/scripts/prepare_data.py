@@ -215,6 +215,8 @@ def compute(rows, start, end, rounds):
                 if event_id:
                     seen_ids.add(event_id)
                 seen_fallback.add(fallback)
+                if row["amount_review_required"]:
+                    reason = "amount_below_minimum"
         if reason:
             excluded.append(dict(input_index=index, reason=reason, raw_record=raw))
         else:
@@ -260,8 +262,8 @@ def summarize(events, excluded, removed, start, end, rounds, overridden):
         and sum(r["industry_chain"] == "其他" for r in events) / len(events) > 0.3
     ):
         notes.append("其他产业链占比高于30%，原始标签覆盖存在局限。")
-    if any(r["amount_review_required"] for r in events):
-        notes.append("低于5万元的披露金额待核，计入披露合计但不进入金额主排序。")
+    if any(r["reason"] == "amount_below_minimum" for r in excluded):
+        notes.append("低于5万元的披露金额待核，保留原始凭据，不计入主表和主口径统计。")
     if overridden:
         notes.append("本期轮次按显式指定范围统计。")
     summary = dict(
@@ -271,6 +273,13 @@ def summarize(events, excluded, removed, start, end, rounds, overridden):
         selected_rounds=list(rounds),
         rounds_overridden=overridden,
         event_count=len(events),
+        company_count=len({row["company_name"] for row in events}),
+        industry_node_count=len(
+            {row["industry_node"] for row in events if row["industry_node"]}
+        ),
+        industry_chain_count=len({row["industry_chain"] for row in events}),
+        input_count=len(events) + len(excluded),
+        excluded_count=len(excluded),
         disclosed_count=len(disclosed),
         undisclosed_count=len(events) - len(disclosed),
         disclosed_amount_wan=sum((r["amount_wan"] for r in disclosed), Decimal(0))
@@ -331,8 +340,8 @@ Without dates use the previous complete Monday-Sunday week in --timezone.
 Retain original service pages separately in raw/; this CLI archives only its input.
 Outputs: events.json, summary.json, rankings.json, excluded.json, progress.json,
 raw/input.json (byte copy). Money in output JSON is an exact decimal STRING or
-null. Amounts below 5 are flagged and omitted from monetary rankings, but remain
-in disclosed totals. Invalid records block summaries and are retained in the audit.
+null. Amounts below 5 are retained in the audit as amount_below_minimum and omitted
+from the main event set and its totals. Invalid records block summaries and are retained in the audit.
 Use a fresh --output-dir: existing result artifacts are never overwritten.
 """
 

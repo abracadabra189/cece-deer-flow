@@ -22,6 +22,7 @@ import tempfile
 TOOLS = {
     "search_financing_companies": "financing",
     "get_enterprise_basic": "basic",
+    "get_enterprise_product_service": "basic",
     "get_enterprise_tags": "basic",
     "get_enterprise_controller_beneficial": "graphy",
     "get_company_graphy": "graphy",
@@ -32,6 +33,8 @@ TOOLS = {
     "get_person_partner": "person",
     "get_person_enterprise_relations": "person",
     "find_companies": "peers",
+    "get_query_competitive_Finance": "peers",
+    "get_fund_detail_basic": "fund",
     "get_fund_detail_investment_list": "fund",
     "get_fund_detail_investor_list": "fund",
 }
@@ -42,6 +45,7 @@ MODULES = (
     "relations",
     "peers",
     "summary",
+    "rankings",
     "queries",
     "issues",
     "basic",
@@ -208,6 +212,10 @@ def event(row, evidence):
     date.fromisoformat(row["融资日期"])
     if not isinstance(row["融资轮次"], str) or not row["融资轮次"].strip():
         raise ValueError("invalid 融资轮次")
+    municipality = row.get("所属市") in {"北京市", "上海市", "天津市", "重庆市"}
+    event_id = row.get("事件ID", row.get("事件编号", row.get("event_id")))
+    if event_id is not None and not isinstance(event_id, str):
+        raise ValueError("source event ID must be a string or null")
     return dict(
         company_name=names[0],
         investors=investors,
@@ -215,7 +223,15 @@ def event(row, evidence):
         amount_wan=money(row["融资金额（万元）"]),
         event_date=row["融资日期"],
         industry_node=industry,
-        city=row.get("所属市"),
+        city=(row.get("所属区") or row.get("所属市"))
+        if municipality
+        else row.get("所属市"),
+        event_id=event_id,
+        company_profile=row.get("企业简介"),
+        registered_capital=row.get("注册资本"),
+        established_date=row.get("成立日期"),
+        reported_controller=row.get("实控人"),
+        raw_industry_labels=row.get("新华产业"),
         evidence_level="db",
         source_note=evidence,
         evidence=evidence,
@@ -470,7 +486,7 @@ def import_results(directory, manifest, base):
                     if "新华产业" not in original_row:
                         mapped["source_note"] += "; 本条未返回产业标签"
                     data.append(mapped)
-            elif q["kind"] == "peers":
+            elif q["kind"] == "peers" and tool.endswith("find_companies"):
                 candidates = rows(data)
                 q["candidate_ids"] = sorted(
                     str(
@@ -513,11 +529,16 @@ def compact(value):
     if isinstance(value, str):
         return value if len(value) <= 180 else value[:180] + f"… [{len(value)} chars]"
     if isinstance(value, list):
-        return {"count": len(value), "read": "use --evidence and --pointer"}
+        scalar = all(not isinstance(item, (dict, list)) for item in value)
+        return {
+            "count": len(value),
+            "items": [compact(item) for item in value[:8]] if scalar else [],
+            "read": "use --evidence and --pointer for full evidence",
+        }
     if isinstance(value, dict):
         return {
             k: (
-                {"type": "object", "fields": len(v)}
+                {"type": "object", "fields": list(v)[:24], "field_count": len(v)}
                 if isinstance(v, dict)
                 else compact(v)
             )
@@ -549,10 +570,78 @@ def preview(row):
         result["data"] = {
             k: compact(row["data"][k]) for k in fields if k in row["data"]
         }
+        result["available_fields"] = list(row["data"])[:40]
     return result
 
 
+def statistics_view(args):
+    directory = args.statistics_dir
+    source = read(directory / "raw/input.json")
+    journal = read(args.directory / "queries.json")
+    if source.get("scope") != journal["scope"]:
+        raise ValueError("statistics scope does not match imported query scope")
+    if args.module == "summary":
+        summary = read(directory / "summary.json")
+        result = {
+            key: value
+            for key, value in summary.items()
+            if not isinstance(value, (dict, list))
+        }
+        for key in (
+            "round_counts",
+            "angel_counts",
+            "exclusion_counts",
+            "field_coverage",
+        ):
+            result[key] = summary.get(key, {})
+        for key in ("industry_chains", "data_notes"):
+            values = summary.get(key, [])
+            result[key] = [
+                preview(v) for v in values[args.offset : args.offset + args.limit]
+            ]
+            result[key + "_total"] = len(values)
+        investors = sorted(
+            summary.get("investor_counts", {}).items(),
+            key=lambda item: (-item[1], item[0]),
+        )
+        result["investor_frequency"] = [
+            {"name": name, "event_count": count}
+            for name, count in investors[args.offset : args.offset + args.limit]
+        ]
+        result["investor_count"] = len(investors)
+        result["statistics_directory"] = str(directory)
+        return result
+    if args.module == "rankings":
+        return {
+            key: [
+                preview(value)
+                for value in values[args.offset : args.offset + args.limit]
+            ]
+            for key, values in read(directory / "rankings.json").items()
+        }
+    if args.module != "events":
+        raise ValueError("statistics view supports summary, events or rankings")
+    values = read(directory / "events.json")
+    if args.company:
+        values = [
+            value for value in values if value.get("company_name") == args.company
+        ]
+    return {
+        "module": "events",
+        "total": len(values),
+        "offset": args.offset,
+        "limit": args.limit,
+        "items": [
+            preview(value) for value in values[args.offset : args.offset + args.limit]
+        ],
+    }
+
+
 def view(args):
+    if args.statistics_dir:
+        if args.evidence:
+            raise ValueError("choose statistics view or evidence view")
+        return statistics_view(args)
     if args.evidence:
         path = (args.directory / args.evidence).resolve()
         root = (args.directory / "evidence").resolve()
@@ -635,6 +724,7 @@ def prepare(directory, output):
         "start_date": scope["start_date"],
         "end_date": scope["end_date"],
         "rounds": scope["rounds"],
+        "scope": scope,
     }
     spec = importlib.util.spec_from_file_location(
         "weekly_prepare_data", Path(__file__).with_name("prepare_data.py")
@@ -668,6 +758,7 @@ def main(argv=None):
     vi.add_argument("--limit", type=int, default=10)
     vi.add_argument("--evidence")
     vi.add_argument("--pointer", default="")
+    vi.add_argument("--statistics-dir", type=Path)
     prep = commands.add_parser(
         "prepare", help="call existing statistics script after complete financing pages"
     )

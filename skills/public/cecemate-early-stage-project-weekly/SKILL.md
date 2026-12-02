@@ -2,7 +2,7 @@
 name: cecemate-early-stage-project-weekly
 catalog_category: business_scenario
 reference_cases: []
-starter_prompt: 跟踪[全国][科技赛道]的早期项目融资，重点关注：①本周融资事件；②深度探索重点项目；③热点赛道信号；HTML一页纸形态输出
+starter_prompt: 跟踪[全国][科技赛道]的早期项目融资，重点关注：①本周融资事件；②简述重点融资项目；③热点赛道信号；HTML一页纸形态输出
 starter_references: []
 display_description: 监测全国科技领域早期项目,追踪早期融资与热点信号,汇总国内融资动态
 example_queries:
@@ -14,51 +14,26 @@ display_name: 早期科技项目投资周报
 description: 当用户需要生成天使轮、Pre-A、A 或 A+ 轮融资的早期科技项目投资周报、早期融资盘点或一级市场早期项目监测报告时使用。
 ---
 
-# 早期项目投资周报
+# 早期融资简报
 
-生成基于 CeCe MCP 数据的单期早期科技项目融资 HTML 周报，供投资团队内部研究与跟踪使用。
+用CeCe MCP整理本期早期融资事件，生成一份简洁HTML：融资概况、事件表、最多3个项目简述、少量赛道观察。只做融资监测，不做尽调。此轻量规则取代同目录业务原稿中的深度研究要求。
 
-## 数据与事实边界
+## 默认范围
 
-- 融资事件主数据优先使用当前会话可用的 CeCe MCP，主体识别、企业和人物核验也优先 MCP。通用行业资讯与快讯、MCP 缺少的补充字段可按 cece-hydc-data 技能使用 HYDC，并记录来源、时间及口径；不重复查询 MCP 已满足的事实。
-- HYDC 补充材料不能混入主融资事件集合参与笔数或金额统计。MCP 空结果先核对条件，不自动切换来源；主检索与分页失败仍遵循下方中止规则。
-- 每次首次使用某个 MCP 服务时，先阅读模型可见的工具描述，确认工具名、必填参数、分页规则和返回字段；`references/mcp-playbook.md` 是调用意图与历史映射，不替代实时契约。
-- 不把未披露金额显示为零，不猜测投资方、创始人、实控人或持股比例。
-- 正文不出现 MCP、工具名、接口参数、内部字段名或取数过程。
+全国，天使/Pre-A/A/A+；未指定时间取上一完整自然周，“本周”取本周一至截至日，“近一个月”取向前一个日历月至截至日。用户指定优先，种子轮只按明确要求纳入。有默认值直接执行，不先追问。
 
-## 默认口径
+## 最短执行路径
 
-- 周期：用户未指定时，使用上一完整自然周（周一至周日）；周次使用日期库的 ISO 周编号计算，不手工估算。用户指定日期区间时按其要求。
-- 轮次：天使轮、Pre-A 轮、A 轮、A+ 轮；种子轮仅在用户明确要求时纳入。
-- 范围：默认全国；用户可指定区域或产业。
-- 交付：在 `/mnt/user-data/workspace/<报告名>/` 保存原始数据、标准化事件、汇总结果与必要图形；按本技能 `references/visual-style.md` 直接生成 `/mnt/user-data/outputs/<报告名>.html`，品牌与免责声明沿用 `cecemate-format` 并运行其 HTML 校验。默认波浪版，可按用户要求切换竖纹版或科技版。用户未指定时，报告名使用 `早期科技项目融资周报_YYYY年第WW周`。
+1. 用pevc_search_financing_companies查实际日期与轮次，顺序翻页至空列表，不传金额区间。指定产业或区域且缺标识时才用entity_resolve解析；无筛选需求不查。工具参数见references/mcp-playbook.md，已知参数直接复用。
+2. 原始响应落盘，按references/data-pipeline.md导入report_data.py，调用prepare统计一次，再用view读取最终summary、rankings和分页events。成功后直接用结果，不读脚本源码、不写临时统计、不重分类、不打印全量原文。
+3. 从已有结果选最多3个项目，每个写融资事实和1–2句原始简介或标签说明。没有简介就少写，缺字段标未披露；不补查企业工商、股权、人物、历史融资、同行或基金/LP，不强制项目数量、六板块或关系表。
+4. 按references/report-spec.md组织短报，再读visual-style.md及所选主题。默认波浪版，也支持竖纹版和科技版；直接写一个内联样式、Logo内嵌的HTML到/mnt/user-data/outputs/。布局完成后不因装饰或措辞反复重写。
+5. 最后只确认：分页已完整、页面数字引用同一统计、HTML可交付。品牌校验正常只运行一次；有明确错误时局部修正并复查。用present_files交付，回复文件和一句数据口径。
 
-## 执行编排
+## 底线
 
-取数前读取 `references/execution-plan.md`。使用 `scripts/report_data.py` 直接导入已有 MCP 原始响应、记录查询进度并按项目读取证据；统计由导入脚本衔接 `scripts/prepare_data.py`。调用方法见 `references/data-pipeline.md`。所有原业务维度、重点项目与同业数量、完整分页及报告结构继续按原规范。
+只用CeCe MCP，不用HYDC或公网补数。原始产业标签不按简介改写，未知金额不填0或估计，低于5万元待核由现有脚本排除，去重和金额计算交给脚本。观点只来自本期数据，不谈控制权、团队、老股东加注、首次投资、估值或历史趋势等需要额外调查的结论。
 
-完整响应留在文件中，模型填写简短来源清单；固定程序负责字段转换和计算。用 `view` 读取所需模块及项目，报告主表和图表程序直接读取保存的数据文件。长文件用 write_file 保存，Bash 只执行短命令。
+零事件直接交付零样本简报，不扩大日期/轮次，不深查原因；主分页失败不冒充零事件或完整报告。恢复只使用已有原始文件和统计，不重新取成功数据。预算告警时停止额外加工，保存现状并如实说明完成范围。Skill不改变Gateway、steps或token预算。
 
-## 工作流
-
-1. 确认报告周期、区域、产业及是否纳入种子轮；没有歧义时直接采用默认值。
-2. 阅读 `references/mcp-playbook.md`，用 PEVC 检索周期内融资事件，逐页原样保存至工作目录的 `raw/`，并按实时工具契约翻页至空列表。
-3. 按 `references/data-pipeline.md` 导入原始响应，由固定脚本完成字段映射、完整分页检查，衔接 `prepare_data.py` 完成 `references/data-contract.md` 的校验、去重和统计。先检查导入问题，再读取汇总和重点候选。
-4. 从事件中选出 5–10 个重点项目。按 MCP playbook 复用已有结果，再补齐企业、图谱、股权、团队、历史融资与人物关系维度；同一主体、条件和口径不重复查询。证据不足时宁可少选，不凑数量。
-5. 阅读 `references/report-spec.md`，根据同一份汇总结果与已核验事实组织报告。事实、观察、待核事项分开写。
-6. 成稿阶段读取 `references/visual-style.md`，复用共用布局、样式和所选封面资源。视觉以本技能三种主题为准，品牌资源与校验沿用 `cecemate-format`；基于同一份已核验的汇总结果直接写完整 HTML，页头与页脚保留 Logo，`main` 末尾保留免责声明。运行 `python /mnt/skills/public/cecemate-format/scripts/check_web_required.py /mnt/user-data/outputs/<报告名>.html`。HTML 不调用 `render.py`，不改变取数或统计逻辑。
-7. 按 `references/quality-checklist.md` 自检，通过后才交付文件路径、关键数字与数据缺口说明。
-
-用户已指定的日期与轮次直接执行。本周查询成功且完整分页为零时，交付零事件报告，明确实际日期、轮次与查询截至日；重点项目和赛道结论按无样本处理，不编造项目，也不擅自改查上周、整月或其他轮次。只有关键范围确实缺失且无法采用默认值时才澄清。一次请求完成取数与报告，预算收尾不冒充完整交付。
-
-## 失败与降级
-
-主融资检索与分页失败、企业详情重试、图谱及人物缺失、字段漂移的统一处理见 references/mcp-playbook.md 的“失败处理”。主数据完整性要求优先于通用 HYDC 补缺规则。实际工具契约与历史映射不一致时以实时契约为准，记录缺口，不臆造参数或主体标识。
-
-## 参考资料
-
-- 首次取数或字段异常时阅读 `references/mcp-playbook.md`。
-- 清洗、去重、金额或分类时阅读 `references/data-contract.md`。
-- 编写正文与 HTML 信息架构时阅读 `references/report-spec.md`。
-- 生成 HTML 时阅读 `references/visual-style.md`，只加载所选主题资源。
-- 交付前阅读 `references/quality-checklist.md`。
+三种样式仅属于本Skill，品牌资源和必要免责声明沿用cecemate-format。内部资料保存在/mnt/user-data/workspace/<报告名>/，不再手工维护项目维度核验、freeze或多套检查清单。详细数据规则仅在脚本报告具体异常时查阅data-contract.md。

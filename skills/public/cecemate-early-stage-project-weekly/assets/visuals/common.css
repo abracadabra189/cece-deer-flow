@@ -256,3 +256,7 @@ th,td,p,h1,h2,h3{overflow-wrap:anywhere}
  .company,.panel,.sec,.insight{break-inside:auto}.footer{margin-top:24px;break-inside:avoid}
  *{print-color-adjust:exact;-webkit-print-color-adjust:exact}
 }
+
+/* Lightweight weekly table: index, company, round, amount, labels, investors, region. */
+.wk--brief thead th:nth-child(6){width:auto}
+.wk--brief thead th:nth-child(7){width:86px}
