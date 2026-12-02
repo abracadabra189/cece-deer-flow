@@ -721,7 +721,7 @@ body:has(.cecemate-theme) {
   background: #eaf0f5;
 }
 .home-history-header button:hover,
-.home-preferences:hover {
+.home-nav-footer-action:hover {
   color: #168dff;
 }
 .home-nav[data-expanded="true"] .home-nav-link:hover {
@@ -729,63 +729,58 @@ body:has(.cecemate-theme) {
   border-radius: 6px;
   background: #eeeef2;
 }
-.home-preferences {
+.home-nav-footer-actions {
   display: flex;
-  width: 100%;
-  height: 36px;
+  width: 196px;
   flex: none;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  align-self: center;
+  gap: 12px;
   margin-top: auto;
-  padding: 0 8px;
-  color: #3f4449;
-  font-size: 14px;
-  font-weight: 400;
-  line-height: 22px;
-  background: linear-gradient(90deg, #ddecf8 0%, #eff4f6 100%);
-  border-radius: 8px;
 }
-.home-preferences-icon {
+.home-nav-footer-action {
   display: block;
-  width: 24px;
-  height: 24px;
+  width: 100%;
+  height: auto;
   flex: none;
-  background: center / contain no-repeat
-    url("/images/cecemate-home/preferences-settings.svg");
-}
-.home-preferences .home-nav-icon-shell {
-  width: 24px;
-  height: 24px;
-}
-.home-preferences-label {
-  min-width: 0;
-  flex: 1;
+  padding: 0;
   overflow: hidden;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  border-radius: 12px;
+  cursor: pointer;
 }
-.home-preferences-arrow {
+.home-nav-footer-image {
   display: block;
-  width: 16px;
-  height: 16px;
-  flex: none;
-  background: center / contain no-repeat
-    url("/images/cecemate-home/preferences-arrow.svg");
+  width: 100%;
+  height: auto;
 }
-.home-nav[data-expanded="false"] .home-preferences {
+.home-nav-footer-compact {
+  display: none;
+}
+.home-nav[data-expanded="false"] .home-nav-footer-actions {
+  display: none;
+}
+.home-nav[data-expanded="false"] .home-nav-footer-action {
   width: 36px;
   height: 36px;
-  justify-content: center;
-  padding: 0;
-  background: transparent;
-}
-.home-nav[data-expanded="false"] .home-preferences .home-nav-icon-shell {
-  box-sizing: content-box;
-  padding: 6px;
   border-radius: 6px;
 }
-.home-nav[data-expanded="false"] .home-preferences:hover .home-nav-icon-shell {
+.home-nav[data-expanded="false"] .home-nav-footer-image {
+  display: none;
+}
+.home-nav[data-expanded="false"] .home-nav-footer-compact {
+  display: block;
+  width: 36px;
+  height: 36px;
+  background-repeat: no-repeat;
+  background-position: right center;
+  background-size: auto 36px;
+}
+.home-nav[data-expanded="false"] .home-nav-footer-action-preferences .home-nav-footer-compact {
+  background-image: url("/images/cecemate-home/home-preferences.png");
+}
+.home-nav[data-expanded="false"] .home-nav-footer-action:hover {
   background: #eaf0f5;
 }
 .home-nav-tooltip {
@@ -2525,6 +2520,16 @@ body:has(.cecemate-theme) {
 .cecemate-chat-composer-wrap {
   padding-bottom: 24px;
 }
+.cecemate-chat-disclaimer {
+  position: relative;
+  z-index: 10;
+  margin-top: 4px;
+  color: #7b838c;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
+  text-align: center;
+}
 .cecemate-chat-composer-avatar {
   position: absolute;
   z-index: 0;
@@ -2614,31 +2619,24 @@ body:has(.cecemate-theme) {
   background: #edf2f8;
 }
 .cecemate-context-usage-ring {
-  position: relative;
+  position: absolute;
   z-index: 1;
-  display: inline-flex;
+  top: 50%;
+  left: 50%;
+  display: block;
   width: 14px;
   height: 14px;
   min-width: 14px;
   min-height: 14px;
   max-width: 14px;
   max-height: 14px;
-  aspect-ratio: 1 / 1;
-  flex: 0 0 14px;
-  align-items: center;
-  justify-content: center;
   border-radius: 50%;
+  transform: translate(-50%, -50%);
 }
 .cecemate-context-usage-ring > span {
+  position: absolute;
+  inset: 3px;
   display: block;
-  width: 9px;
-  height: 9px;
-  min-width: 9px;
-  min-height: 9px;
-  max-width: 9px;
-  max-height: 9px;
-  aspect-ratio: 1 / 1;
-  flex: 0 0 9px;
   background: #fff;
   border-radius: 50%;
 }

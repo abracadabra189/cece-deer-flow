@@ -5,6 +5,9 @@ import {
 } from "@/core/extensions/mentions";
 
 export const MAX_EXPLICIT_SKILLS = 16;
+export const INLINE_REFERENCE_CLIPBOARD_TYPE =
+  "application/x-cecemate-reference-text";
+const inlineReferenceClipboardAttribute = "data-cecemate-reference-copy";
 
 export type InlineReference = {
   kind:
@@ -124,6 +127,57 @@ export function readReferenceEditor(node: Node): string {
     if (node.tagName === "BR") return "\n";
   }
   return Array.from(node.childNodes, readReferenceEditor).join("");
+}
+
+export function selectedReferenceEditorText(root: HTMLElement): string | null {
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
+  const range = selection.getRangeAt(0);
+  if (
+    !root.contains(range.startContainer) ||
+    !root.contains(range.endContainer)
+  )
+    return null;
+  const text = readReferenceEditor(range.cloneContents());
+  return inlineReferences(text).length ? text : null;
+}
+
+export function selectReferenceToken(token: HTMLElement) {
+  const range = document.createRange();
+  range.selectNode(token);
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+}
+
+export function referenceEditorClipboardHtml(text: string) {
+  const wrapper = document.createElement("span");
+  wrapper.setAttribute(
+    inlineReferenceClipboardAttribute,
+    encodeURIComponent(text),
+  );
+  wrapper.textContent = readableReferences(text);
+  return wrapper.outerHTML;
+}
+
+export function readReferenceClipboard(data: DataTransfer): string | null {
+  const customText = data.getData(INLINE_REFERENCE_CLIPBOARD_TYPE);
+  if (inlineReferences(customText).length) return customText;
+
+  const html = data.getData("text/html");
+  if (!html) return null;
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const encoded = template.content
+    .querySelector(`[${inlineReferenceClipboardAttribute}]`)
+    ?.getAttribute(inlineReferenceClipboardAttribute);
+  if (!encoded) return null;
+  try {
+    const text = decodeURIComponent(encoded);
+    return inlineReferences(text).length ? text : null;
+  } catch {
+    return null;
+  }
 }
 
 export function referenceCaret(root: HTMLElement): number | null {
@@ -262,6 +316,16 @@ export function renderReferenceEditor(
                 : "text-violet-600 dark:text-violet-400");
     if (ref.kind === "file" || ref.kind === "attachment") {
       token.addEventListener("mousedown", (event) => event.preventDefault());
+    } else if (ref.kind === "skill") {
+      token.addEventListener("mousedown", (event) => {
+        if (
+          event.button !== 0 ||
+          (event.target instanceof Element && event.target.closest("button"))
+        )
+          return;
+        event.preventDefault();
+        selectReferenceToken(token);
+      });
     }
     const icon = document.createElement("img");
     icon.alt = "";
