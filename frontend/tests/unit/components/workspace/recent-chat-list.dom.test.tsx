@@ -245,7 +245,7 @@ test("the home search replaces its heading, filters recent tasks and closes on E
   expect(screen.getAllByRole("link")).toHaveLength(4);
 });
 
-test("home rows prioritize thread status and reserve the dot for unread idle threads", async () => {
+test("home rows only show a status icon for failed threads", async () => {
   const statuses = ["busy", "interrupted", "error", "idle"] as const;
   renderList(
     "zh-CN",
@@ -256,9 +256,10 @@ test("home rows prioritize thread status and reserve the dot for unread idle thr
       status,
     })),
   );
-  for (const [index, label] of ["运行中", "已中断", "出错", "未读"].entries()) {
-    expect(
-      await within(rowLink(String(index))).findByRole("img", { name: label }),
-    ).toBeTruthy();
+  expect(
+    await within(rowLink("2")).findByRole("img", { name: "出错" }),
+  ).toBeTruthy();
+  for (const index of ["0", "1", "3"]) {
+    expect(within(rowLink(index)).queryByRole("img")).toBeNull();
   }
 });

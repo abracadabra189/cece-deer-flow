@@ -2,7 +2,7 @@
 name: cecemate-bank-credit-prospect-list
 display_name: 银行授信潜客清单
 display_description: 面向银行对公客户经理，按区域、行业、注册资本和资质等条件筛选潜客，生成可追溯的 Excel 名单。
-icon_path: null
+icon_path: /images/skills/bank-credit-prospect-list.svg
 catalog_category: business_scenario
 example_queries:
   - 请筛选上海浦东新区的人工智能企业，优先考虑专精特新企业，给我 30 家潜客的 Excel 清单。

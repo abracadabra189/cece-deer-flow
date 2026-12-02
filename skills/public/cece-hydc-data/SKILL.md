@@ -11,6 +11,7 @@ example_queries:
   - cece-hydc-data_query3
 display_name: CECE 产业数据
 description: 当需要宏观经济、国别贸易、行情、通用行业资讯等当前 MCP 未覆盖的数据，或需要补充 MCP 缺少的业务字段时使用；已由 MCP 满足的事实不重复查询。
+icon_path: /images/skills/cece-hydc-data.svg
 ---
 
 # CECE HYDC 产业数据
