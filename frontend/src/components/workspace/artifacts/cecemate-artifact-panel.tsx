@@ -18,6 +18,7 @@ import { getFileName } from "@/core/utils/files";
 import { cn } from "@/lib/utils";
 
 import { requestArtifactReference } from "./artifact-reference-event";
+import type { ComposerAttachmentPreview } from "./composer-attachment-preview-event";
 import { useArtifacts } from "./context";
 
 const ASSET_ROOT = "/images/cecemate-home";
@@ -66,6 +67,10 @@ export function CeceMateArtifactPanel({
   artifacts,
   artifactEntries,
   artifactCreatedAtFallback,
+  composerPreview,
+  composerPreviews = [],
+  onCloseComposerPreview,
+  onSelectComposerPreview,
   onClose,
   renderDetail,
   selectedArtifact,
@@ -74,6 +79,10 @@ export function CeceMateArtifactPanel({
   artifacts: string[];
   artifactEntries?: readonly ArtifactEntry[];
   artifactCreatedAtFallback?: ReadonlyMap<string, string>;
+  composerPreview?: ComposerAttachmentPreview | null;
+  composerPreviews?: readonly ComposerAttachmentPreview[];
+  onCloseComposerPreview?: (id: string) => void;
+  onSelectComposerPreview?: (id: string) => void;
   onClose: () => void;
   renderDetail: (filepath: string) => ReactNode;
   selectedArtifact: string | null;
@@ -84,28 +93,40 @@ export function CeceMateArtifactPanel({
   const [noticeVisible, setNoticeVisible] = useState(true);
   const [openedTabs, setOpenedTabs] = useState<string[]>([]);
   const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set());
+  const activeFile = composerPreview?.id ?? selectedArtifact;
+  const composerPreviewsById = useMemo(
+    () => new Map(composerPreviews.map((preview) => [preview.id, preview])),
+    [composerPreviews],
+  );
 
   useEffect(() => {
-    if (!selectedArtifact) return;
+    if (!activeFile) return;
     setOpenedTabs((current) =>
-      current.includes(selectedArtifact)
-        ? current
-        : [...current, selectedArtifact],
+      current.includes(activeFile) ? current : [...current, activeFile],
     );
-  }, [selectedArtifact]);
+  }, [activeFile]);
 
   useEffect(() => {
     const available = new Set(artifacts);
+    for (const preview of composerPreviews) available.add(preview.id);
     setOpenedTabs((current) => current.filter((file) => available.has(file)));
     setSelectedFiles(
       (current) => new Set([...current].filter((file) => available.has(file))),
     );
-  }, [artifacts]);
+  }, [artifacts, composerPreviews]);
 
   const allSelected =
     artifacts.length > 0 && selectedFiles.size === artifacts.length;
   const selectedCount = selectedFiles.size;
-  const detailVisible = selectedArtifact !== null;
+  const detailVisible = activeFile !== null;
+
+  const displayNameOf = (file: string) =>
+    composerPreviewsById.get(file)?.filename ?? getFileName(file);
+
+  const activateFile = (file: string) => {
+    if (composerPreviewsById.has(file)) onSelectComposerPreview?.(file);
+    else select(file);
+  };
 
   const selectedDownloads = useMemo(
     () => artifacts.filter((file) => selectedFiles.has(file)),
@@ -155,9 +176,10 @@ export function CeceMateArtifactPanel({
   const closeTab = (file: string) => {
     const nextTabs = openedTabs.filter((tab) => tab !== file);
     setOpenedTabs(nextTabs);
-    if (selectedArtifact !== file) return;
+    if (composerPreviewsById.has(file)) onCloseComposerPreview?.(file);
+    if (activeFile !== file) return;
     const fallback = nextTabs.at(-1);
-    if (fallback) select(fallback);
+    if (fallback) activateFile(fallback);
     else returnToList();
   };
 
@@ -183,25 +205,25 @@ export function CeceMateArtifactPanel({
             {openedTabs.map((file) => (
               <div
                 className="cecemate-artifact-tab"
-                data-active={file === selectedArtifact}
+                data-active={file === activeFile}
                 key={file}
                 role="tab"
-                aria-selected={file === selectedArtifact}
+                aria-selected={file === activeFile}
               >
                 <button
                   className="cecemate-artifact-tab-select"
-                  onClick={() => select(file)}
-                  title={getFileName(file)}
+                  onClick={() => activateFile(file)}
+                  title={displayNameOf(file)}
                   type="button"
                 >
                   <ComposerAssetIcon
-                    name={composerFileIcon(getFileName(file))}
+                    name={composerFileIcon(displayNameOf(file))}
                     size={16}
                   />
-                  <span>{getFileName(file)}</span>
+                  <span>{displayNameOf(file)}</span>
                 </button>
                 <button
-                  aria-label={`关闭 ${getFileName(file)}`}
+                  aria-label={`关闭 ${displayNameOf(file)}`}
                   className="cecemate-artifact-tab-close"
                   onClick={() => closeTab(file)}
                   type="button"
@@ -240,36 +262,38 @@ export function CeceMateArtifactPanel({
         </div>
       </header>
 
-      {detailVisible && selectedArtifact ? (
+      {detailVisible && activeFile ? (
         <>
           <div className="cecemate-artifact-detail-toolbar">
-            <span>{getFileName(selectedArtifact).replace(/\.[^.]+$/, "")}</span>
-            <div>
-              <button
-                aria-label="引用产物"
-                onClick={() =>
-                  requestArtifactReference({
-                    threadId,
-                    artifactHandle: handleOfArtifact(selectedArtifact),
-                  })
-                }
-                title="引用产物"
-                type="button"
-              >
-                <ArtifactActionIcon name="artifact-at.svg" />
-              </button>
-              <button
-                aria-label="下载产物"
-                onClick={() => downloadFile(selectedArtifact)}
-                title="下载"
-                type="button"
-              >
-                <ArtifactActionIcon name="artifact-download.svg" />
-              </button>
-            </div>
+            <span>{displayNameOf(activeFile).replace(/\.[^.]+$/, "")}</span>
+            {!composerPreview && (
+              <div>
+                <button
+                  aria-label="引用产物"
+                  onClick={() =>
+                    requestArtifactReference({
+                      threadId,
+                      artifactHandle: handleOfArtifact(activeFile),
+                    })
+                  }
+                  title="引用产物"
+                  type="button"
+                >
+                  <ArtifactActionIcon name="artifact-at.svg" />
+                </button>
+                <button
+                  aria-label="下载产物"
+                  onClick={() => downloadFile(activeFile)}
+                  title="下载"
+                  type="button"
+                >
+                  <ArtifactActionIcon name="artifact-download.svg" />
+                </button>
+              </div>
+            )}
           </div>
           <div className="cecemate-artifact-detail-content">
-            {renderDetail(selectedArtifact)}
+            {renderDetail(activeFile)}
           </div>
         </>
       ) : (

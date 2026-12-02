@@ -304,7 +304,10 @@ export function ThreadSidebarItem({
           {statusIcon && (
             <Image
               alt={statusIcon.label}
-              className="home-task-status"
+              className={cn(
+                "home-task-status",
+                statusIcon.icon === "busy" && "animate-spin",
+              )}
               height={12}
               src={`/images/cecemate-home/task-${statusIcon.icon}.svg`}
               title={statusIcon.label}

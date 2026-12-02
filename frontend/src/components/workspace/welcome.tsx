@@ -9,10 +9,13 @@ import { useFeaturedSkills } from "@/core/skills/hooks";
 import type { FeaturedSkill } from "@/core/skills/type";
 import { cn } from "@/lib/utils";
 
+import { referenceToken } from "./mentions/inline-references";
+
 const assetRoot = "/images/cecemate-home";
 const defaultAvatarAnimationDurationMs = 4042;
 const defaultAvatarAnimationSrc = `${assetRoot}/cecemate-avatar.webp`;
 const smallAvatarAnimationSrc = `${assetRoot}/cecemate-avatar-samll.apng`;
+const PROMPT_ONLY_FEATURED_SKILL = "商机清单";
 
 function HiCeceMateTitle() {
   const [animationRevision, setAnimationRevision] = useState(0);
@@ -178,7 +181,16 @@ export function WelcomeExamples({
     if (starting) return;
     setStarting(true);
     try {
-      await onStartTask(skill.prompt);
+      const prompt = skill.prompt.trim();
+      const text =
+        skill.name.trim() === PROMPT_ONLY_FEATURED_SKILL
+          ? prompt
+          : `${referenceToken(
+              "skill",
+              skill.skill_name.trim() || skill.name,
+              skill.name,
+            )}${prompt ? ` ${prompt}` : ""}`;
+      await onStartTask(text);
     } catch {
       // Keep the cards available when a host callback rejects.
     } finally {
