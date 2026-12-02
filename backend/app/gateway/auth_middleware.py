@@ -28,6 +28,7 @@ from app.gateway.auth_disabled import (
     is_auth_disabled,
 )
 from app.gateway.authz import AuthContext, resolve_route_permissions
+from app.gateway.csrf_middleware import MCP_PLATFORM_LOGIN_PATH
 from app.gateway.internal_auth import INTERNAL_AUTH_HEADER_NAME, get_internal_user, is_valid_internal_auth_token
 from app.gateway.request_path import get_request_route_path
 from deerflow.runtime.user_context import bind_authenticated_user, reset_current_user, set_current_user
@@ -98,7 +99,9 @@ class AuthMiddleware(BaseHTTPMiddleware):
         super().__init__(app)
 
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
-        if _is_public(get_request_route_path(request), request.method):
+        path = get_request_route_path(request)
+        mcp_platform_login = request.method == "POST" and path.rstrip("/") == MCP_PLATFORM_LOGIN_PATH
+        if _is_public(path, request.method):
             return await call_next(request)
 
         internal_user = None
@@ -201,6 +204,10 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 user = await get_current_user_from_request(request)
             except HTTPException as exc:
                 if not is_auth_disabled():
+                    if mcp_platform_login and exc.status_code == 401:
+                        if isinstance(exc.detail, dict) and exc.detail.get("code") == AuthErrorCode.ACCOUNT_DISABLED:
+                            return JSONResponse(status_code=403, content={"detail": exc.detail})
+                        return JSONResponse(status_code=401, content={"detail": "请先登录"})
                     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
                 user = get_auth_disabled_user()
                 auth_source = AUTH_SOURCE_AUTH_DISABLED
@@ -208,6 +215,8 @@ class AuthMiddleware(BaseHTTPMiddleware):
             user = get_auth_disabled_user()
             auth_source = AUTH_SOURCE_AUTH_DISABLED
         else:
+            if mcp_platform_login:
+                return JSONResponse(status_code=401, content={"detail": "请先登录"})
             return JSONResponse(
                 status_code=401,
                 content={

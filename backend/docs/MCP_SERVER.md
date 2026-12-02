@@ -316,6 +316,19 @@ paths such as `/mnt/user-data/...` to paths accepted by
 `@modelcontextprotocol/server-filesystem`. Use DeerFlow's built-in file tools
 for DeerFlow workspace files.
 
+## CeCeMate MCP 平台免登
+
+左侧「MCP服务」通过当前浏览器会话调用 `POST /api/mcp/login`，请求体为空，
+并沿用 Gateway 的 CSRF 校验。Gateway 按用户 ID 读取外部账号开通时保存的
+`external_phone`。手机号缺失或不符合大陆手机号格式时返回 412。
+
+Gateway 用部署环境变量 `MCP_PLATFORM_API_URL` 调用平台的
+`/mcp-user/auth/loginMobile`，建连超时 3 秒，读取超时 5 秒，不重试。
+成功时在服务端配置的 `MCP_PLATFORM_PAGE_URL` 上设置 `ticket` 参数，保留其他
+查询参数，返回 `{"url": "..."}` 和 `Cache-Control: no-store`。
+独立访问时前端在新标签页打开该地址，嵌入时把完整地址交给父页面。
+资料读取失败或配置无效返回 503，平台调用或响应异常返回 502。
+
 ## Durable Background Tasks with Ordinary MCP Tools
 
 An MCP server can expose a fast `submit` tool plus `status` and `cancel` tools

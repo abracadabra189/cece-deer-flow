@@ -35,17 +35,21 @@ description: 当用户需要生成天使轮、Pre-A、A 或 A+ 轮融资的早�
 
 ## 执行编排
 
-取数前读取 `references/execution-plan.md`，按依赖分批、独立调用并行、进度复用与按需读取执行。所有原业务维度、同业对比及报告结构继续按原规范。统计使用技能内 `scripts/prepare_data.py`，具体输入格式见其 `--help`。
+取数前读取 `references/execution-plan.md`。使用 `scripts/report_data.py` 直接导入已有 MCP 原始响应、记录查询进度并按项目读取证据；统计由导入脚本衔接 `scripts/prepare_data.py`。调用方法见 `references/data-pipeline.md`。所有原业务维度、重点项目与同业数量、完整分页及报告结构继续按原规范。
+
+完整响应留在文件中，模型填写简短来源清单；固定程序负责字段转换和计算。用 `view` 读取所需模块及项目，报告主表和图表程序直接读取保存的数据文件。长文件用 write_file 保存，Bash 只执行短命令。
 
 ## 工作流
 
 1. 确认报告周期、区域、产业及是否纳入种子轮；没有歧义时直接采用默认值。
 2. 阅读 `references/mcp-playbook.md`，用 PEVC 检索周期内融资事件，逐页原样保存至工作目录的 `raw/`，并按实时工具契约翻页至空列表。
-3. 按 `references/data-contract.md` 做核心字段体检、标准化、复合去重、轮次与金额校验，再一次性计算全部汇总指标。
+3. 按 `references/data-pipeline.md` 导入原始响应，由固定脚本完成字段映射、完整分页检查，衔接 `prepare_data.py` 完成 `references/data-contract.md` 的校验、去重和统计。先检查导入问题，再读取汇总和重点候选。
 4. 从事件中选出 5–10 个重点项目。按 MCP playbook 复用已有结果，再补齐企业、图谱、股权、团队、历史融资与人物关系维度；同一主体、条件和口径不重复查询。证据不足时宁可少选，不凑数量。
 5. 阅读 `references/report-spec.md`，根据同一份汇总结果与已核验事实组织报告。事实、观察、待核事项分开写。
 6. 读取 `/mnt/skills/public/cecemate-format/SKILL.md` 及其 `references/web-spec.md`，基于同一份已核验的汇总结果直接生成完整 HTML，写入 `/mnt/user-data/outputs/<报告名>.html`。按网页规范放置页头和页脚 Logo、`main` 末尾的免责声明；运行 `python /mnt/skills/public/cecemate-format/scripts/check_web_required.py /mnt/user-data/outputs/<报告名>.html`，未通过则修正后重检。HTML 不调用 `render.py`。
 7. 按 `references/quality-checklist.md` 自检，通过后才交付文件路径、关键数字与数据缺口说明。
+
+用户已指定的日期与轮次直接执行。本周查询成功且完整分页为零时，交付零事件报告，明确实际日期、轮次与查询截至日；重点项目和赛道结论按无样本处理，不编造项目，也不擅自改查上周、整月或其他轮次。只有关键范围确实缺失且无法采用默认值时才澄清。一次请求完成取数与报告，预算收尾不冒充完整交付。
 
 ## 失败与降级
 
