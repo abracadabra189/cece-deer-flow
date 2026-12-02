@@ -3347,7 +3347,7 @@ export function InputBox({
     </DropdownMenu>
   );
   const placeholder = homeLayout
-    ? "请描述你的需求，@引用对话历史文件/调用技能与指令，支持Shift+回车换行"
+    ? "请描述你的需求，@调用技能，支持shift+回车换行"
     : t.inputBox.placeholder;
   const ComposerHeader = homeLayout ? "div" : PromptInputHeader;
   const ComposerFooter = homeLayout ? "div" : PromptInputFooter;

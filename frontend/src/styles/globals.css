@@ -852,7 +852,7 @@ body:has(.cecemate-theme) {
 }
 .home-nav [data-sidebar="menu-button"] {
   height: 32px;
-  padding: 0;
+  padding: 0 0 0 8px;
   font-size: 13px;
   color: #3f4449;
   border-radius: 6px;

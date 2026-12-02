@@ -157,11 +157,7 @@ export function Welcome({ skillMode = false }: { skillMode?: boolean }) {
 export function WelcomeExamples({
   onStartTask,
 }: {
-  onStartTask: (
-    prompt: string,
-    skillName: string,
-    displayName: string,
-  ) => void | Promise<void>;
+  onStartTask: (prompt: string) => void | Promise<void>;
 }) {
   const { featuredSkills, isLoading, error } = useFeaturedSkills();
   const [starting, setStarting] = useState(false);
@@ -169,7 +165,7 @@ export function WelcomeExamples({
     if (starting) return;
     setStarting(true);
     try {
-      await onStartTask(skill.prompt, skill.skill_name, skill.name);
+      await onStartTask(skill.prompt);
     } catch {
       // Keep the cards available when a host callback rejects.
     } finally {
