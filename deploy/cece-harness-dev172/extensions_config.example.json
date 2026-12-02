@@ -364,141 +364,13 @@
         }
       }
     },
-    "person": {
-      "enabled": true,
-      "type": "http",
-      "url": "http://172.25.18.172:18911/cece-mcp-servers/person/stream",
-      "tool_name_prefix": true,
-      "session_init_timeout": 60,
-      "description": "查询工商人物基础档案、任职持股及关联企业、合作伙伴。科技人才学术成果与科研履历使用人才服务；不同服务的主体标识不可混用。",
-      "routing": {
-        "mode": "prefer",
-        "priority": 90,
-        "keywords": [
-          "工商人物",
-          "人物档案",
-          "人物企业关系",
-          "任职持股",
-          "人物合作伙伴",
-          "企业家画像"
-        ]
-      },
-      "tools": {
-        "get_person_basic": {
-          "routing": {
-            "mode": "prefer",
-            "priority": 100,
-            "keywords": [
-              "工商人物档案",
-              "人物基本信息"
-            ]
-          }
-        },
-        "get_person_enterprise_relations": {
-          "routing": {
-            "mode": "prefer",
-            "priority": 100,
-            "keywords": [
-              "人物关联企业",
-              "人物任职持股"
-            ]
-          }
-        }
-      }
-    },
-    "talent": {
-      "enabled": true,
-      "type": "http",
-      "url": "http://172.25.18.172:18912/cece-mcp-servers/talent/stream",
-      "tool_name_prefix": true,
-      "session_init_timeout": 60,
-      "description": "检索科技人才，查询人才档案、职业履历、论文专利等科研成果、产业人才分布及工商人物映射。先获取人才标识，需工商关系时通过映射再查询人物服务。",
-      "routing": {
-        "mode": "prefer",
-        "priority": 90,
-        "keywords": [
-          "科技人才检索",
-          "人才档案",
-          "科研成果",
-          "学术论文",
-          "人才履历",
-          "产业人才分布",
-          "人才人物映射"
-        ]
-      },
-      "tools": {
-        "find_talents": {
-          "routing": {
-            "mode": "prefer",
-            "priority": 100,
-            "keywords": [
-              "科技人才检索",
-              "人才筛选"
-            ]
-          }
-        },
-        "get_talent_research": {
-          "routing": {
-            "mode": "prefer",
-            "priority": 100,
-            "keywords": [
-              "人才科研成果",
-              "人才论文专利"
-            ]
-          }
-        }
-      }
-    },
-    "policy": {
-      "enabled": true,
-      "type": "http",
-      "url": "http://172.25.18.172:18913/cece-mcp-servers/policy/stream",
-      "tool_name_prefix": true,
-      "session_init_timeout": 60,
-      "description": "按关键词和标签高级检索政策，并按政策标识获取全文、附件、摘要及申报时间。通用政策检索优先此服务；限定产业的关联政策可使用产业服务。",
-      "routing": {
-        "mode": "prefer",
-        "priority": 90,
-        "keywords": [
-          "政策检索",
-          "政策全文",
-          "政策附件",
-          "政策详情",
-          "申报时间",
-          "政策标签筛选"
-        ]
-      },
-      "tools": {
-        "policy_advance_search": {
-          "routing": {
-            "mode": "prefer",
-            "priority": 100,
-            "keywords": [
-              "政策高级检索",
-              "政策筛选"
-            ]
-          }
-        },
-        "get_policy_detail": {
-          "routing": {
-            "mode": "prefer",
-            "priority": 100,
-            "keywords": [
-              "政策全文",
-              "政策附件",
-              "政策详情"
-            ]
-          }
-        }
-      }
-    },
     "research": {
       "enabled": true,
       "type": "http",
       "url": "http://172.25.18.172:18914/cece-mcp-servers/research/stream",
       "tool_name_prefix": true,
       "session_init_timeout": 60,
-      "description": "检索已有研究报告及其详情、来源链接、封面和图表。用于查找报告证据，不负责生成报告；限定企业或产业的关联研报也可通过对应服务查询。",
+      "description": "研报、政策和资讯舆情查询。",
       "routing": {
         "mode": "prefer",
         "priority": 90,
@@ -508,7 +380,19 @@
           "研报详情",
           "研报图表",
           "报告来源链接",
-          "券商研报"
+          "券商研报",
+          "政策检索",
+          "政策全文",
+          "政策附件",
+          "政策详情",
+          "申报时间",
+          "政策标签筛选",
+          "企业舆情",
+          "舆情事件",
+          "舆情聚合分析",
+          "情绪分布",
+          "舆情趋势",
+          "负面舆情"
         ]
       },
       "tools": {
@@ -531,29 +415,28 @@
               "研报图片"
             ]
           }
-        }
-      }
-    },
-    "news": {
-      "enabled": true,
-      "type": "http",
-      "url": "http://172.25.18.172:18915/cece-mcp-servers/news/stream",
-      "tool_name_prefix": true,
-      "session_init_timeout": 60,
-      "description": "检索企业舆情事件，分析舆情情绪分布、时间趋势和事件热词。主要覆盖企业舆情，不等同于通用行业新闻、实时快讯或融资事件数据库。",
-      "routing": {
-        "mode": "prefer",
-        "priority": 90,
-        "keywords": [
-          "企业舆情",
-          "舆情事件",
-          "舆情聚合分析",
-          "情绪分布",
-          "舆情趋势",
-          "负面舆情"
-        ]
-      },
-      "tools": {
+        },
+        "policy_advance_search": {
+          "routing": {
+            "mode": "prefer",
+            "priority": 100,
+            "keywords": [
+              "政策高级检索",
+              "政策筛选"
+            ]
+          }
+        },
+        "get_policy_detail": {
+          "routing": {
+            "mode": "prefer",
+            "priority": 100,
+            "keywords": [
+              "政策全文",
+              "政策附件",
+              "政策详情"
+            ]
+          }
+        },
         "search_opinion_events": {
           "routing": {
             "mode": "prefer",
@@ -583,7 +466,7 @@
       "url": "http://172.25.18.172:18909/cece-mcp-servers/park/stream",
       "tool_name_prefix": true,
       "session_init_timeout": 60,
-      "description": "检索园区与开发区，查询区域园区格局、园区详情、子园区、企业特征及产业分布。园区企业画像工具要求正式园区名称，其他工具按实际参数使用园区标识。",
+      "description": "园区、科技人才和工商人物查询。",
       "routing": {
         "mode": "prefer",
         "priority": 90,
@@ -594,7 +477,20 @@
           "园区详情",
           "子园区",
           "园区企业画像",
-          "园区产业分布"
+          "园区产业分布",
+          "科技人才检索",
+          "人才档案",
+          "科研成果",
+          "学术论文",
+          "人才履历",
+          "产业人才分布",
+          "人才人物映射",
+          "工商人物",
+          "人物档案",
+          "人物企业关系",
+          "任职持股",
+          "人物合作伙伴",
+          "企业家画像"
         ]
       },
       "tools": {
@@ -635,6 +531,46 @@
             "keywords": [
               "园区产业分布",
               "园区主导产业"
+            ]
+          }
+        },
+        "find_talents": {
+          "routing": {
+            "mode": "prefer",
+            "priority": 100,
+            "keywords": [
+              "科技人才检索",
+              "人才筛选"
+            ]
+          }
+        },
+        "get_talent_research": {
+          "routing": {
+            "mode": "prefer",
+            "priority": 100,
+            "keywords": [
+              "人才科研成果",
+              "人才论文专利"
+            ]
+          }
+        },
+        "get_person_basic": {
+          "routing": {
+            "mode": "prefer",
+            "priority": 100,
+            "keywords": [
+              "工商人物档案",
+              "人物基本信息"
+            ]
+          }
+        },
+        "get_person_enterprise_relations": {
+          "routing": {
+            "mode": "prefer",
+            "priority": 100,
+            "keywords": [
+              "人物关联企业",
+              "人物任职持股"
             ]
           }
         }
