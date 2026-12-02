@@ -5,12 +5,23 @@ difference in emphasis: the caller is a trusted operator service, not an identit
 provider the user chose, so the external **account name** *is* the identity and
 there is nothing to verify beyond the shared key.
 
-``account`` is the identity key. It may be Chinese, numeric, or an email address,
-so it is canonicalized before use (:func:`canonical_account`) rather than stored
-verbatim: NFKC, trimmed, whitespace-collapsed and casefolded, because an account
-system that hands us ``Zhang.San@corp.com`` and ``zhang.san@CORP.com`` means one
-person, not two. A phone-shaped account is canonicalized with the phone rules
-instead, which keeps identities issued before ``account`` existed resolvable.
+``account`` may be Chinese, numeric, or an email address, and the two shapes are
+resolved differently:
+
+- **An email address is a lookup key.** It is validated with the same ``EmailStr``
+  contract as ``users.email`` and then used to find the row that already owns that
+  address (:func:`email_account_or_none`). Nothing is derived and no synthetic
+  identity is invented: a person who already has a DeerFlow account — local, OIDC
+  or external — is bound to it, keeping its role and history.
+- **Every other account is an identity.** It is canonicalized before use
+  (:func:`canonical_account`) rather than stored verbatim: NFKC, trimmed,
+  whitespace-collapsed and casefolded. A phone-shaped account is canonicalized with
+  the phone rules instead, which keeps identities issued before ``account`` existed
+  resolvable.
+
+The email branch is the wider authority: the provisioning key can now resolve an
+account it did not create, so a binding to a row owned by another trust domain is
+logged for audit (never the address itself).
 
 Identity mapping reuses the existing external-identity columns rather than adding
 a schema:
@@ -43,6 +54,7 @@ import re
 import unicodedata
 
 from fastapi import HTTPException, status
+from pydantic import EmailStr, TypeAdapter, ValidationError
 
 from app.gateway.auth.local_provider import LocalAuthProvider
 from deerflow.config.auth_config import ExternalUserAuthConfig
@@ -109,6 +121,26 @@ def canonical_account(raw: object) -> str:
     if _PHONE_PATTERN.fullmatch(phone_shaped):
         return phone_shaped
     return _WHITESPACE_RUN_RE.sub(" ", display).casefold()
+
+
+#: ``users.email`` is typed ``EmailStr``; use the same contract to decide whether an
+#: account *is* an address, so anything accepted here is storable verbatim.
+_EMAIL_ADAPTER: TypeAdapter[str] = TypeAdapter(EmailStr)
+
+
+def email_account_or_none(display: str) -> str | None:
+    """The address to look up when the account is an email, otherwise ``None``.
+
+    An email-shaped account is not an identity to transform: it names the
+    ``users.email`` row that must be reused. Validation mirrors ``users.email`` so
+    a value accepted here can be stored as-is; anything else — a CJK name, a login
+    name, or an address this validator rejects — returns ``None`` and keeps the
+    canonical-identity path.
+    """
+    try:
+        return str(_EMAIL_ADAPTER.validate_python(display))
+    except ValidationError:
+        return None
 
 
 def normalize_phone(raw: object) -> str:
@@ -191,14 +223,26 @@ async def get_or_provision_external_user(
     config: ExternalUserAuthConfig,
     local_provider: LocalAuthProvider,
     phone: str = "",
+    email_account: str | None = None,
 ) -> dict:
     """Resolve the account for a canonical identity, creating it on first sight.
 
     ``phone`` takes part in the admin-list match only; it is never part of the
-    identity. Returns ``{"user": User, "created": bool}``. Raises
-    :class:`HTTPException` for a disabled account (403) or an email owned by an
-    unrelated account (409).
+    identity. ``email_account`` is set when the caller's ``account`` was an email
+    address: that address is looked up in ``users.email`` directly and the row that
+    owns it is reused, without canonicalization or a derived address. Returns
+    ``{"user": User, "created": bool}``. Raises :class:`HTTPException` for a
+    disabled account (403) or an email owned by an unrelated account (409).
     """
+    if email_account:
+        return await _resolve_or_create_by_email(
+            email_account=email_account,
+            identity=identity,
+            config=config,
+            local_provider=local_provider,
+            phone=phone,
+        )
+
     existing = await local_provider.get_user_by_oauth(config.provider_id, identity)
     if existing is not None:
         if getattr(existing, "disabled", False):
@@ -249,4 +293,76 @@ async def get_or_provision_external_user(
             detail="An unrelated account already owns the derived email for this account name.",
         ) from None
     logger.info("Provisioned external user %s (provider=%s, role=%s)", user.id, config.provider_id, role)
+    return {"user": user, "created": True}
+
+
+def _reuse_existing_by_email(user, *, config: ExternalUserAuthConfig) -> dict:
+    """Return an existing row found by address, or raise for a disabled account."""
+    if getattr(user, "disabled", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account has been disabled. Please contact your administrator.",
+        )
+    provider = getattr(user, "oauth_provider", None)
+    if provider != config.provider_id:
+        # The provisioning key now authenticates as an account this provider did
+        # not create (local password account, OIDC, another external system). That
+        # is the requested behaviour, but it crosses a trust boundary an operator
+        # must be able to see; the address itself is never logged.
+        logger.warning(
+            "External provisioning bound an existing account by email (user_id=%s, provider=%s, role=%s)",
+            user.id,
+            provider or "local",
+            user.system_role,
+        )
+    return {"user": user, "created": False}
+
+
+async def _resolve_or_create_by_email(
+    *,
+    email_account: str,
+    identity: str,
+    config: ExternalUserAuthConfig,
+    local_provider: LocalAuthProvider,
+    phone: str,
+) -> dict:
+    """Bind ``email_account`` to the row that owns it, creating one only when free.
+
+    Lookup order is deliberate:
+
+    1. ``users.email`` — the address the caller named. The repository matches
+       case-insensitively, so ``Alice@Corp`` and ``alice@corp`` are one person.
+    2. The pre-existing external identity ``(provider_id, canonical email)``. Rows
+       provisioned before this rule stored the canonical address as ``oauth_id``
+       and a synthetic address as ``users.email``; without this step the same
+       person would get a second account and lose their history.
+    3. Create with the address itself, so every later call resolves through (1).
+    """
+    existing = await local_provider.get_user_by_email(email_account)
+    if existing is not None:
+        return _reuse_existing_by_email(existing, config=config)
+
+    legacy = await local_provider.get_user_by_oauth(config.provider_id, identity)
+    if legacy is not None:
+        return _reuse_existing_by_email(legacy, config=config)
+
+    role = resolve_role(identity=identity, phone=phone, config=config)
+    try:
+        user = await local_provider.create_oauth_user(
+            email=email_account,
+            oauth_provider=config.provider_id,
+            oauth_id=identity,
+            system_role=role,
+        )
+    except ValueError:
+        # Lost a race: a row with this address appeared between the lookup and the
+        # insert. That row is the answer.
+        raced = await local_provider.get_user_by_email(email_account)
+        if raced is not None:
+            return _reuse_existing_by_email(raced, config=config)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An unrelated account already owns this email address.",
+        ) from None
+    logger.info("Provisioned external user %s (provider=%s, role=%s, by=email)", user.id, config.provider_id, role)
     return {"user": user, "created": True}
