@@ -14,6 +14,27 @@ const defaultAvatarAnimationDurationMs = 4042;
 const defaultAvatarAnimationSrc = `${assetRoot}/cecemate-avatar.webp`;
 const smallAvatarAnimationSrc = `${assetRoot}/cecemate-avatar-samll.apng`;
 
+function HiCeceMateTitle() {
+  const [animationRevision, setAnimationRevision] = useState(0);
+
+  return (
+    <h1
+      aria-label="Hi, 我是 CeCeMate"
+      onMouseEnter={() => setAnimationRevision((revision) => revision + 1)}
+    >
+      <Image
+        key={animationRevision}
+        src={`${assetRoot}/hicecemate.svg?shine=${animationRevision}`}
+        alt=""
+        aria-hidden="true"
+        width={380}
+        height={36}
+        unoptimized
+      />
+    </h1>
+  );
+}
+
 export function CeceMateAvatar({
   className,
   variant = "default",
@@ -139,15 +160,7 @@ export function Welcome({ skillMode = false }: { skillMode?: boolean }) {
     <header className="home-greeting">
       <CeceMateAvatar className="home-avatar" />
       <div>
-        <h1 aria-label="Hi, 我是 CeCeMate">
-          <Image
-            src={`${assetRoot}/hicecemate.svg`}
-            alt=""
-            aria-hidden="true"
-            width={380}
-            height={36}
-          />
-        </h1>
+        <HiCeceMateTitle />
         <p>融合全域产业数据，AI深度解答，生成专业报告，让复杂决策有据可依</p>
       </div>
     </header>
