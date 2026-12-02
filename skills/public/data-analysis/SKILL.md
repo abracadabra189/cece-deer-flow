@@ -4,7 +4,7 @@ catalog_category: general_tool
 reference_cases: []
 starter_prompt: 请分析我上传的表格，检查数据质量、汇总关键指标，并整理主要发现。
 starter_references: []
-display_description: 完成数据清洗、整合、可视化与对比计算，输出可解读的图表
+display_description: 对上传或引用的表格做字段理解、缺失与异常处理、分组聚合、同比环比与占比计算，识别趋势与异常点，并给出可读的结论说明。输出可附带图表，便于直接嵌入报告。
 example_queries:
   - data-analysis_query1
   - data-analysis_query2

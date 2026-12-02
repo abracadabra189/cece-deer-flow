@@ -4,7 +4,7 @@ catalog_category: general_tool
 reference_cases: []
 starter_prompt: 请根据我提供的数据选择合适的图表，清晰展示趋势和对比，并注明单位及统计口径。
 starter_references: []
-display_description: 依据数据按需定制可视化图表，并生成可复用的 JavaScript 脚本
+display_description: 当用户需要可视化数据时，应使用该能力。它会从26种可选图表类型中智能选择最合适的一种，根据详细规范提取参数，并通过JavaScript脚本生成图表图片。
 example_queries:
   - chart-visualization_query1
   - chart-visualization_query2
