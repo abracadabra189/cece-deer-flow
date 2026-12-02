@@ -6,7 +6,7 @@ starter_prompt: 请为我指定的企业生成风险监控报告，涵盖经营�
 starter_references: []
 display_description: 围绕单一企业开展查询与问答，生成风险监测报告并援引交付文档
 example_queries:
-  - "请生成最近一周新能源产业的企业风险监测简报。"
+  - "请生成最近一周上海新能源产业的企业风险监测简报。"
   - cecemate-enterprise-risk-report_query2
   - cecemate-enterprise-risk-report_query3
 icon_path: /images/skills/enterprise-risk-report.svg
