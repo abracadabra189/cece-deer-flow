@@ -248,38 +248,41 @@ export function HomeNavigation() {
           <RecentChatList home />
         </SidebarContent>
       )}
-      <Tooltip open={expanded ? false : undefined}>
-        <TooltipTrigger asChild>
-          <button
-            aria-label="任务偏好设置"
-            className="home-preferences"
-            onClick={() => {
-              closeDrawer();
-              openSettings("memory", { memoryOnly: true });
-            }}
-            type="button"
-          >
-            <span aria-hidden="true" className="home-nav-icon-shell">
-              <span className="home-preferences-icon" />
-            </span>
-            {expanded && (
-              <>
-                <span className="home-preferences-label">任务偏好设置</span>
-                <span aria-hidden="true" className="home-preferences-arrow" />
-              </>
-            )}
-          </button>
-        </TooltipTrigger>
-        {!expanded && (
-          <TooltipContent
-            className="home-nav-tooltip"
-            side="right"
-            sideOffset={8}
-          >
-            任务偏好设置
-          </TooltipContent>
-        )}
-      </Tooltip>
+      <div className="home-nav-footer-actions">
+        <Tooltip open={expanded ? false : undefined}>
+          <TooltipTrigger asChild>
+            <button
+              aria-label="任务偏好设置"
+              className="home-nav-footer-action home-nav-footer-action-preferences"
+              onClick={() => {
+                closeDrawer();
+                openSettings("memory", { memoryOnly: true });
+              }}
+              type="button"
+            >
+              <Image
+                alt=""
+                aria-hidden="true"
+                className="home-nav-footer-image"
+                height={144}
+                src={`${assets}home-preferences.png`}
+                unoptimized
+                width={720}
+              />
+              <span aria-hidden="true" className="home-nav-footer-compact" />
+            </button>
+          </TooltipTrigger>
+          {!expanded && (
+            <TooltipContent
+              className="home-nav-tooltip"
+              side="right"
+              sideOffset={8}
+            >
+              任务偏好设置
+            </TooltipContent>
+          )}
+        </Tooltip>
+      </div>
     </nav>
   );
 }

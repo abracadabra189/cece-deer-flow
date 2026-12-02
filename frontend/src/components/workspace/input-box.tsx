@@ -202,17 +202,21 @@ import {
 } from "./input-box-helpers";
 import {
   extensionMentionMetadata,
+  INLINE_REFERENCE_CLIPBOARD_TYPE,
   inlineReferences,
   reconcileConversationReferences,
   MAX_EXPLICIT_SKILLS,
   referenceToken,
   readableReferences,
+  readReferenceClipboard,
   restoreReferenceLabels,
   readReferenceEditor,
+  referenceEditorClipboardHtml,
   referenceCaret,
   focusReferenceAt,
   renderReferenceEditor,
   selectReferenceForDeletion,
+  selectedReferenceEditorText,
   textWithoutReferences,
   type InlineReference,
 } from "./mentions/inline-references";
@@ -3161,7 +3165,9 @@ export function InputBox({
         return;
       }
 
-      const text = event.clipboardData.getData("text/plain");
+      const text =
+        readReferenceClipboard(event.clipboardData) ||
+        event.clipboardData.getData("text/plain");
       if (!text) {
         return;
       }
@@ -3172,6 +3178,21 @@ export function InputBox({
       }
     },
     [attachments, updateInlineSkillTextInput],
+  );
+
+  const handleInlineSkillCopy = useCallback(
+    (event: ClipboardEvent<HTMLSpanElement>) => {
+      const text = selectedReferenceEditorText(event.currentTarget);
+      if (!text) return;
+      event.preventDefault();
+      event.clipboardData.setData(INLINE_REFERENCE_CLIPBOARD_TYPE, text);
+      event.clipboardData.setData("text/plain", readableReferences(text));
+      event.clipboardData.setData(
+        "text/html",
+        referenceEditorClipboardHtml(text),
+      );
+    },
+    [],
   );
 
   const handleInlineSkillKeyDown = useCallback(
@@ -3781,6 +3802,7 @@ export function InputBox({
                 onCompositionStart={() => {
                   inlineSkillComposingRef.current = true;
                 }}
+                onCopy={handleInlineSkillCopy}
                 onFocus={() => setTextareaFocused(true)}
                 aria-controls={showMentions ? mentionListId : undefined}
                 aria-activedescendant={
@@ -4165,6 +4187,11 @@ export function InputBox({
           </PromptInputTools>
         </ComposerFooter>
       </PromptInput>
+      {homeLayout && !isWelcomeMode && (
+        <p className="cecemate-chat-disclaimer">
+          内容由 AI 生成，请核实重要信息
+        </p>
+      )}
       {homeLayout && isWelcomeMode && showMentions && (
         <div className="cecemate-skill-picker-overlay">{mentionPicker}</div>
       )}
