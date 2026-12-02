@@ -1,0 +1,17 @@
+{
+  "default": "wave",
+  "themes": {
+    "stripes": {
+      "label": "竖纹版",
+      "cover": "cover-stripes.svg"
+    },
+    "wave": {
+      "label": "波浪版",
+      "cover": "cover-wave.svg"
+    },
+    "tech": {
+      "label": "科技版",
+      "cover": "cover-tech.svg"
+    }
+  }
+}

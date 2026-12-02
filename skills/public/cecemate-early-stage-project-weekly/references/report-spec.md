@@ -4,7 +4,7 @@
 
 面向投资团队的国内早期科技项目周度监测。报告陈述可核验事实与基于事实的观察，不提供买入、回避、评级等投资建议。
 
-HTML 为单文件、可打印交付物。按 `cecemate-format/references/web-spec.md` 直接生成完整页面，优先内联品牌 Logo，使用同一份已核验的汇总结果填写全部数字与表格。生成后运行 `cecemate-format/scripts/check_web_required.py`，校验页头、页脚 Logo 和 `main` 末尾的免责声明；本文件定义业务内容，网页规范定义版式要求。
+HTML 为单文件、可打印交付物。按本技能 `visual-style.md` 复用三种视觉主题，默认波浪版，优先内联官方品牌 Logo，使用同一份已核验的汇总结果填写全部数字与表格。生成后运行 `cecemate-format/scripts/check_web_required.py`，校验页头、页脚 Logo 和 `main` 末尾的免责声明；本文件定义业务内容，专用视觉规范定义版式要求。
 
 ## 页面结构
 
