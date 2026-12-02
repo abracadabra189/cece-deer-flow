@@ -91,7 +91,7 @@
 本次实际读取 entity_resolve 9 项、pevc 9 项、enterprise 31 项、person 3 项工具。以下参数取自 tools/list，运行时以实时契约为准。通过 tool_search 获取带服务前缀的完整名称，原始工具名不能直接代替完整名称。
 
 - 产业识别传 keyword 和 industry_type。industry_code 与 industry_type 必须成对使用识别结果。缩写或细分产业（如 CPO）可补充明确全称或同义词，核对候选名称与路径。无等价节点时不得静默改成上位产业或全部产业，不猜编码；说明范围缺口，必要时确认可接受范围。
-- 融资主检索显式传 start_date、end_date，按上一完整自然周计算，避免接口默认最近七天改变口径。finance_rounds 默认传 ["天使轮","Pre-A轮","A轮","A+轮"]。不传 amount_min、amount_max，保留未披露金额事件。region 接受区域名称，不是区划码。未限定区域或产业时相应条件为空。
+- 融资主检索显式传 start_date、end_date，按用户指定区间计算，未指定才用上一完整自然周；本周和近一个月的解析见 execution-plan.md，避免接口默认最近七天改变口径。finance_rounds 默认传 ["天使轮","Pre-A轮","A轮","A+轮"]。不传 amount_min、amount_max，保留未披露金额事件。region 接受区域名称，不是区划码。未限定区域或产业时相应条件为空。
 - 企业工具传工商全称 company_name，可用 credit_code 核验。历史创投融资查询 types=["创投融资"]，历史记录不限制到本周或当前早期轮次，以保留历史融资和老股东核验。明细按实际分页契约获取所需完整历史。
 - 人物关系工具保留原持股、实控、任职、法人、受益人和关联企业全部维度，只将旧的独立接口合并为 relation_types 参数。HOLDER 可传 holder_level，默认 4。关系工具 page_size 上限 50，继续分页获取所需关系。直接持股、穿透权益、控制比例分别记录。
 - 人物服务要求可核验的 person_no。图谱只给姓名或其他类型 ID 且无法建立可信标识对应时保持待核，不通过同名搜索替代实控人身份，不把信用代码直接当 person_no，不以法人替代实控人。
@@ -118,3 +118,7 @@
 | person | get_person_enterprise_relations | person_no | relation_types、holder_level、page、page_size |
 | person | get_person_basic | person_no | sections |
 | person | get_person_partner | person_no | page、page_size |
+
+### 同业候选查询
+
+当前企业服务的 find_companies 支持 keyword、keyword_scope_types、industry_codes（数组）、industry_type、region_codes（数组）、page、page_size。以实时契约为准，只传所需条件。先复用本期同业务企业，缺候选时按已确认产业和产品关键词筛选；同一候选用于多个重点项目时复用。候选结果不自动视为可比，分别核对业务简介、产品和目标市场。取数维度沿用 report-spec.md，不自行构建投资评级。候选充足并完成核验后停止候选检索，不把候选筛选变成全国企业全量抓取。

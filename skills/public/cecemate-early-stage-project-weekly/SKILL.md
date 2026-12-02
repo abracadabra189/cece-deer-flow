@@ -33,6 +33,10 @@ description: 当用户需要生成天使轮、Pre-A、A 或 A+ 轮融资的早�
 - 范围：默认全国；用户可指定区域或产业。
 - 交付：在 `/mnt/user-data/workspace/<报告名>/` 保存原始数据、标准化事件、汇总结果与必要图形；按 `cecemate-format` 的网页规范直接生成 `/mnt/user-data/outputs/<报告名>.html`，并运行其 HTML 校验脚本。用户未指定时，报告名使用 `早期科技项目融资周报_YYYY年第WW周`。
 
+## 执行编排
+
+取数前读取 `references/execution-plan.md`，按依赖分批、独立调用并行、进度复用与按需读取执行。所有原业务维度、同业对比及报告结构继续按原规范。统计使用技能内 `scripts/prepare_data.py`，具体输入格式见其 `--help`。
+
 ## 工作流
 
 1. 确认报告周期、区域、产业及是否纳入种子轮；没有歧义时直接采用默认值。
