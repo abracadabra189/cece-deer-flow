@@ -44,6 +44,7 @@ from starlette.responses import RedirectResponse
 from app.gateway.auth.config import get_auth_config
 from app.gateway.auth.external_provisioning import (
     canonical_account,
+    email_account_or_none,
     get_or_provision_external_user,
     normalize_account,
     normalize_phone,
@@ -77,7 +78,7 @@ _LOGIN_ERROR_PATH = "/login?error=external_login_failed"
 class ExternalProvisionRequest(BaseModel):
     """Provisioning call from the operator's user system."""
 
-    account: str = Field(description="Account name in the external user system; the identity key. May be Chinese, numeric, or an email address.")
+    account: str = Field(description="Account name in the external user system; the identity key. May be Chinese, numeric, or an email address — an email address binds to the existing account that owns it")
     phone: str | None = Field(default=None, description="Optional contact phone; recorded but not part of the identity")
     username: str | None = Field(default=None, description="Display name; falls back to account when omitted")
     next: str | None = Field(default=None, description="Optional relative path the browser lands on after login")
@@ -89,7 +90,7 @@ class ExternalProvisionResponse(BaseModel):
     user_id: str
     phone: str | None = Field(default=None, description="The normalized phone from this call, or null when none was supplied")
     username: str | None = None
-    email: str = Field(description="The reserved synthetic address derived from the phone; a storage key, not a mailbox")
+    email: str = Field(description="The account's address: the email itself when account is an email, otherwise the reserved synthetic address derived from the identity; a storage key in both cases")
     system_role: str
     created: bool = Field(description="True when this call registered the account")
     token_type: str = "Bearer"
@@ -185,14 +186,23 @@ async def provision_external_user(request: Request, body: ExternalProvisionReque
     _verify_api_key(request, config)
 
     # `account` is the identity: its display form is what humans see, its canonical
-    # form is what the unique index stores. `phone` is optional contact data.
+    # form is what the unique index stores. An email address is different — it names
+    # a `users.email` row to reuse, so it is looked up verbatim instead of being
+    # canonicalized and given a derived address. `phone` is optional contact data.
     account = normalize_account(body.account)
     identity = canonical_account(body.account)
+    email_account = email_account_or_none(account)
     phone = normalize_phone(body.phone)
     username = normalize_username(body.username) or account
     next_path = validate_next_param(body.next)
 
-    result = await get_or_provision_external_user(identity=identity, phone=phone, config=config, local_provider=get_local_provider())
+    result = await get_or_provision_external_user(
+        identity=identity,
+        phone=phone,
+        config=config,
+        local_provider=get_local_provider(),
+        email_account=email_account,
+    )
     user = result["user"]
     user_id = str(user.id)
 

@@ -193,11 +193,18 @@ gets `403` on every other admin route.
 ### External user provisioning
 
 When `auth.external_user.enabled` is enabled, an upstream user system can
-provision or resolve a phone-based DeerFlow account and issue a one-time browser
-login. The API is documented in [External User API](EXTERNAL_USER_API.md) and
-[External User Integration](EXTERNAL_USER_INTEGRATION.md). Its provisioning
-endpoint is `POST /api/v1/auth/external/provision`; browser login uses
+provision or resolve a DeerFlow account and issue a one-time browser login. Its
+provisioning endpoint is `POST /api/v1/auth/external/provision`; browser login uses
 `GET /api/v1/auth/external/login?ticket=...`.
+
+The request's `account` is the identity: a canonical account name, a phone-shaped
+identity, or an **email address**. An email address is neither derived nor hashed —
+it resolves the existing row that owns `users.email` (case-insensitive) and creates
+one with that address only when the address is free. That lets the caller bind
+accounts it did not create, including local and OIDC ones, so every cross-provider
+binding is logged (user id, provider and role; never the address). See
+[External User Integration](../../docs/EXTERNAL_USER_INTEGRATION.md) for the
+identity mapping, the legacy-identity fallback and the trust-boundary note.
 
 ## LangGraph-compatible API
 
