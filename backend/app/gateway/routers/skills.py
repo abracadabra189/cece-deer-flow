@@ -1007,7 +1007,7 @@ _FEATURED_SKILLS = [
         "skill_name": "cece-hydc-data",
     },
     {
-        "name": "企业风险扫描",
+        "name": "企业风险监测报告",
         "badge_icon_path": "/images/cecemate-home/hot-skills/enterprise-risk-scan-badge.svg",
         "description": "最近一周新能源产业的企业风险监测简报",
         "background_image_path": "/images/cecemate-home/hot-skills/enterprise-risk-scan-background.png",
