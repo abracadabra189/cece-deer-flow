@@ -245,25 +245,37 @@ export function HomeNavigation() {
       data-phase={phase}
       aria-label="任务导航"
     >
-      <HomeNavigationLink
-        className="home-new-task"
-        href="/workspace/chats/new"
-        aria-label="开启新任务"
-        title="开启新任务"
-        onClick={closeDrawer}
-        icon="new-task-icon"
-        iconSize={20}
-      >
-        {showExpandedContent && (
-          <Image
-            className="home-nav-content-reveal home-new-task-label"
-            src={assets + "new-task-label.svg"}
-            alt=""
-            width={80}
-            height={22}
-          />
+      <Tooltip open={showExpandedContent ? false : undefined}>
+        <TooltipTrigger asChild>
+          <HomeNavigationLink
+            className="home-new-task"
+            href="/workspace/chats/new"
+            aria-label="开启新任务"
+            onClick={closeDrawer}
+            icon="new-task-icon"
+            iconSize={20}
+          >
+            {showExpandedContent && (
+              <Image
+                className="home-nav-content-reveal home-new-task-label"
+                src={assets + "new-task-label.svg"}
+                alt=""
+                width={80}
+                height={22}
+              />
+            )}
+          </HomeNavigationLink>
+        </TooltipTrigger>
+        {!showExpandedContent && (
+          <TooltipContent
+            className="home-nav-tooltip"
+            side="right"
+            sideOffset={8}
+          >
+            开启新任务
+          </TooltipContent>
         )}
-      </HomeNavigationLink>
+      </Tooltip>
       {[
         { label: "技能", path: "/workspace/skills", icon: "nav-skills" },
         { label: "MCP服务", path: mcpWorkspacePath, icon: "nav-mcp" },

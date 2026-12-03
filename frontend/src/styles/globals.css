@@ -815,6 +815,7 @@ body:has(.cecemate-theme) {
 }
 .home-nav-tooltip {
   position: relative;
+  z-index: 200;
   padding: 4px 8px;
   color: #282b2e;
   font-size: 12px;
@@ -827,16 +828,39 @@ body:has(.cecemate-theme) {
 }
 .home-nav-tooltip::before {
   position: absolute;
-  top: 50%;
-  left: -5px;
   width: 9px;
   height: 9px;
   content: "";
   background: #fff;
+  border-radius: 1px;
+}
+.home-nav-tooltip[data-side="right"]::before {
+  top: 50%;
+  left: -5px;
   border-bottom: 1px solid var(--color-gray-grey-500, #d3dae1);
   border-left: 1px solid var(--color-gray-grey-500, #d3dae1);
-  border-radius: 1px;
   transform: translateY(-50%) rotate(45deg);
+}
+.home-nav-tooltip[data-side="left"]::before {
+  top: 50%;
+  right: -5px;
+  border-top: 1px solid var(--color-gray-grey-500, #d3dae1);
+  border-right: 1px solid var(--color-gray-grey-500, #d3dae1);
+  transform: translateY(-50%) rotate(45deg);
+}
+.home-nav-tooltip[data-side="top"]::before {
+  bottom: -5px;
+  left: 50%;
+  border-right: 1px solid var(--color-gray-grey-500, #d3dae1);
+  border-bottom: 1px solid var(--color-gray-grey-500, #d3dae1);
+  transform: translateX(-50%) rotate(45deg);
+}
+.home-nav-tooltip[data-side="bottom"]::before {
+  top: -5px;
+  left: 50%;
+  border-top: 1px solid var(--color-gray-grey-500, #d3dae1);
+  border-left: 1px solid var(--color-gray-grey-500, #d3dae1);
+  transform: translateX(-50%) rotate(45deg);
 }
 .home-nav [data-sidebar="content"] {
   margin-top: 16px;
@@ -1315,12 +1339,14 @@ body:has(.cecemate-theme) {
 .home-examples {
   display: grid;
   flex: none;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(3, 274px);
   gap: 16px;
-  width: min(850px, 100%);
+  width: 854px;
+  max-width: 100%;
 }
 .home-examples button {
   display: flex;
+  width: 274px;
   flex-direction: column;
   min-width: 0;
   padding: 6px;
@@ -1341,8 +1367,9 @@ body:has(.cecemate-theme) {
 .home-card-media {
   position: relative;
   display: block;
-  width: 100%;
-  aspect-ratio: 260/140;
+  width: 260px;
+  height: 140px;
+  flex: none;
   overflow: hidden;
   border-radius: 10px;
   background: #f5f8fb;
@@ -1436,14 +1463,18 @@ body:has(.cecemate-theme) {
   }
   .home-examples {
     grid-template-columns: 1fr;
+    width: 100%;
   }
   .home-examples button {
+    width: 100%;
     min-height: 90px;
     flex-direction: row;
     align-items: center;
   }
   .home-card-media {
     width: 27%;
+    height: auto;
+    aspect-ratio: 260/140;
     flex: none;
   }
   .home-examples button > div {
@@ -3040,7 +3071,7 @@ button.cecemate-skill-card-main {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.cecemate-skill-card-copy > span {
+.cecemate-skill-card-description {
   overflow: hidden;
   color: #7b838c;
   font-size: 12px;
@@ -3048,6 +3079,18 @@ button.cecemate-skill-card-main {
   line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.home-nav-tooltip.cecemate-skill-description-tooltip {
+  width: max-content;
+  max-width: min(720px, calc(100vw - 32px));
+  color: #7b838c;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 20px;
+  text-align: left;
+  text-wrap: wrap;
+  white-space: normal;
+  word-break: break-word;
 }
 .cecemate-skills-state {
   display: flex;
