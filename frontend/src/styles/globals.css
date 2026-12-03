@@ -2615,29 +2615,24 @@ body:has(.cecemate-theme) {
 .cecemate-context-usage:hover::before {
   background: #edf2f8;
 }
-.cecemate-context-usage:hover .cecemate-context-usage-ring > span {
-  background: #edf2f8;
+.cecemate-context-usage:hover .cecemate-context-usage-ring {
+  --cecemate-context-ring-center: #edf2f8;
 }
 .cecemate-context-usage-ring {
-  position: absolute;
+  --cecemate-context-ring-center: #fff;
+
+  position: relative;
   z-index: 1;
-  top: 50%;
-  left: 50%;
-  display: block;
+  display: inline-flex;
   width: 14px;
   height: 14px;
   min-width: 14px;
   min-height: 14px;
   max-width: 14px;
   max-height: 14px;
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
-}
-.cecemate-context-usage-ring > span {
-  position: absolute;
-  inset: 3px;
-  display: block;
-  background: #fff;
+  flex: 0 0 14px;
+  align-items: center;
+  justify-content: center;
   border-radius: 50%;
 }
 .cecemate-context-tooltip {
@@ -2658,6 +2653,100 @@ body:has(.cecemate-theme) {
     0 1px 0 0 var(--color-gray-grey-400, #e0e6eb) inset,
     0 -1px 0 0 var(--color-gray-grey-400, #e0e6eb) inset,
     0 4px 10px 0 rgba(40, 43, 46, 0.1);
+}
+.cecemate-run-usage-title {
+  margin: 0 0 4px;
+  color: #7b838c;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+}
+.cecemate-run-usage-grid {
+  display: grid;
+  grid-template-columns: 159px 65px;
+  gap: 4px;
+  align-items: stretch;
+}
+.cecemate-run-usage-summary {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 65px 86px;
+  width: 159px;
+  height: 50px;
+  padding: 4px;
+  border-radius: 6px;
+  background: #eef7ff;
+}
+.cecemate-run-usage-total,
+.cecemate-run-usage-budget {
+  box-sizing: border-box;
+  display: flex;
+  height: 50px;
+  padding: 4px 8px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.cecemate-run-usage-total {
+  height: 42px;
+  padding: 0 4px;
+}
+.cecemate-run-usage-budget {
+  width: 65px;
+  border-radius: 6px;
+  background: #f4f5ff;
+}
+.cecemate-run-usage-breakdown {
+  box-sizing: border-box;
+  display: flex;
+  width: 86px;
+  height: 42px;
+  padding: 0;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+}
+.cecemate-run-usage-breakdown > div {
+  box-sizing: border-box;
+  display: flex;
+  height: 20px;
+  padding: 0 4px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  background: #fff;
+  border-radius: 4px;
+}
+.cecemate-run-usage-breakdown span {
+  min-width: auto;
+  height: 18px;
+  padding: 0;
+  color: #7b838c;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 18px;
+  text-align: left;
+  background: transparent;
+  border-radius: 0;
+}
+.cecemate-context-tooltip .cecemate-run-usage-breakdown strong {
+  margin: 0;
+  color: #282b2e;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 18px;
+}
+.cecemate-run-usage-label {
+  color: #282b2e;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 18px;
+}
+.cecemate-run-usage-value {
+  color: #016ade;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 18px;
 }
 .cecemate-context-tooltip::before,
 .cecemate-context-tooltip::after {

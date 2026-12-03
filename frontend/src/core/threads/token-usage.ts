@@ -11,12 +11,17 @@ export interface RunTokenUsageRecord {
   total_tokens?: number;
 }
 
-// Display scale only. The server remains authoritative for budget enforcement.
-export const RUN_TOKEN_RING_SCALE = 3_000_000;
+export const RUN_TOKEN_BUDGET = 3_000_000;
 
-export function runTokenUsagePercentage(tokens: number): number {
-  return Number.isFinite(tokens)
-    ? Math.max(0, Math.min(100, (tokens / RUN_TOKEN_RING_SCALE) * 100))
+export function runTokenUsagePercentage(
+  tokens: number,
+  budget: number = RUN_TOKEN_BUDGET,
+): number {
+  return Number.isFinite(tokens) &&
+    typeof budget === "number" &&
+    Number.isFinite(budget) &&
+    budget > 0
+    ? Math.max(0, Math.min(100, (tokens / budget) * 100))
     : 0;
 }
 

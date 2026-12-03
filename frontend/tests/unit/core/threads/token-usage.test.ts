@@ -12,7 +12,7 @@ import {
 } from "@/core/threads/token-usage";
 import type { ThreadTokenUsageResponse } from "@/core/threads/types";
 
-test("run ring uses the current run totals, with a bounded three-million scale", () => {
+test("run ring uses the fixed three-million token budget", () => {
   expect(
     runTokenUsageToTokenUsage({
       total_input_tokens: 500000,
