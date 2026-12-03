@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import re
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
@@ -88,7 +89,7 @@ def _load_json(path: Path) -> dict:
         return json.load(handle)
 
 
-def validate(page: Path, config_path: Path) -> list[str]:
+def validate(page: Path, config_path: Path, *, weekly_header: bool = False) -> list[str]:
     if page.suffix.lower() not in {".html", ".htm"} or not page.is_file():
         return ["W-PACKAGE：请提供存在的 HTML 文件。"]
     source = page.read_text(encoding="utf-8-sig", errors="replace")
@@ -101,6 +102,21 @@ def validate(page: Path, config_path: Path) -> list[str]:
         return [f"W-CONFIG：无法读取 brand-config.json 的 logo.sha256：{exc}"]
 
     parser = PageInspector()
+    if weekly_header:
+        fragment_path = (
+            Path(__file__).resolve().parents[2]
+            / "cecemate-early-stage-project-weekly/assets/visuals/header-logo.html"
+        )
+        try:
+            fragment = fragment_path.read_text(encoding="utf-8").strip()
+        except OSError:
+            return ["W-LOGO：无法读取周报固定页头标识。"]
+        header = re.search(r"<header\b[^>]*>(.*?)</header\s*>", source, re.DOTALL)
+        if not header or not fragment or header[1].count(fragment) != 1:
+            return ["W-LOGO：周报页头必须原样使用固定 PNG 图标与 SVG 字标。"]
+        start = header.start(1) + header[1].index(fragment)
+        source = source[:start] + source[start + len(fragment):]
+        parser.header_logo = True
     parser.feed(source)
     parser.close()
 
@@ -156,6 +172,7 @@ def validate(page: Path, config_path: Path) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="检查 CeCeMate HTML 的 Logo 与免责声明。")
     parser.add_argument("page", type=Path, help="待检查的 HTML 文件")
+    parser.add_argument("--weekly-header", action="store_true", help="检查周报固定页头标识")
     parser.add_argument(
         "--config",
         type=Path,
@@ -164,7 +181,7 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    issues = validate(args.page, args.config)
+    issues = validate(args.page, args.config, weekly_header=args.weekly_header)
     if issues:
         print("HTML 检查未通过：", file=sys.stderr)
         print("\n".join(f"- {issue}" for issue in issues), file=sys.stderr)

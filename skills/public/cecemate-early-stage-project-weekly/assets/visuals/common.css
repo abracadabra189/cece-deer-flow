@@ -247,8 +247,6 @@ h2.sec-title{
 
 /* Offline report adjustments for the official logo and the seven-column table. */
 .report{max-width:100%}
-.hero-top .brand-logo{width:auto;height:auto}
-.brand-logo .brand-mark{display:block;width:auto;height:28px;border-radius:0}
 .hero-center h1{margin:0}
 .hero-title{max-width:90%;height:auto}
 .footer-brand{position:relative;display:block;height:30px;width:auto;margin:0 auto 8px}

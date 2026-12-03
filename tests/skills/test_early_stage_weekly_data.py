@@ -12,6 +12,7 @@ def test_packaged_single_visual_has_complete_offline_assets():
     assets = SCRIPT.parent.parent / "assets" / "visuals"
     assert {path.name for path in assets.iterdir()} == {
         "cover.jpg",
+        "header-logo.html",
         "layout.html",
         "common.css",
     }
@@ -20,7 +21,11 @@ def test_packaged_single_visual_has_complete_offline_assets():
     assert 'url("{{cover_src}}")' in css
     shell = (assets / "layout.html").read_text(encoding="utf8")
     assert shell.count("<h1>") == 1
-    assert shell.count("{{logo_src}}") == 2
+    assert shell.count("{{logo_src}}") == 1
+    assert shell.count("{{header_logo}}") == 1
+    header_logo = (assets / "header-logo.html").read_text(encoding="utf8")
+    assert 'class="brand-mark"' in header_logo and 'class="brand-word"' in header_logo
+    assert 'fill="white"' in header_logo
     assert "data-theme=" not in shell
     assert (
         shell.index("</header>")

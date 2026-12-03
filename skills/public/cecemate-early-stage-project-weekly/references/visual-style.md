@@ -4,9 +4,9 @@
 
 ## 填充模板
 
-1. 读取 assets/visuals/layout.html 和 common.css。直接从文件读取 cover.jpg 和 cecemate-format/assets/logo.png，分别编码成 `data:image/jpeg;base64,…` 和 `data:image/png;base64,…`。不要打印这些资源或模板中已有的长数据 URI。
-2. 先用封面 URI 填 CSS 的 `{{cover_src}}`，再把完整 CSS 写入布局的 `{{common_css}}`。页头和页尾的 `{{logo_src}}` 均使用官方 PNG 原字节。模板已有标题和指标图标，直接保留。期次、日期、范围和指标填本期值。
-3. 在 `{{report_sections}}` 填入按实际样本生成的章节。正文数据用 HTML 转义，生成明细的代码直接读取统计文件。成稿保留模板内的免责声明。保存为单个离线 HTML，检查没有剩余槽位，再运行 cecemate-format/scripts/check_web_required.py。
+1. 从文件读取 assets/visuals/layout.html、common.css 和 header-logo.html。读取 cover.jpg 和 cecemate-format/assets/logo.png，分别编码成 `data:image/jpeg;base64,…` 和 `data:image/png;base64,…`。不要打印这些资源或长数据 URI。
+2. 用封面 URI 填 CSS 的 `{{cover_src}}`，把完整 CSS 填入 `{{common_css}}`。左上角 `{{header_logo}}` 原样填入 header-logo.html 内容，保留参考稿的透明蓝色图标和白色 SVG 字标。页脚 `{{logo_src}}` 使用官方 PNG 原字节。期次、日期、范围和指标填本期值。
+3. 在 `{{report_sections}}` 填入按实际样本生成的章节。正文数据用 HTML 转义，生成明细的代码直接读取统计文件。保留模板内的免责声明，保存为单个离线 HTML，检查没有剩余槽位，再运行 `python3 /mnt/skills/public/cecemate-format/scripts/check_web_required.py <报告路径> --weekly-header`。
 
 ## 正文结构
 
