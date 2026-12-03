@@ -2568,6 +2568,10 @@ body:has(.cecemate-theme) {
   width: 140px;
   height: 70px;
 }
+.chat-composer-shell:has(.cecemate-chat-followups)
+  > .cecemate-chat-composer-avatar {
+  top: calc(-70px + 48px);
+}
 .cecemate-chat-followups {
   display: grid;
   width: 100%;
