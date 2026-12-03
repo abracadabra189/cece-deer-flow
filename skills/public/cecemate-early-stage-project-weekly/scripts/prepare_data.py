@@ -142,7 +142,16 @@ def normalize(row, index):
     level = row.get("evidence_level")
     if level not in ("db", "media", "pr", "inferred"):
         raise ValueError("evidence_level must be db/media/pr/inferred")
-    for key in ("industry_chain", "city", "source_note", "event_id"):
+    for key in (
+        "industry_chain",
+        "city",
+        "province",
+        "prefecture",
+        "district",
+        "company_profile",
+        "source_note",
+        "event_id",
+    ):
         if row.get(key) is not None and not isinstance(row[key], str):
             raise ValueError(f"{key} must be a string or null")
     cleaned = sorted(
@@ -151,7 +160,16 @@ def normalize(row, index):
     removed = sum(v.strip().casefold() in PLACEHOLDERS for v in investors)
     result = {
         key: row.get(key)
-        for key in (*CORE, "city", "source_note", "event_id", "evidence_level")
+        for key in (
+            *CORE,
+            "city",
+            "province",
+            "prefecture",
+            "district",
+            "source_note",
+            "event_id",
+            "evidence_level",
+        )
     }
     result.update(
         company_name=row["company_name"].strip(),
@@ -291,6 +309,7 @@ def summarize(events, excluded, removed, start, end, rounds, overridden):
         round_counts=dict(Counter(r["round_key"] for r in events)),
         angel_counts=dict(Counter(r["angel_size"] for r in events if r["angel_size"])),
         industry_chains=aggregates(events, "industry_chain"),
+        regional_distribution=aggregates(events, "province"),
         investor_counts=dict(
             sorted(Counter(v for r in events for v in r["investors"]).items())
         ),
@@ -475,6 +494,14 @@ def main(argv=None):
                 rounds,
                 set(rounds) != set(DEFAULT_ROUNDS),
             )
+            for index, project in enumerate(rankings["top_projects"]):
+                profile = rows[project["input_index"]].get("company_profile")
+                if profile:
+                    # Keep profiles out of the full event table.
+                    rankings["top_projects"][index] = {
+                        **project,
+                        "company_profile": profile[:300],
+                    }
             write_json(output / "events.json", events)
             write_json(output / "rankings.json", rankings)
             write_json(output / "summary.json", summary)

@@ -226,6 +226,9 @@ def event(row, evidence):
         city=(row.get("所属区") or row.get("所属市"))
         if municipality
         else row.get("所属市"),
+        province=row.get("所属省"),
+        prefecture=row.get("所属市"),
+        district=row.get("所属区"),
         event_id=event_id,
         company_profile=row.get("企业简介"),
         registered_capital=row.get("注册资本"),
@@ -236,6 +239,20 @@ def event(row, evidence):
         source_note=evidence,
         evidence=evidence,
     )
+
+
+def financing_events(original_rows, evidence):
+    if original_rows and not any("新华产业" in row for row in original_rows):
+        raise ValueError("financing page missing entire 新华产业 field; verify schema")
+    events = []
+    for row in original_rows:
+        if "新华产业" in row:
+            events.append(event(row, evidence))
+        else:
+            mapped = event(dict(row, 新华产业=None), evidence)
+            mapped["source_note"] += "; 本条未返回产业标签"
+            events.append(mapped)
+    return events
 
 
 def validate_scope(scope):
@@ -473,19 +490,7 @@ def import_results(directory, manifest, base):
                     raise ValueError("page must be a positive integer")
                 original_rows = rows(data)
                 q.update(row_count=len(original_rows), rows_sha=sha(original_rows))
-                if original_rows and not any("新华产业" in r for r in original_rows):
-                    raise ValueError(
-                        "financing page missing entire 新华产业 field; verify schema"
-                    )
-                data = []
-                for original_row in original_rows:
-                    mapped_row = original_row
-                    if "新华产业" not in original_row:
-                        mapped_row = dict(original_row, 新华产业=None)
-                    mapped = event(mapped_row, snapshot)
-                    if "新华产业" not in original_row:
-                        mapped["source_note"] += "; 本条未返回产业标签"
-                    data.append(mapped)
+                data = financing_events(original_rows, snapshot)
             elif q["kind"] == "peers" and tool.endswith("find_companies"):
                 candidates = rows(data)
                 q["candidate_ids"] = sorted(
@@ -594,7 +599,7 @@ def statistics_view(args):
             "field_coverage",
         ):
             result[key] = summary.get(key, {})
-        for key in ("industry_chains", "data_notes"):
+        for key in ("industry_chains", "regional_distribution", "data_notes"):
             values = summary.get(key, [])
             result[key] = [
                 preview(v) for v in values[args.offset : args.offset + args.limit]
@@ -609,6 +614,11 @@ def statistics_view(args):
             for name, count in investors[args.offset : args.offset + args.limit]
         ]
         result["investor_count"] = len(investors)
+        rankings = read(directory / "rankings.json")
+        result["top_projects"] = [preview(row) for row in rankings["top_projects"][:3]]
+        result["industry_nodes"] = [
+            preview(row) for row in rankings["industry_nodes"][:10]
+        ]
         result["statistics_directory"] = str(directory)
         return result
     if args.module == "rankings":

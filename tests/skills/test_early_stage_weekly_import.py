@@ -72,6 +72,56 @@ def view(directory, module):
     return json.loads(result.stdout)
 
 
+def test_direct_fetch_resumes_and_imports_short_and_empty_pages(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    from fetch_financing import collect
+
+    scope = {**SCOPE, "region": "江苏省"}
+    calls = []
+    pages = {
+        1: query(rows=[row(), row(融资方=["第二家"])])["result"],
+        2: query(rows=[row(融资方=["第三家"], 所属省="江苏省")])["result"],
+        3: query()["result"],
+    }
+
+    def call(args):
+        page = args["page"]
+        calls.append(page)
+        assert args["region"] == "江苏省"
+        return {"content": [{"type": "text", "text": json.dumps(pages[page])}]}
+
+    directory = tmp_path / "monthly"
+    pending = collect(directory, scope, call, should_pause=lambda: len(calls) == 1)
+    assert pending["next_page"] == 2
+    assert not (directory / "statistics").exists()
+    result = collect(directory, scope, call)
+    assert result["event_count"] == 3
+    assert calls == [1, 2, 3]
+    report = cli(
+        "view", directory / "data", "--statistics-dir", directory / "statistics"
+    )
+    assert report.returncode == 0, report.stderr
+    summary = json.loads(report.stdout)
+    assert summary["top_projects"][0]["company_profile"]
+    assert any(r["name"] == "江苏省" for r in summary["regional_distribution"])
+    assert collect(directory, scope, call) == result
+    assert calls == [1, 2, 3]
+    with pytest.raises(ValueError, match="different scope"):
+        collect(directory, {**scope, "region": "上海市"}, call)
+
+
+def test_direct_fetch_repeated_page_cannot_complete(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    from fetch_financing import collect
+
+    response = query(rows=[row()])["result"]
+    with pytest.raises(ValueError, match="page 2: repeated financing page"):
+        collect(tmp_path, SCOPE, lambda _: response)
+    assert (tmp_path / "pages/1.json").exists()
+    assert not (tmp_path / "pages/2.json").exists()
+    assert not (tmp_path / "statistics").exists()
+
+
 def test_import_prepare_exact_decimal_and_bounded_evidence(tmp_path):
     result, directory = load(tmp_path, [query(rows=[row()]), query(2)])
     assert result.returncode == 0, result.stderr
