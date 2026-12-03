@@ -6,6 +6,17 @@ export type CeceMateParentMessage =
       version: 1;
     }
   | {
+      type: "cecemate:ask:accepted" | "cecemate:ask:submitted";
+      version: 1;
+      requestId: string;
+    }
+  | {
+      type: "cecemate:ask:failed";
+      version: 1;
+      requestId: string;
+      code: string;
+    }
+  | {
       type: "cecemate:navigate";
       target: "mcp-service";
       path: string;

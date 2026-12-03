@@ -1,3 +1,4 @@
+import { writeTextToClipboard } from "@/core/clipboard";
 import type { ConversationReference } from "@/core/conversation-references";
 import {
   extensionMentionId,
@@ -158,6 +159,38 @@ export function referenceEditorClipboardHtml(text: string) {
   );
   wrapper.textContent = readableReferences(text);
   return wrapper.outerHTML;
+}
+
+/**
+ * Copy reference-rich composer text while retaining a readable plain-text
+ * representation for destinations that do not understand CeCeMate chips.
+ */
+export async function writeReferenceTextToClipboard(text: string) {
+  const plainText = readableReferences(text);
+  if (!inlineReferences(text).length) {
+    return writeTextToClipboard(plainText);
+  }
+
+  if (
+    typeof navigator.clipboard?.write === "function" &&
+    typeof globalThis.ClipboardItem === "function"
+  ) {
+    try {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          "text/plain": new Blob([plainText], { type: "text/plain" }),
+          "text/html": new Blob([referenceEditorClipboardHtml(text)], {
+            type: "text/html",
+          }),
+        }),
+      ]);
+      return true;
+    } catch {
+      // Fall back to readable text when rich clipboard writes are unavailable.
+    }
+  }
+
+  return writeTextToClipboard(plainText);
 }
 
 export function readReferenceClipboard(data: DataTransfer): string | null {

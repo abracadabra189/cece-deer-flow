@@ -36,7 +36,11 @@ import {
 import { WorkspaceSidebarTrigger } from "@/components/workspace/workspace-sidebar-trigger";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { hasPermission, PERMISSIONS } from "@/core/auth/permissions";
-import { notifyCeceMateParentReady } from "@/core/cecemate-parent";
+import {
+  getCeceMateParentOrigin,
+  notifyCeceMateParentReady,
+  postCeceMateParentMessage,
+} from "@/core/cecemate-parent";
 import {
   useBrowserControlEnabled,
   useKnowledgeBaseEnabled,
@@ -127,11 +131,6 @@ export default function ChatPage() {
 
   useEffect(() => {
     mountedRef.current = true;
-  }, []);
-
-  useEffect(() => {
-    if (parentReadyNotifiedRef.current) return;
-    parentReadyNotifiedRef.current = notifyCeceMateParentReady();
   }, []);
 
   // Keep welcome layout in sync when navigating between threads (sidebar
@@ -428,6 +427,95 @@ export default function ChatPage() {
       setIsNewThread,
     ],
   );
+  const externalAskIdsRef = useRef(new Set<string>());
+  useEffect(() => {
+    const parentOrigin = getCeceMateParentOrigin();
+    if (!parentOrigin) return;
+
+    const respond = (
+      type:
+        | "cecemate:ask:accepted"
+        | "cecemate:ask:failed"
+        | "cecemate:ask:submitted",
+      requestId: string,
+      code?: string,
+    ) => {
+      if (type === "cecemate:ask:failed") {
+        postCeceMateParentMessage({
+          type,
+          version: 1,
+          requestId,
+          code: code ?? "submit_failed",
+        });
+        return;
+      }
+      postCeceMateParentMessage({ type, version: 1, requestId });
+    };
+
+    const handleParentMessage = (event: MessageEvent<unknown>) => {
+      if (event.source !== window.parent || event.origin !== parentOrigin)
+        return;
+      if (!event.data || typeof event.data !== "object") return;
+
+      const data = event.data as Record<string, unknown>;
+      if (
+        data.source !== "insight-web-all" ||
+        data.type !== "cecemate:ask" ||
+        data.version !== 1 ||
+        typeof data.requestId !== "string" ||
+        typeof data.question !== "string" ||
+        data.mode !== "new-task" ||
+        data.autoSubmit !== true
+      ) {
+        return;
+      }
+
+      const requestId = data.requestId.trim();
+      const question = data.question.trim();
+      if (!requestId) return;
+      if (!question || question.length > 20_000) {
+        respond("cecemate:ask:failed", requestId, "invalid_question");
+        return;
+      }
+
+      if (!isNewThread) {
+        router.push("/workspace/chats/new");
+        return;
+      }
+
+      if (externalAskIdsRef.current.has(requestId)) {
+        respond("cecemate:ask:accepted", requestId);
+        return;
+      }
+      externalAskIdsRef.current.add(requestId);
+
+      if (
+        isMock ||
+        !canCreateRuns ||
+        env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true"
+      ) {
+        respond("cecemate:ask:failed", requestId, "runs_unavailable");
+        return;
+      }
+
+      respond("cecemate:ask:accepted", requestId);
+      void handleSubmit(
+        { text: question, files: [] },
+        {
+          onSent: () =>
+            respond("cecemate:ask:submitted", requestId),
+        },
+      ).catch(() => {
+        respond("cecemate:ask:failed", requestId);
+      });
+    };
+
+    window.addEventListener("message", handleParentMessage);
+    if (!parentReadyNotifiedRef.current) {
+      parentReadyNotifiedRef.current = notifyCeceMateParentReady();
+    }
+    return () => window.removeEventListener("message", handleParentMessage);
+  }, [canCreateRuns, handleSubmit, isMock, isNewThread, router]);
   const handleSubmitHumanInput = useCallback(
     async (request: HumanInputRequest, response: HumanInputResponse) => {
       let sent = false;
