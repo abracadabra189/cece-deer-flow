@@ -22,11 +22,12 @@ export function RunTokenUsageRing(props: {
 }) {
   const state = useRunTokenUsage(props);
   const usage = runTokenUsageToTokenUsage(state.run);
-  const percentage = runTokenUsagePercentage(usage?.totalTokens ?? 0);
+  const totalTokens = usage ? usage.inputTokens + usage.outputTokens : null;
+  const percentage = runTokenUsagePercentage(totalTokens ?? 0);
   const label = state.starting
-    ? "本轮 Token 消耗：0 tokens"
+    ? "本轮 Token 消耗：尚未开始"
     : usage
-      ? `本轮 Token 消耗：${formatTokenCount(usage.totalTokens)} tokens`
+      ? `本轮 Token 消耗：${formatTokenCount(totalTokens!)} tokens`
       : state.unavailable
         ? "本轮 Token 消耗：暂不可用"
         : state.loading && props.threadId
@@ -34,6 +35,10 @@ export function RunTokenUsageRing(props: {
           : state.run
             ? "本轮 Token 消耗：暂不可用"
             : "尚未开始";
+  const totalValue = totalTokens === null ? "-" : formatTokenCount(totalTokens);
+  const inputValue = usage ? formatTokenCount(usage.inputTokens) : "-";
+  const outputValue = usage ? formatTokenCount(usage.outputTokens) : "-";
+  const budgetValue = usage ? "3000K" : "-";
 
   return (
     <Tooltip>
@@ -46,11 +51,9 @@ export function RunTokenUsageRing(props: {
           <span
             className="cecemate-context-usage-ring"
             style={{
-              background: `conic-gradient(#528bff ${percentage}%, #d0e0ff 0)`,
+              background: `radial-gradient(circle at 50% 50%, var(--cecemate-context-ring-center) 0 4px, transparent 4.25px), conic-gradient(#528bff ${percentage}%, #d0e0ff 0)`,
             }}
-          >
-            <span />
-          </span>
+          />
         </button>
       </TooltipTrigger>
       <TooltipContent
@@ -59,25 +62,33 @@ export function RunTokenUsageRing(props: {
         side="top"
         sideOffset={10}
       >
-        <p>本轮 Token 消耗</p>
-        {usage || state.starting ? (
-          <div className="grid grid-cols-[auto_auto] gap-x-4 gap-y-1">
-            <span>输入</span>
-            <span className="text-right tabular-nums">
-              {formatTokenCount(usage?.inputTokens ?? 0)} tokens
-            </span>
-            <span>输出</span>
-            <span className="text-right tabular-nums">
-              {formatTokenCount(usage?.outputTokens ?? 0)} tokens
-            </span>
-            <span>总计</span>
-            <span className="text-right tabular-nums">
-              {formatTokenCount(usage?.totalTokens ?? 0)} tokens
+        <p className="cecemate-run-usage-title">本轮Token消耗</p>
+        <div className="cecemate-run-usage-grid">
+          <div className="cecemate-run-usage-summary">
+            <div className="cecemate-run-usage-total">
+              <span className="cecemate-run-usage-label">总计</span>
+              <span className="cecemate-run-usage-value tabular-nums">
+                {totalValue}
+              </span>
+            </div>
+            <div className="cecemate-run-usage-breakdown">
+              <div>
+                <span>输入</span>
+                <strong className="tabular-nums">{inputValue}</strong>
+              </div>
+              <div>
+                <span>输出</span>
+                <strong className="tabular-nums">{outputValue}</strong>
+              </div>
+            </div>
+          </div>
+          <div className="cecemate-run-usage-budget">
+            <span className="cecemate-run-usage-label">总预算</span>
+            <span className="cecemate-run-usage-value tabular-nums">
+              {budgetValue}
             </span>
           </div>
-        ) : (
-          <p>{label.replace("本轮 Token 消耗：", "")}</p>
-        )}
+        </div>
       </TooltipContent>
     </Tooltip>
   );
