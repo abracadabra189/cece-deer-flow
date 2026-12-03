@@ -8,21 +8,25 @@ from pathlib import Path
 import pytest
 
 
-def test_packaged_visual_themes_have_complete_offline_assets():
-    import xml.etree.ElementTree as ET
-
+def test_packaged_single_visual_has_complete_offline_assets():
     assets = SCRIPT.parent.parent / "assets" / "visuals"
-    config = json.loads((assets / "themes.json").read_text(encoding="utf8"))
-    assert config["default"] == "wave"
-    assert set(config["themes"]) == {"stripes", "wave", "tech"}
-    for theme in config["themes"].values():
-        svg = ET.fromstring((assets / theme["cover"]).read_text(encoding="utf8"))
-        assert svg.tag.endswith("svg")
-        assert not any(
-            "href" in key for element in svg.iter() for key in element.attrib
-        )
+    assert {path.name for path in assets.iterdir()} == {
+        "cover.jpg",
+        "layout.html",
+        "common.css",
+    }
+    assert (assets / "cover.jpg").read_bytes().startswith(b"\xff\xd8")
+    css = (assets / "common.css").read_text(encoding="utf8")
+    assert 'url("{{cover_src}}")' in css
     shell = (assets / "layout.html").read_text(encoding="utf8")
     assert shell.count("<h1>") == 1
+    assert shell.count("{{logo_src}}") == 2
+    assert "data-theme=" not in shell
+    assert (
+        shell.index("</header>")
+        < shell.index('class="overview"')
+        < shell.index("<main>")
+    )
     assert 'class="disclaimer"' in shell
     assert "内容由 AI 生成，请核实重要信息" in shell
     assert "投资理由" not in shell
@@ -50,6 +54,34 @@ def event(**changes):
     )
     row.update(changes)
     return row
+
+
+def test_report_material_has_distinct_candidates_and_both_signal_types(tmp_path):
+    rows = [
+        event(company_name=name, amount_wan=amount, finance_round=round_name)
+        for name, amount, round_name in [
+            ("甲", 50000, "A轮"),
+            ("甲", 45000, "A+轮"),
+            ("乙", 35000, "A轮"),
+            ("丙", 30000, "A轮"),
+            ("丁", 20000, "天使轮"),
+            ("戊", 9000, "天使轮"),
+            ("己", 8000, "天使轮"),
+        ]
+    ]
+    result, output, _ = run_cli(tmp_path, rows)
+    assert result.returncode == 0, result.stderr
+    rankings = read(output, "rankings.json")
+    assert len(rankings["top_projects"]) == 3
+    assert [r["company_name"] for r in rankings["featured_projects"]] == list(
+        "甲乙丙丁戊"
+    )
+    summary = read(output, "summary.json")
+    signals = {s["kind"]: s for s in summary["sector_signals"]}
+    assert signals["industry_node"]["event_count"] == 7
+    assert signals["large_angel"]["event_count"] == 1
+    assert signals["large_angel"]["amount_wan"] == "20000"
+    assert summary["insight_metrics"]["top_three_disclosed_amount_wan"] == "130000"
 
 
 def run_cli(tmp_path, rows, meta=None, args=()):
@@ -167,7 +199,10 @@ def test_all_undisclosed_is_valid_not_field_drift(tmp_path):
     assert result.returncode == 0, result.stderr
     assert read(output, "summary.json")["disclosed_amount_wan"] is None
     assert read(output, "summary.json")["undisclosed_count"] == 1
-    assert read(output, "rankings.json") == {"top_projects": [], "industry_nodes": []}
+    rankings = read(output, "rankings.json")
+    assert rankings["top_projects"] == []
+    assert rankings["industry_nodes"] == []
+    assert rankings["featured_projects"][0]["amount_wan"] is None
 
 
 def test_round_override_and_boundary_classification(tmp_path):

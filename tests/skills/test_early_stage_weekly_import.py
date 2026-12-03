@@ -103,6 +103,9 @@ def test_direct_fetch_resumes_and_imports_short_and_empty_pages(tmp_path, monkey
     assert report.returncode == 0, report.stderr
     summary = json.loads(report.stdout)
     assert summary["top_projects"][0]["company_profile"]
+    assert len(summary["featured_projects"]) == 3
+    assert summary["sector_signals"][0]["event_count"] == 3
+    assert summary["insight_metrics"]["top_three_disclosed_share_pct"] == "100.0"
     assert any(r["name"] == "江苏省" for r in summary["regional_distribution"])
     assert collect(directory, scope, call) == result
     assert calls == [1, 2, 3]

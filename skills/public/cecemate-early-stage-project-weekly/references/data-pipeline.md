@@ -48,6 +48,6 @@ python3 /mnt/skills/public/cecemate-early-stage-project-weekly/scripts/report_da
 
 摘要返回最终KPI、轮次、排除原因、产业链、地区分布、金额前三和节点前十。生成主表的代码直接读取 `statistics/events.json`。只需查看少量明细时才加 `--module events --offset 0 --limit 10`。金额为精确十进制字符串或null，直接使用格式化金额。
 
-项目简介优先使用摘要中 `top_projects` 自带的简短 `company_profile`。简介不足时只写已有标签和融资事实。列表预览的count是总数，items最多前8项，投资方“等N家”用count。
+重点项目使用 `featured_projects` 的最多5家不同企业及其自带的 `company_profile`，金额前三使用 `top_projects`。赛道信号与核心洞察直接引用 `sector_signals`、`insight_metrics` 和现有分布。旧统计缺这些字段时允许省略对应内容。列表预览的count是总数，items最多前8项，投资方“等N家”用count。
 
 pages保存脚本直接收到的响应，data内的queries.json和evidence保存导入记录。statistics内的events、summary、rankings和excluded是统一口径。旧数据需要新版解析时在新目录重导已有快照，不重新请求成功页面。

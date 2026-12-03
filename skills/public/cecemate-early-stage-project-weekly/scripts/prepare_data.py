@@ -266,6 +266,73 @@ def aggregates(events, field, ranked=False):
     return values
 
 
+def featured_projects(events, eligible):
+    selected = {}
+    ordered = sorted(
+        events,
+        key=lambda row: (
+            row["amount_wan"] is None,
+            -(row["amount_wan"] or 0),
+            row["company_name"],
+            row["input_index"],
+        ),
+    )
+    for row in eligible:
+        selected.setdefault(row["company_name"], row)
+        if len(selected) == 3:
+            break
+    for row in (r for r in eligible if r["angel_size"] == "large"):
+        selected.setdefault(row["company_name"], row)
+        if len(selected) == 5:
+            return list(selected.values())
+    chains = {row["industry_chain"] for row in selected.values()}
+    for row in ordered:
+        chain = row["industry_chain"]
+        if (
+            chain != "其他"
+            and chain not in chains
+            and row["company_name"] not in selected
+        ):
+            selected[row["company_name"]] = row
+            chains.add(chain)
+            if len(selected) == 5:
+                return list(selected.values())
+    for row in ordered:
+        selected.setdefault(row["company_name"], row)
+        if len(selected) == 5:
+            break
+    return list(selected.values())
+
+
+def sector_signals(events):
+    nodes = [
+        {
+            **group,
+            "kind": "industry_node",
+            "amount_display": display_amount(group["amount_wan"]),
+        }
+        for group in aggregates(
+            [r for r in events if r["industry_node"]], "industry_node"
+        )
+        if group["event_count"] >= 3
+    ]
+    large_angels = [row for row in events if row["angel_size"] == "large"]
+    if not large_angels:
+        return nodes[:3]
+    amount_wan = sum((row["amount_wan"] for row in large_angels), Decimal(0))
+    return [
+        *nodes[:2],
+        {
+            "kind": "large_angel",
+            "name": "亿元级天使轮",
+            "event_count": len(large_angels),
+            "disclosed_count": len(large_angels),
+            "amount_wan": amount_wan,
+            "amount_display": display_amount(amount_wan),
+        },
+    ]
+
+
 def summarize(events, excluded, removed, start, end, rounds, overridden):
     disclosed = [r for r in events if r["amount_wan"] is not None]
     eligible = sorted(
@@ -320,6 +387,18 @@ def summarize(events, excluded, removed, start, end, rounds, overridden):
         top_projects=eligible[:3],
         industry_nodes=aggregates(events, "industry_node", ranked=True)[:10],
     )
+    rankings["featured_projects"] = featured_projects(events, eligible)
+    summary["sector_signals"] = sector_signals(events)
+    disclosed_amount = summary["disclosed_amount_wan"]
+    top_three_amount = sum((row["amount_wan"] for row in eligible[:3]), Decimal(0))
+    summary["insight_metrics"] = {
+        "top_three_disclosed_amount_wan": top_three_amount if eligible else None,
+        "top_three_disclosed_share_pct": (
+            f"{top_three_amount * 100 / disclosed_amount:.1f}"
+            if disclosed_amount
+            else None
+        ),
+    }
     return summary, rankings
 
 
@@ -494,14 +573,14 @@ def main(argv=None):
                 rounds,
                 set(rounds) != set(DEFAULT_ROUNDS),
             )
-            for index, project in enumerate(rankings["top_projects"]):
-                profile = rows[project["input_index"]].get("company_profile")
-                if profile:
-                    # Keep profiles out of the full event table.
-                    rankings["top_projects"][index] = {
-                        **project,
-                        "company_profile": profile[:300],
-                    }
+            for key in ("top_projects", "featured_projects"):
+                for index, project in enumerate(rankings[key]):
+                    profile = rows[project["input_index"]].get("company_profile")
+                    if profile:
+                        rankings[key][index] = {
+                            **project,
+                            "company_profile": profile[:300],
+                        }
             write_json(output / "events.json", events)
             write_json(output / "rankings.json", rankings)
             write_json(output / "summary.json", summary)

@@ -616,6 +616,17 @@ def statistics_view(args):
         result["investor_count"] = len(investors)
         rankings = read(directory / "rankings.json")
         result["top_projects"] = [preview(row) for row in rankings["top_projects"][:3]]
+        featured = rankings.get("featured_projects")
+        if featured is None:
+            featured_by_company = {}
+            for row in rankings["top_projects"]:
+                featured_by_company.setdefault(row["company_name"], row)
+            featured = list(featured_by_company.values())
+        result["featured_projects"] = [preview(row) for row in featured[:5]]
+        result["sector_signals"] = [
+            preview(row) for row in summary.get("sector_signals", [])[:3]
+        ]
+        result["insight_metrics"] = summary.get("insight_metrics", {})
         result["industry_nodes"] = [
             preview(row) for row in rankings["industry_nodes"][:10]
         ]
