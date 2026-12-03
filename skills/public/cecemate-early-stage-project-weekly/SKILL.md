@@ -4,6 +4,7 @@ catalog_category: business_scenario
 reference_cases:
   - title: 早期科技项目融资周报
     preview_image_path: /images/skills/early-stage-project-weekly-case.png
+    artifact_name: 早期科技项目融资周报
 starter_prompt: 跟踪[全国][科技赛道]的早期项目融资，重点关注：①本周融资事件；②简述重点融资项目；③热点赛道信号；HTML一页纸形态输出
 starter_references: []
 display_description: 监测全国科技领域早期项目,追踪早期融资与热点信号,汇总国内融资动态
