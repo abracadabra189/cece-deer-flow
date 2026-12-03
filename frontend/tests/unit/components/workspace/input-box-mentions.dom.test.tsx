@@ -336,6 +336,43 @@ describe("mention selection focus", () => {
     expect(readReferenceEditor(editor)).toBe(original);
   });
 
+  it("restores cut reference chips from the custom clipboard payload", async () => {
+    const token = referenceToken("skill", "research", "research");
+    const original = `Prompt ${token} end`;
+    saveDraft("reference-cut-paste", original);
+    const { container } = renderComposer("reference-cut-paste");
+    const editor = container.querySelector<HTMLElement>(
+      '[contenteditable="true"]',
+    )!;
+    const values = new Map<string, string>();
+    const clipboardData = {
+      items: [],
+      getData: (type: string) => values.get(type) ?? "",
+      setData: (type: string, value: string) => {
+        values.set(type, value);
+      },
+    };
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+
+    fireEvent.cut(editor, { clipboardData });
+
+    expect(values.get("text/plain")).toBe("Prompt @research end");
+    expect(values.get(INLINE_REFERENCE_CLIPBOARD_TYPE)).toBe(original);
+    await waitFor(() => expect(readReferenceEditor(editor)).toBe(""));
+    expect(screen.queryByTestId("inline-skill-reference")).toBeNull();
+
+    act(() => focusReferenceAt(editor, 0));
+    fireEvent.paste(editor, { clipboardData });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("inline-skill-reference")).toBeTruthy(),
+    );
+    expect(readReferenceEditor(editor)).toBe(original);
+  });
+
   it("focuses the replacement editor at the canonical insertion caret before the next animation frame", () => {
     const { container } = renderComposer("mention-focus-before-frame");
     const input = enterMention(container, "Use @res carefully", 8);
