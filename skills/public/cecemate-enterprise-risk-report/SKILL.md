@@ -4,7 +4,7 @@ catalog_category: business_scenario
 reference_cases:
   - title: 徐汇区重点行业企业动态监测分析月报
     preview_image_path: /images/skills/enterprise-risk-report-case.png
-    artifact_name: 徐汇区重点行业企业动态监测分析月报
+    artifact_name: 徐汇区重点行业企业动态监测分析月报.docx
 starter_prompt: 对[企业名单/筛选条件]中的企业生成风险监控报告，监控周期为[最近一个月]，重点关注：①风险与舆情事件；②股东与业务布局变化；③重点企业深度研判；输出 word 报告。
 starter_references: []
 display_description: 围绕单一企业开展查询与问答，生成风险监测报告并援引交付文档
