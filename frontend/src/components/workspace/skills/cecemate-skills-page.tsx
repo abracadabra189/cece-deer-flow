@@ -12,6 +12,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useSkills } from "@/core/skills/hooks";
 import type {
@@ -79,6 +84,7 @@ function SkillCard({
   const iconPath =
     skill.icon_path?.trim() || `${ASSET_ROOT}/skill-card-default.svg`;
   const canOpenDetails = skill.catalog_category !== "general_tool";
+  const description = skillDescription(skill);
   const content = (
     <>
       <Image
@@ -92,7 +98,20 @@ function SkillCard({
       />
       <span className="cecemate-skill-card-copy">
         <strong>{skillDisplayName(skill)}</strong>
-        <span>{skillDescription(skill)}</span>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className="cecemate-skill-card-description">
+              {description}
+            </span>
+          </TooltipTrigger>
+          <TooltipContent
+            className="home-nav-tooltip cecemate-skill-description-tooltip"
+            side="bottom"
+            sideOffset={8}
+          >
+            {description}
+          </TooltipContent>
+        </Tooltip>
       </span>
     </>
   );

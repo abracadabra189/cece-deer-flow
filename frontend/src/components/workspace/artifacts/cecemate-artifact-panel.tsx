@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 
 import {
   DropdownMenu,
@@ -8,6 +14,11 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import {
   ComposerAssetIcon,
   composerFileIcon,
@@ -60,6 +71,23 @@ function ArtifactActionIcon({
         maskImage: `url(${ASSET_ROOT}/${name})`,
       }}
     />
+  );
+}
+
+function ArtifactIconTooltip({
+  children,
+  label,
+}: {
+  children: ReactElement;
+  label: string;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent className="home-nav-tooltip" side="bottom" sideOffset={8}>
+        {label}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -222,14 +250,16 @@ export function CeceMateArtifactPanel({
                   />
                   <span>{displayNameOf(file)}</span>
                 </button>
-                <button
-                  aria-label={`关闭 ${displayNameOf(file)}`}
-                  className="cecemate-artifact-tab-close"
-                  onClick={() => closeTab(file)}
-                  type="button"
-                >
-                  <ArtifactActionIcon name="artifact-tab-close.svg" />
-                </button>
+                <ArtifactIconTooltip label="关闭">
+                  <button
+                    aria-label={`关闭 ${displayNameOf(file)}`}
+                    className="cecemate-artifact-tab-close"
+                    onClick={() => closeTab(file)}
+                    type="button"
+                  >
+                    <ArtifactActionIcon name="artifact-tab-close.svg" />
+                  </button>
+                </ArtifactIconTooltip>
               </div>
             ))}
           </div>
@@ -237,28 +267,26 @@ export function CeceMateArtifactPanel({
           <h2>所有产物</h2>
         )}
         <div className="cecemate-artifact-panel-actions">
-          <button
-            aria-label={fullscreen ? "退出全屏" : "全屏"}
-            onClick={() => setFullscreen((value) => !value)}
-            title={fullscreen ? "退出全屏" : "全屏"}
-            type="button"
-          >
-            <ArtifactActionIcon
-              name={
-                fullscreen
-                  ? "artifact-fullscreen-exit.svg"
-                  : "artifact-fullscreen.svg"
-              }
-            />
-          </button>
-          <button
-            aria-label="关闭产物区"
-            onClick={onClose}
-            title="关闭"
-            type="button"
-          >
-            <ArtifactActionIcon name="artifact-close.svg" />
-          </button>
+          <ArtifactIconTooltip label={fullscreen ? "退出全屏" : "全屏"}>
+            <button
+              aria-label={fullscreen ? "退出全屏" : "全屏"}
+              onClick={() => setFullscreen((value) => !value)}
+              type="button"
+            >
+              <ArtifactActionIcon
+                name={
+                  fullscreen
+                    ? "artifact-fullscreen-exit.svg"
+                    : "artifact-fullscreen.svg"
+                }
+              />
+            </button>
+          </ArtifactIconTooltip>
+          <ArtifactIconTooltip label="关闭">
+            <button aria-label="关闭产物区" onClick={onClose} type="button">
+              <ArtifactActionIcon name="artifact-close.svg" />
+            </button>
+          </ArtifactIconTooltip>
         </div>
       </header>
 
@@ -268,27 +296,29 @@ export function CeceMateArtifactPanel({
             <span>{displayNameOf(activeFile).replace(/\.[^.]+$/, "")}</span>
             {!composerPreview && (
               <div>
-                <button
-                  aria-label="引用产物"
-                  onClick={() =>
-                    requestArtifactReference({
-                      threadId,
-                      artifactHandle: handleOfArtifact(activeFile),
-                    })
-                  }
-                  title="引用产物"
-                  type="button"
-                >
-                  <ArtifactActionIcon name="artifact-at.svg" />
-                </button>
-                <button
-                  aria-label="下载产物"
-                  onClick={() => downloadFile(activeFile)}
-                  title="下载"
-                  type="button"
-                >
-                  <ArtifactActionIcon name="artifact-download.svg" />
-                </button>
+                <ArtifactIconTooltip label="引用产物">
+                  <button
+                    aria-label="引用产物"
+                    onClick={() =>
+                      requestArtifactReference({
+                        threadId,
+                        artifactHandle: handleOfArtifact(activeFile),
+                      })
+                    }
+                    type="button"
+                  >
+                    <ArtifactActionIcon name="artifact-at.svg" />
+                  </button>
+                </ArtifactIconTooltip>
+                <ArtifactIconTooltip label="下载">
+                  <button
+                    aria-label="下载产物"
+                    onClick={() => downloadFile(activeFile)}
+                    type="button"
+                  >
+                    <ArtifactActionIcon name="artifact-download.svg" />
+                  </button>
+                </ArtifactIconTooltip>
               </div>
             )}
           </div>
@@ -316,15 +346,16 @@ export function CeceMateArtifactPanel({
                 已选中 <strong>{selectedCount}</strong> 项
               </span>
               {selectedCount > 0 && (
-                <button
-                  aria-label={`下载已选中的 ${selectedCount} 项产物`}
-                  className="cecemate-artifact-selection-download"
-                  onClick={() => selectedDownloads.forEach(downloadFile)}
-                  title="下载已选产物"
-                  type="button"
-                >
-                  <ArtifactActionIcon name="artifact-download.svg" />
-                </button>
+                <ArtifactIconTooltip label="下载已选产物">
+                  <button
+                    aria-label={`下载已选中的 ${selectedCount} 项产物`}
+                    className="cecemate-artifact-selection-download"
+                    onClick={() => selectedDownloads.forEach(downloadFile)}
+                    type="button"
+                  >
+                    <ArtifactActionIcon name="artifact-download.svg" />
+                  </button>
+                </ArtifactIconTooltip>
               )}
             </div>
           )}
@@ -370,15 +401,17 @@ export function CeceMateArtifactPanel({
                         </span>
                       </button>
                       <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <button
-                            aria-label={`${getFileName(file)} 更多操作`}
-                            className="cecemate-artifact-row-more"
-                            type="button"
-                          >
-                            <ArtifactActionIcon name="artifact-more.svg" />
-                          </button>
-                        </DropdownMenuTrigger>
+                        <ArtifactIconTooltip label="更多操作">
+                          <DropdownMenuTrigger asChild>
+                            <button
+                              aria-label={`${getFileName(file)} 更多操作`}
+                              className="cecemate-artifact-row-more"
+                              type="button"
+                            >
+                              <ArtifactActionIcon name="artifact-more.svg" />
+                            </button>
+                          </DropdownMenuTrigger>
+                        </ArtifactIconTooltip>
                         <DropdownMenuContent align="end">
                           <DropdownMenuItem onSelect={() => downloadFile(file)}>
                             下载
@@ -401,13 +434,15 @@ export function CeceMateArtifactPanel({
             className="cecemate-artifact-retention-copy"
             role="img"
           />
-          <button
-            aria-label="关闭提示"
-            onClick={() => setNoticeVisible(false)}
-            type="button"
-          >
-            <ArtifactActionIcon name="artifact-notice-close.svg" />
-          </button>
+          <ArtifactIconTooltip label="关闭提示">
+            <button
+              aria-label="关闭提示"
+              onClick={() => setNoticeVisible(false)}
+              type="button"
+            >
+              <ArtifactActionIcon name="artifact-notice-close.svg" />
+            </button>
+          </ArtifactIconTooltip>
         </div>
       )}
     </section>
