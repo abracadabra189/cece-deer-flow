@@ -2274,6 +2274,10 @@ body:has(.cecemate-theme) {
   padding: 0 8px;
   border-bottom: 1px solid var(--color-gray-grey-300, #edf2f8);
 }
+.cecemate-artifact-file-list > li:hover,
+.cecemate-artifact-file-list > li:focus-within {
+  background: var(--color-gray-grey-200, #f5f8fb);
+}
 .cecemate-artifact-file-list > li[data-checked="true"] {
   background: var(--color-gray-grey-200, #f5f8fb);
 }
@@ -2284,6 +2288,17 @@ body:has(.cecemate-theme) {
   flex: none;
   align-items: center;
   cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+.cecemate-artifact-file-list > li:hover .cecemate-artifact-row-checkbox,
+.cecemate-artifact-file-list > li:focus-within .cecemate-artifact-row-checkbox,
+.cecemate-artifact-file-list
+  > li[data-checked="true"]
+  .cecemate-artifact-row-checkbox {
+  opacity: 1;
+  pointer-events: auto;
 }
 .cecemate-artifact-row-main {
   display: flex;
