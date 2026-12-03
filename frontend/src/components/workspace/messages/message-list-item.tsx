@@ -56,6 +56,7 @@ import {
   resolveSlashSkillDisplay,
 } from "@/core/skills";
 import { useSkills } from "@/core/skills/hooks";
+import { skillDisplayName } from "@/core/skills/visibility";
 import { pathOfThread } from "@/core/threads/utils";
 import { isIMEComposing } from "@/lib/ime";
 import { cn } from "@/lib/utils";
@@ -64,6 +65,7 @@ import { CitationSourcesPanel } from "../citations/citation-sources-panel";
 import { KnowledgeSourcesPanel } from "../citations/knowledge-source";
 import { ConversationReferenceChip } from "../conversation-references/conversation-reference-chip";
 import { CopyButton } from "../copy-button";
+import { referenceToken } from "../mentions/inline-references";
 import { ReferenceAttachmentSummary } from "../sidecar/reference-attachments";
 import { SlashSkillChip } from "../slash-skill-chip";
 import { Tooltip } from "../tooltip";
@@ -140,6 +142,71 @@ function FeedbackButtons({
         />
       </button>
     </div>
+  );
+}
+
+function messageSkillReferenceIds(message: Message): string[] {
+  const value = (
+    message.additional_kwargs as { skill_references?: unknown } | undefined
+  )?.skill_references;
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (item): item is string => typeof item === "string" && item.length > 0,
+  );
+}
+
+function SkillReferenceCopyButton({
+  clipboardData,
+  skillIds,
+}: {
+  clipboardData: string;
+  skillIds: string[];
+}) {
+  const { skills } = useSkills();
+  const referenceClipboardData = useMemo(() => {
+    let result = clipboardData;
+    for (const skillId of skillIds) {
+      const skill = skills.find((item) => item.name === skillId);
+      const fallbackLabel =
+        skillIds.length === 1 ? /^@([^\s]+)/u.exec(result)?.[1] : undefined;
+      const label = skill
+        ? skillDisplayName(skill)
+        : (fallbackLabel ?? skillId);
+      const token = referenceToken("skill", skillId, label);
+      const labels = [...new Set([label, skillId])];
+      const matchedLabel = labels.find((item) => result.includes(`@${item}`));
+      if (matchedLabel) {
+        result = result.replace(`@${matchedLabel}`, token);
+      } else {
+        result = `${token} ${result}`.trim();
+      }
+    }
+    return result;
+  }, [clipboardData, skillIds, skills]);
+
+  return (
+    <CopyButton
+      clipboardData={clipboardData}
+      referenceClipboardData={referenceClipboardData}
+    />
+  );
+}
+
+function HumanMessageCopyButton({
+  clipboardData,
+  message,
+}: {
+  clipboardData: string;
+  message: Message;
+}) {
+  const skillIds = useMemo(() => messageSkillReferenceIds(message), [message]);
+  return skillIds.length ? (
+    <SkillReferenceCopyButton
+      clipboardData={clipboardData}
+      skillIds={skillIds}
+    />
+  ) : (
+    <CopyButton clipboardData={clipboardData} />
   );
 }
 
@@ -267,7 +334,14 @@ export function MessageListItem({
           data-testid="message-toolbar"
         >
           <div className="pointer-events-auto flex gap-1">
-            <CopyButton clipboardData={copyData} />
+            {isHuman ? (
+              <HumanMessageCopyButton
+                clipboardData={copyData}
+                message={message}
+              />
+            ) : (
+              <CopyButton clipboardData={copyData} />
+            )}
             {canEdit && isHuman && onEditAndRegenerate && !isEditing && (
               <Tooltip content={t.common.editAndRerun}>
                 <Button

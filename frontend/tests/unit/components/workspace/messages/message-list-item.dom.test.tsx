@@ -9,10 +9,23 @@ import {
 } from "@testing-library/react";
 
 import { MessageListItem } from "@/components/workspace/messages/message-list-item";
+import * as inlineReferenceUtils from "@/components/workspace/mentions/inline-references";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
 import { zhCN } from "@/core/i18n/locales/zh-CN";
 import * as messageUtils from "@/core/messages/utils";
+
+rs.mock("@/core/skills/hooks", () => ({
+  useSkills: () => ({
+    skills: [
+      {
+        name: "early-tech-weekly",
+        display_name: "早期科技项目投资周报",
+        enabled: true,
+      },
+    ],
+  }),
+}));
 
 // The unit under test is the row's copy-data memo, not message rendering.
 // Stubbing the markdown pipeline also removes its first-render suspension:
@@ -32,6 +45,9 @@ rs.mock("@/components/workspace/changes", () => ({
 // getters cannot distinguish rendering reads from copy derivation — the spy
 // on the derived entry point can.
 const copyDataCalls = rs.spyOn(messageUtils, "getMessageCopyData");
+const richCopyCalls = rs
+  .spyOn(inlineReferenceUtils, "writeReferenceTextToClipboard")
+  .mockResolvedValue(true);
 
 function makeMessage(type: "human" | "ai"): Message {
   return {
@@ -73,6 +89,35 @@ function renderRow(
 afterEach(cleanup);
 afterEach(() => {
   copyDataCalls.mockClear();
+  richCopyCalls.mockClear();
+});
+
+describe("MessageListItem skill-reference copy", () => {
+  it("copies a sent skill mention as reference-rich clipboard text", async () => {
+    const message = {
+      id: "human-skill-reference",
+      type: "human",
+      content: "@早期科技项目投资周报 帮我生成一级市场融资看板",
+      additional_kwargs: {
+        skill_references: ["early-tech-weekly"],
+      },
+    } as unknown as Message;
+
+    renderRow(message, { showCopyButton: true });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: enUS.clipboard.copyToClipboard }),
+      );
+    });
+
+    expect(richCopyCalls).toHaveBeenCalledExactlyOnceWith(
+      `${inlineReferenceUtils.referenceToken(
+        "skill",
+        "early-tech-weekly",
+        "早期科技项目投资周报",
+      )} 帮我生成一级市场融资看板`,
+    );
+  });
 });
 
 describe("MessageListItem edit shortcuts during IME composition", () => {
