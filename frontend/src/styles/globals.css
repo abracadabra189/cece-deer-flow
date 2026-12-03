@@ -656,10 +656,41 @@ body:has(.cecemate-theme) {
   padding: 16px 12px;
   color: #3f4449;
   background: #f7f7f9;
+  transition: padding-inline 200ms linear;
 }
 .home-nav[data-expanded="false"] {
   align-items: center;
   padding-inline: 8px;
+}
+@keyframes home-nav-content-in {
+  from {
+    opacity: 0;
+    transform: translateX(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+.home-nav-content-reveal {
+  min-width: 0;
+  animation: home-nav-content-in 100ms ease-out both;
+}
+.home-nav[data-phase="collapsing"] .home-nav-content-reveal {
+  opacity: 0;
+  transform: translateX(-4px);
+  animation: none;
+  pointer-events: none;
+  transition:
+    opacity 80ms ease-out,
+    transform 80ms ease-out;
+}
+.home-nav-label,
+.home-new-task-label,
+.home-nav-footer-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .home-new-task {
   display: flex;
@@ -731,7 +762,7 @@ body:has(.cecemate-theme) {
 }
 .home-nav-footer-actions {
   display: flex;
-  width: 196px;
+  width: 180px;
   flex: none;
   flex-direction: column;
   align-self: center;
@@ -739,49 +770,48 @@ body:has(.cecemate-theme) {
   margin-top: auto;
 }
 .home-nav-footer-action {
-  display: block;
+  display: flex;
   width: 100%;
-  height: auto;
+  height: 36px;
   flex: none;
-  padding: 0;
+  padding: 0 8px 0 16px;
+  align-items: center;
+  justify-content: space-between;
   overflow: hidden;
-  background: transparent;
+  color: #3f4449;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
+  background:
+    linear-gradient(0deg, #fff 0%, #fff 100%),
+    linear-gradient(90deg, #ddecf8 0%, #eff4f6 100%);
   border: 0;
-  border-radius: 12px;
+  border-radius: 8px;
   cursor: pointer;
 }
-.home-nav-footer-image {
-  display: block;
-  width: 100%;
-  height: auto;
+.home-nav-footer-label {
+  color: #3f4449;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
 }
-.home-nav-footer-compact {
-  display: none;
+.home-nav-preferences-icon,
+.home-nav-preferences-icon img {
+  width: 28px;
+  height: 28px;
 }
 .home-nav[data-expanded="false"] .home-nav-footer-actions {
   display: none;
 }
-.home-nav[data-expanded="false"] .home-nav-footer-action {
-  width: 36px;
-  height: 36px;
-  border-radius: 6px;
-}
-.home-nav[data-expanded="false"] .home-nav-footer-image {
-  display: none;
-}
-.home-nav[data-expanded="false"] .home-nav-footer-compact {
-  display: block;
-  width: 36px;
-  height: 36px;
-  background-repeat: no-repeat;
-  background-position: right center;
-  background-size: auto 36px;
-}
-.home-nav[data-expanded="false"] .home-nav-footer-action-preferences .home-nav-footer-compact {
-  background-image: url("/images/cecemate-home/home-preferences.png");
-}
-.home-nav[data-expanded="false"] .home-nav-footer-action:hover {
-  background: #eaf0f5;
+@media (min-width: 768px) {
+  .cecemate-theme
+    [data-slot="sidebar"][data-state="collapsed"]
+    > [data-slot="sidebar-gap"],
+  .cecemate-theme
+    [data-slot="sidebar"][data-state="collapsed"]
+    > [data-slot="sidebar-container"] {
+    transition-delay: 80ms;
+  }
 }
 .home-nav-tooltip {
   position: relative;
@@ -2537,6 +2567,52 @@ body:has(.cecemate-theme) {
   right: 0;
   width: 140px;
   height: 70px;
+}
+.cecemate-chat-followups {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) 32px 140px;
+  align-items: center;
+  gap: 8px;
+}
+.cecemate-chat-followups::after {
+  display: block;
+  width: 140px;
+  content: "";
+}
+.cecemate-chat-followups-scroll {
+  width: 100%;
+  overflow: hidden;
+}
+.cecemate-chat-followups-scroll [data-slot="scroll-area"],
+.cecemate-chat-followups-scroll [data-slot="scroll-area-viewport"] {
+  width: 100%;
+  min-width: 0;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.cecemate-chat-followups-scroll [data-slot="scroll-area-scrollbar"] {
+  display: none;
+}
+.cecemate-chat-followups-scroll [data-slot="scroll-area"]::-webkit-scrollbar,
+.cecemate-chat-followups-scroll
+  [data-slot="scroll-area-viewport"]::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.cecemate-chat-followups-list {
+  width: max-content;
+  flex-wrap: nowrap;
+}
+.cecemate-chat-followups-list > span {
+  flex: none;
+}
+.cecemate-chat-followups-close {
+  width: 32px;
+  height: 32px;
+  padding: 0;
 }
 
 /* CeCeMate page scrollbars. */

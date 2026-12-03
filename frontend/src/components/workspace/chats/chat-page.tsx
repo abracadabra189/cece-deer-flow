@@ -36,6 +36,7 @@ import {
 import { WorkspaceSidebarTrigger } from "@/components/workspace/workspace-sidebar-trigger";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { hasPermission, PERMISSIONS } from "@/core/auth/permissions";
+import { notifyCeceMateParentReady } from "@/core/cecemate-parent";
 import {
   useBrowserControlEnabled,
   useKnowledgeBaseEnabled,
@@ -121,10 +122,16 @@ export default function ChatPage() {
   });
   const branchThread = useBranchThread();
   const mountedRef = useRef(false);
+  const parentReadyNotifiedRef = useRef(false);
   useSpecificChatMode();
 
   useEffect(() => {
     mountedRef.current = true;
+  }, []);
+
+  useEffect(() => {
+    if (parentReadyNotifiedRef.current) return;
+    parentReadyNotifiedRef.current = notifyCeceMateParentReady();
   }, []);
 
   // Keep welcome layout in sync when navigating between threads (sidebar

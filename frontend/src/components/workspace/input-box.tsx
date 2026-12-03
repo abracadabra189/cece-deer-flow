@@ -312,6 +312,12 @@ function insertPlainTextAtSelection(container: HTMLElement, text: string) {
   return true;
 }
 
+function writeReferenceClipboard(data: DataTransfer, text: string) {
+  data.setData(INLINE_REFERENCE_CLIPBOARD_TYPE, text);
+  data.setData("text/plain", readableReferences(text));
+  data.setData("text/html", referenceEditorClipboardHtml(text));
+}
+
 function escapeXmlAttribute(value: string) {
   return value
     .replace(/&/g, "&amp;")
@@ -3180,14 +3186,28 @@ export function InputBox({
       const text = selectedReferenceEditorText(event.currentTarget);
       if (!text) return;
       event.preventDefault();
-      event.clipboardData.setData(INLINE_REFERENCE_CLIPBOARD_TYPE, text);
-      event.clipboardData.setData("text/plain", readableReferences(text));
-      event.clipboardData.setData(
-        "text/html",
-        referenceEditorClipboardHtml(text),
-      );
+      writeReferenceClipboard(event.clipboardData, text);
     },
     [],
+  );
+
+  const handleInlineSkillCut = useCallback(
+    (event: ClipboardEvent<HTMLSpanElement>) => {
+      const root = event.currentTarget;
+      const text = selectedReferenceEditorText(root);
+      const selection = window.getSelection();
+      if (!text || !selection?.rangeCount) return;
+
+      event.preventDefault();
+      writeReferenceClipboard(event.clipboardData, text);
+      const range = selection.getRangeAt(0);
+      range.deleteContents();
+      range.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      updateInlineSkillTextInput(root);
+    },
+    [updateInlineSkillTextInput],
   );
 
   const handleInlineSkillKeyDown = useCallback(
@@ -3510,24 +3530,55 @@ export function InputBox({
     >
       {showFollowups && (
         <div className="flex items-center justify-center pb-1">
-          <div className="flex items-center gap-2">
+          <div
+            className={cn(
+              "flex items-center gap-2",
+              homeLayout &&
+                !isWelcomeMode &&
+                !followupsLoading &&
+                "cecemate-chat-followups",
+            )}
+          >
             {followupsLoading ? (
               <div className="text-muted-foreground rounded-full border bg-white/80 px-4 py-1.5 text-xs backdrop-blur-sm">
                 {t.inputBox.followupLoading}
               </div>
             ) : (
-              <Suggestions className="w-fit items-center">
-                {followups.map((s) => (
-                  <Suggestion
-                    key={s}
-                    className="py-1.5"
-                    suggestion={s}
-                    onClick={() => handleFollowupClick(s)}
-                  />
-                ))}
+              <>
+                <div
+                  className={cn(
+                    "min-w-0",
+                    homeLayout &&
+                      !isWelcomeMode &&
+                      "cecemate-chat-followups-scroll",
+                  )}
+                >
+                  <Suggestions
+                    className={cn(
+                      "w-fit items-center",
+                      homeLayout &&
+                        !isWelcomeMode &&
+                        "cecemate-chat-followups-list",
+                    )}
+                  >
+                    {followups.map((s) => (
+                      <Suggestion
+                        key={s}
+                        className="py-1.5"
+                        suggestion={s}
+                        onClick={() => handleFollowupClick(s)}
+                      />
+                    ))}
+                  </Suggestions>
+                </div>
                 <Button
                   aria-label={t.common.close}
-                  className="text-muted-foreground h-auto cursor-pointer rounded-full px-2.5 py-1.5 text-xs font-normal"
+                  className={cn(
+                    "text-muted-foreground h-auto cursor-pointer rounded-full px-2.5 py-1.5 text-xs font-normal",
+                    homeLayout &&
+                      !isWelcomeMode &&
+                      "cecemate-chat-followups-close",
+                  )}
                   variant="outline"
                   size="sm"
                   type="button"
@@ -3535,7 +3586,7 @@ export function InputBox({
                 >
                   <XIcon className="size-4" />
                 </Button>
-              </Suggestions>
+              </>
             )}
           </div>
         </div>
@@ -3758,6 +3809,7 @@ export function InputBox({
                   inlineSkillComposingRef.current = true;
                 }}
                 onCopy={handleInlineSkillCopy}
+                onCut={handleInlineSkillCut}
                 onFocus={() => setTextareaFocused(true)}
                 aria-controls={showMentions ? mentionListId : undefined}
                 aria-activedescendant={
