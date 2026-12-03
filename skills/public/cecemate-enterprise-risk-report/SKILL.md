@@ -1,7 +1,9 @@
 ---
 name: cecemate-enterprise-risk-report
 catalog_category: business_scenario
-reference_cases: []
+reference_cases:
+  - title: 徐汇区重点行业企业动态监测分析月报
+    preview_image_path: /images/skills/enterprise-risk-report-case.png
 starter_prompt: 请为我指定的企业生成风险监控报告，涵盖经营、财务与合规风险，并注明数据来源。
 starter_references: []
 display_description: 围绕单一企业开展查询与问答，生成风险监测报告并援引交付文档
