@@ -3391,7 +3391,7 @@ export function InputBox({
     threadId,
   ]);
 
-  const contextUsageControl = homeLayout ? (
+  const contextUsageControl = homeLayout && !isWelcomeMode ? (
     <RunTokenUsageRing
       threadId={isWelcomeMode ? undefined : threadId}
       ownerId={user?.id}
