@@ -14,10 +14,10 @@
 |---|---|
 | 轮次数量 | `section.sec.rounds-sec`、`.rounds` 内的 `.round`，按实际轮次输出 |
 | 金额前三和产业排行 | `section.sec.top3-sec` 和 `section.sec.top10-sec`，表格使用 `.tbl.top3` 和 `.tbl.top10` |
-| 融资明细 | `section.sec.weekly-sec`，每组使用 `.group` 和 `.tbl.wk`，保留轻量七列，序号跨组连续 |
+| 融资明细 | `section.sec.weekly-sec`，每组使用 `.group` 包住 `.g-head` 和 `.tbl-wrap`，内表使用 `.tbl.wk`，保留轻量七列，序号跨组连续 |
 | 重点项目 | `section.sec.project-sec`，使用 `.company`、`.co-head`、`.co-amount` 和 `.co-intro`，最多5家 |
 | 赛道信号 | 独立 `section.sec.insight-sec`，用 `.insight` 展示最多3条本期事实 |
 | 核心洞察 | 另一独立 `section.sec.insight-sec`，用 `.insight` 展示最多2条解读 |
 | 数据说明 | `.note`，只填写本期口径、缺失和排除情况 |
 
-每个正文区块使用 `h2.sec-title`。宽表外包 `.tbl-wrap`，使用 `thead`、`tbody` 和表头 `th`。无样本按 report-spec.md 输出。参考稿中的企业、金额、日期和尽调段落均为示例数据。
+每个正文区块使用 `h2.sec-title`。概述、表格、项目卡与信号和洞察区块随内容自然增高，成稿时不要给这些容器设置固定高度。宽表外包 `.tbl-wrap`，使用 `thead`、`tbody` 和表头 `th`。无样本按 report-spec.md 输出。参考稿中的企业、金额、日期和尽调段落均为示例数据。
