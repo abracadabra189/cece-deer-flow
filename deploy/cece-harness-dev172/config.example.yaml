@@ -195,17 +195,14 @@ models:
     context_window: 1000000
     max_tokens: 131072
     reasoning:
-      thinking: optional
+      thinking: required
       dialect: openai_extra_body
       history: preserve
     when_thinking_enabled:
       max_tokens: 131072
       extra_body:
         enable_thinking: true
-    when_thinking_disabled:
-      max_tokens: 131072
-      extra_body:
-        enable_thinking: false
+    when_thinking_disabled: null
 
   - <<: *cece_model_defaults
     name: zhipu-glm-5.3

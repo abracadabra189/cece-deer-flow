@@ -1,7 +1,9 @@
 ---
 name: cecemate-early-stage-project-weekly
 catalog_category: business_scenario
-reference_cases: []
+reference_cases:
+  - title: 早期科技项目融资周报
+    preview_image_path: /images/skills/early-stage-project-weekly-case.png
 starter_prompt: 跟踪[全国][科技赛道]的早期项目融资，重点关注：①本周融资事件；②简述重点融资项目；③热点赛道信号；HTML一页纸形态输出
 starter_references: []
 display_description: 监测全国科技领域早期项目,追踪早期融资与热点信号,汇总国内融资动态
@@ -26,7 +28,7 @@ description: 当用户需要生成天使轮、Pre-A、A 或 A+ 轮融资的早�
 
 1. 按references/data-pipeline.md运行fetch_financing.py，传实际日期与轮次，脚本翻页、保存原始响应并统计。指定产业或区域且缺标识时才用entity_resolve解析。脚本返回pending就原命令续跑；只有未配置直连（退出码2）才用references/mcp-playbook.md的工具路径。
 2. 取数完成后用report_data.py view读一次最终摘要，直接使用其中的排名、地区分布、重点项目候选、赛道信号和洞察指标。生成页面明细时直接读statistics/events.json，不打印整表或回读原始页。
-3. 按report-spec.md写最多5家重点项目、3条赛道信号和2条核心洞察。只用已有结果，样本不足就少写。缺字段标未披露，不补查企业工商、股权、人物、历史融资、同行或基金/LP，不另写统计脚本。
+3. 按report-spec.md写最多5家重点项目、3条赛道信号和2条核心洞察。信号陈述本期事实，洞察按“数据依据 → 判断 → 适用边界”成稿，每个判断都须由所列数字支持。只用已有结果，样本不足就少写。缺字段标未披露，不补查企业工商、股权、人物、历史融资、同行或基金/LP，不另写统计脚本。
 4. 按references/report-spec.md组织短报，使用references/visual-style.md定义的唯一新版样式，生成一个资源内嵌的HTML到/mnt/user-data/outputs/。使用模板文件填槽一次成稿。
 5. 最后只确认：分页已完整、页面数字引用同一统计、HTML可交付。品牌校验正常只运行一次；有明确错误时局部修正并复查。用present_files交付，回复文件和一句数据口径。
 
