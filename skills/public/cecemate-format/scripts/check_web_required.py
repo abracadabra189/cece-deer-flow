@@ -119,7 +119,9 @@ def validate(page: Path, config_path: Path, *, weekly_header: bool = False) -> l
         css = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
         for layer in ("hero-bg", "hero-dots"):
             rule = re.search(r"\." + layer + r"\s*\{([^{}]*)\}", css)
-            if f'<div class="{layer}"></div>' not in header[1] or not rule:
+            layer_tag = "div" if layer == "hero-bg" else "svg"
+            element = re.search(rf'<{layer_tag}\b[^>]*\bclass="{layer}"[^>]*>', header[1])
+            if not element or not rule:
                 return [f"W-COVER：周报封面缺少图层 {layer}。"]
             style = re.sub(r"\s+", "", rule[1])
             if layer == "hero-bg":
@@ -127,8 +129,12 @@ def validate(page: Path, config_path: Path, *, weekly_header: bool = False) -> l
                 has_blue = any(int(b) > max(int(r), int(g)) for r, g, b in stops)
                 if "<radialGradient" not in style or not has_blue:
                     return ["W-COVER：封面缺少蓝色渐变。"]
-            elif not re.search(r"background-image:url\([\"']data:image/svg\+xml;base64,[A-Za-z0-9+/=]+[\"']\)", style) or "background-repeat:repeat" not in style:
-                return ["W-COVER：封面缺少可重复的点阵素材。"]
+            elif (
+                not re.search(r'mask-image:url\(["\']data:image/svg\+xml;base64,[A-Za-z0-9+/=]+["\']\)', style)
+                or "mask-repeat:no-repeat" not in style
+                or not re.search(r'<use\b[^>]*\bhref="#d"', header[1])
+            ):
+                return ["W-COVER：封面缺少点阵素材或渐变遮罩。"]
         start = header.start(1) + header[1].index(fragment)
         source = source[:start] + source[start + len(fragment):]
         parser.header_logo = True
