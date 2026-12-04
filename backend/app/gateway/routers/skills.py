@@ -1009,7 +1009,7 @@ _FEATURED_SKILLS = [
     {
         "name": "企业风险监测报告",
         "badge_icon_path": "/images/cecemate-home/hot-skills/enterprise-risk-scan-badge.svg",
-        "description": "最近一周新能源产业的企业风险监测简报",
+        "description": "对单家或多家企业生成风险监控报告，支持月报、周报等多种形式，交付word、html等多类文件。",
         "background_image_path": "/images/cecemate-home/hot-skills/enterprise-risk-scan-background.png",
         "hover_video_path": "/images/cecemate-home/hot-skills/enterprise-risk-scan-hover.mp4",
         "skill_name": "cecemate-enterprise-risk-report",

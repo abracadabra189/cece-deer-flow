@@ -7,7 +7,7 @@ reference_cases:
     artifact_name: 徐汇区重点行业企业动态监测分析月报.docx
 starter_prompt: 对[企业名单/筛选条件]中的企业生成风险监控报告，监控周期为[最近一个月]，重点关注：①风险与舆情事件；②股东与业务布局变化；③重点企业深度研判；输出 word 报告。
 starter_references: []
-display_description: 
+display_description: 对单家或多家企业生成风险监控报告，支持月报、周报等多种形式，交付word、html等多类文件。
 example_queries:
   - "帮我给整理一份上海市类脑智能产业的企业清单，并对这些企业做一份月度风险监控报告"
   - "帮我做一份本月江苏省生物制造产业新成立企业的风险监控报告"
