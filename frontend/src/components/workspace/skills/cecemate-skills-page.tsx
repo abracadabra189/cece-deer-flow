@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import {
   Dialog,
@@ -12,6 +12,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+} from "@/components/ui/resizable";
 import {
   Tooltip,
   TooltipContent,
@@ -31,7 +36,16 @@ import {
   writeComposerDraft,
   type ComposerDraftArtifactReference,
 } from "@/core/threads/composer-draft";
+import { getFileName } from "@/core/utils/files";
 
+import { ArtifactsProvider } from "../artifacts";
+import { CeceMateArtifactPanel } from "../artifacts/cecemate-artifact-panel";
+import { ComposerAttachmentPreview } from "../artifacts/composer-attachment-preview";
+import {
+  COMPOSER_ATTACHMENT_PREVIEW_EVENT,
+  requestComposerAttachmentPreview,
+  type ComposerAttachmentPreview as ComposerAttachmentPreviewData,
+} from "../artifacts/composer-attachment-preview-event";
 import {
   ComposerAssetIcon,
   composerFileIcon,
@@ -40,6 +54,7 @@ import { referenceToken } from "../mentions/inline-references";
 import { WorkspaceSidebarTrigger } from "../workspace-sidebar-trigger";
 
 const ASSET_ROOT = "/images/cecemate-home";
+const SKILL_REFERENCE_PREVIEW_THREAD_ID = "skill-reference-preview";
 
 type CatalogFilter = "all" | SkillCatalogCategory;
 
@@ -68,8 +83,14 @@ function catalogIcon(name: string) {
   };
 }
 
+function nonEmptyOr(value: string | null | undefined, fallback: string) {
+  const trimmed = value?.trim();
+  if (trimmed) return trimmed;
+  return fallback;
+}
+
 function skillDescription(skill: Skill) {
-  return skill.display_description?.trim() || skill.description;
+  return nonEmptyOr(skill.display_description, skill.description);
 }
 
 function SkillCard({
@@ -81,8 +102,10 @@ function SkillCard({
   onSelect: (skill: Skill) => void;
   onUse: (skill: Skill) => void;
 }) {
-  const iconPath =
-    skill.icon_path?.trim() || `${ASSET_ROOT}/skill-card-default.svg`;
+  const iconPath = nonEmptyOr(
+    skill.icon_path,
+    `${ASSET_ROOT}/skill-card-default.svg`,
+  );
   const canOpenDetails = skill.catalog_category !== "general_tool";
   const description = skillDescription(skill);
   const content = (
@@ -143,7 +166,27 @@ function SkillCard({
   );
 }
 
+function referencePreviewFilename(reference: SkillReferenceCase) {
+  const imageName = getFileName(reference.preview_image_path.trim());
+  return nonEmptyOr(
+    reference.artifact_name,
+    imageName ? imageName : `${reference.title}.png`,
+  );
+}
+
 function ReferenceCase({ reference }: { reference: SkillReferenceCase }) {
+  const previewUrl = reference.preview_image_path.trim();
+  const openPreview = () => {
+    if (!previewUrl) return;
+    requestComposerAttachmentPreview({
+      id: `skill-reference:${previewUrl}`,
+      threadId: SKILL_REFERENCE_PREVIEW_THREAD_ID,
+      filename: referencePreviewFilename(reference),
+      url: previewUrl,
+      mediaType: "image/png",
+    });
+  };
+
   return (
     <div className="cecemate-skill-reference-case">
       <div className="cecemate-skill-reference-title">
@@ -170,7 +213,12 @@ function ReferenceCase({ reference }: { reference: SkillReferenceCase }) {
         )}
       </div>
       {reference.preview_image_path && (
-        <div className="cecemate-skill-reference-preview">
+        <button
+          aria-label={`预览参考案例：${reference.title}`}
+          className="cecemate-skill-reference-preview"
+          onClick={openPreview}
+          type="button"
+        >
           <Image
             alt={`${reference.title}预览`}
             height={360}
@@ -178,18 +226,60 @@ function ReferenceCase({ reference }: { reference: SkillReferenceCase }) {
             unoptimized
             width={560}
           />
-        </div>
+        </button>
       )}
     </div>
   );
 }
 
-export function CeceMateSkillsPage() {
+function CeceMateSkillsPageContent() {
   const router = useRouter();
   const { user } = useAuth();
   const { skills, isLoading, error, refetch } = useSkills();
   const [filter, setFilter] = useState<CatalogFilter>("all");
   const [selected, setSelected] = useState<Skill | null>(null);
+  const [referencePreviews, setReferencePreviews] = useState<
+    ComposerAttachmentPreviewData[]
+  >([]);
+  const [activeReferencePreviewId, setActiveReferencePreviewId] = useState<
+    string | null
+  >(null);
+  const activeReferencePreview = useMemo(
+    () =>
+      referencePreviews.find(
+        (preview) => preview.id === activeReferencePreviewId,
+      ) ?? null,
+    [activeReferencePreviewId, referencePreviews],
+  );
+
+  useEffect(() => {
+    const handleReferencePreview = (event: Event) => {
+      const preview = (event as CustomEvent<ComposerAttachmentPreviewData>)
+        .detail;
+      if (preview?.threadId !== SKILL_REFERENCE_PREVIEW_THREAD_ID) return;
+
+      setReferencePreviews((current) => {
+        const index = current.findIndex((item) => item.id === preview.id);
+        if (index < 0) return [...current, preview];
+        const next = [...current];
+        next[index] = preview;
+        return next;
+      });
+      setActiveReferencePreviewId(preview.id);
+      setSelected(null);
+    };
+
+    window.addEventListener(
+      COMPOSER_ATTACHMENT_PREVIEW_EVENT,
+      handleReferencePreview,
+    );
+    return () => {
+      window.removeEventListener(
+        COMPOSER_ATTACHMENT_PREVIEW_EVENT,
+        handleReferencePreview,
+      );
+    };
+  }, []);
   const catalogSkills = useMemo(
     () =>
       skills.filter(
@@ -228,9 +318,10 @@ export function CeceMateSkillsPage() {
     const artifactReferences: ComposerDraftArtifactReference[] =
       includeReferences
         ? (skill.starter_references ?? []).map((reference, index) => ({
-            id:
-              reference.id?.trim() ||
+            id: nonEmptyOr(
+              reference.id,
               `skill:${skill.name}:reference:${index + 1}`,
+            ),
             label: reference.name,
             path: reference.path,
           }))
@@ -272,7 +363,7 @@ export function CeceMateSkillsPage() {
     router.push("/workspace/chats/new");
   };
 
-  return (
+  const skillsPage = (
     <main className="cecemate-skills-page">
       <header className="cecemate-skills-header">
         <WorkspaceSidebarTrigger ceceMate />
@@ -346,10 +437,10 @@ export function CeceMateSkillsPage() {
                   alt=""
                   aria-hidden="true"
                   height={44}
-                  src={
-                    selected.icon_path?.trim() ||
-                    `${ASSET_ROOT}/skill-card-default.svg`
-                  }
+                  src={nonEmptyOr(
+                    selected.icon_path,
+                    `${ASSET_ROOT}/skill-card-default.svg`,
+                  )}
                   unoptimized
                   width={44}
                 />
@@ -412,5 +503,66 @@ export function CeceMateSkillsPage() {
         </DialogContent>
       </Dialog>
     </main>
+  );
+
+  if (!activeReferencePreview) return skillsPage;
+
+  return (
+    <ResizablePanelGroup
+      className="cecemate-skills-preview-panel-group"
+      orientation="horizontal"
+    >
+      <ResizablePanel
+        className="min-h-0 min-w-0"
+        defaultSize="64%"
+        minSize="36%"
+      >
+        {skillsPage}
+      </ResizablePanel>
+      <ResizableHandle className="cecemate-chat-panel-gap" withHandle />
+      <ResizablePanel
+        className="min-h-0 min-w-0"
+        defaultSize="36%"
+        minSize="24%"
+      >
+        <aside className="cecemate-artifact-surface size-full min-h-0 min-w-0 overflow-hidden">
+          <CeceMateArtifactPanel
+            artifacts={[]}
+            composerPreview={activeReferencePreview}
+            composerPreviews={referencePreviews}
+            onCloseComposerPreview={(id) => {
+              const remaining = referencePreviews.filter(
+                (preview) => preview.id !== id,
+              );
+              setReferencePreviews(remaining);
+              if (activeReferencePreviewId === id) {
+                setActiveReferencePreviewId(remaining.at(-1)?.id ?? null);
+              }
+            }}
+            onSelectComposerPreview={setActiveReferencePreviewId}
+            onClose={() => {
+              setReferencePreviews([]);
+              setActiveReferencePreviewId(null);
+            }}
+            renderDetail={(id) => {
+              const preview = referencePreviews.find((item) => item.id === id);
+              return preview ? (
+                <ComposerAttachmentPreview preview={preview} />
+              ) : null;
+            }}
+            selectedArtifact={null}
+            threadId={SKILL_REFERENCE_PREVIEW_THREAD_ID}
+          />
+        </aside>
+      </ResizablePanel>
+    </ResizablePanelGroup>
+  );
+}
+
+export function CeceMateSkillsPage() {
+  return (
+    <ArtifactsProvider>
+      <CeceMateSkillsPageContent />
+    </ArtifactsProvider>
   );
 }

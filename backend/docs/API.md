@@ -1234,10 +1234,12 @@ Skill list and metadata detail responses also return `catalog_category`
 Configure them in SKILL.md frontmatter. Each reference case requires `title`
 and `preview_image_path`, with optional nullable `artifact_name` and
 `artifact_path`. Current cases display images from `/images/skills/<skill>/`;
-artifact fields are reserved for future previews. Each starter reference requires
-`name` and Agent-readable `path`, with optional nullable `id`. Browser image URLs
-are not Agent file references. Current skills leave starter references empty;
-the API only returns metadata and does not import files into a thread sandbox.
+clicking a case image opens `preview_image_path` in the web preview panel and
+uses `artifact_name` as its tab label when present. Each starter reference
+requires `name` and Agent-readable `path`, with optional nullable `id`. Browser
+image URLs are not Agent file references. Current skills leave starter
+references empty; the API only returns metadata and does not import files into a
+thread sandbox.
 
 Return one skill's metadata. The response does not include `content`; read a
 custom skill's `SKILL.md` with [Get Custom Skill Content](#get-custom-skill-content).

@@ -2368,6 +2368,7 @@ body:has(.cecemate-theme) {
   line-height: 18px;
 }
 .cecemate-artifact-row-more {
+  display: none;
   width: 28px;
   height: 28px;
   flex: none;
@@ -2836,9 +2837,9 @@ body:has(.cecemate-theme) {
   box-sizing: border-box;
   display: flex;
   height: 20px;
-  padding: 0 4px;
+  padding: 0 8px;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 4px;
   background: #fff;
   border-radius: 4px;
@@ -2924,6 +2925,13 @@ body:has(.cecemate-theme) {
   color: #282b2e;
   background: #fff;
   border-radius: 16px;
+}
+.cecemate-skills-preview-panel-group {
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  background: #f7f7f9;
 }
 .cecemate-skills-header {
   display: flex;
@@ -3266,13 +3274,24 @@ body:has(.cecemate-skill-dialog) [data-slot="dialog-overlay"] {
   flex: 0 0 auto;
 }
 .cecemate-skill-reference-preview {
+  display: block;
   width: 100%;
   max-height: 400px;
   padding: 8px;
   overflow: auto;
+  text-align: left;
+  cursor: pointer;
   background: #e5eaf0;
   border: 1px solid var(--color-gray-grey-300, #edf2f8);
   border-radius: 8px;
+}
+.cecemate-skill-reference-preview:hover,
+.cecemate-skill-reference-preview:focus-visible {
+  border-color: #8bc5ff;
+}
+.cecemate-skill-reference-preview:focus-visible {
+  outline: 2px solid rgba(1, 106, 222, 0.2);
+  outline-offset: 2px;
 }
 .cecemate-skill-reference-preview img {
   display: block;
