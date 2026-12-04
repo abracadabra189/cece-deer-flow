@@ -87,7 +87,3 @@ When you add or rename a field, update `config.example.yaml` and raise its
   only, and no run context can override them.
 - **A knowledge scope narrows; it does not authorize.** Retrieval still checks
   the operator allowlist.
-- **`auto_skill` is post-run skill synthesis.** It is hot-reloadable and publishes
-  managed skills globally under `{base_dir}/integrations/skills/auto-skill/`; see
-  [skills/AGENTS.md](../skills/AGENTS.md#auto-skill-synthesis-skillsauto).
-

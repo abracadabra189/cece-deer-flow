@@ -80,18 +80,6 @@ their credentials and enabled state stay per user.
 - **The review core is read-only.** It does not import `app.*` and does not execute
   the scripts of the skill it reviews.
 
-### Auto skill synthesis (`skills/auto/`)
-
-`auto_skill.enabled` learns a reusable skill from each **completed** run, so the next similar query matches it rather than re-deriving the path. Complements `skill_evolution` (agent-written mid-run): auto-skill spends no turn and sees the whole trajectory.
-
-The producer (`auto_skill_middleware.py`) runs in `after_agent`: it extracts a bounded trajectory and enqueues to `queue.py`'s debounced worker, adding no latency, and swallows every exception (learning is purely additive). **Lead chain only** — a subagent trajectory is a fragment of the lead's.
-
-`store.py` publishes **globally** to `{base_dir}/integrations/skills/auto-skill/{name}/`: the only unconditionally-scanned, runtime-writable, default-enabled root for every user (LEGACY `skills/custom/` is shadow-mounted away; `skills/public/` is `:ro` in the image). They surface as read-only managed integration skills; a same-named custom skill shadows one. The visible name is **stable** (`{name_prefix}-{slug}`, version only in `metadata.version`), so one package per scenario is discoverable and the name never churns; a hit skill gets a `create`/`update`/`no_change` decision, and an update retires the outgoing package to `{base_dir}/auto-skill-backup/{name}/v{n}/`. Writes pass the *same* four gates as `skill_manage`, then retire prompt caches with **no** `user_id`. Details: [AUTO_SKILL.md](../../../../docs/AUTO_SKILL.md). Tests: `tests/test_auto_skill_*.py`; the end-to-end suite stubs only the model and asserts one user's skill is visible **and enabled** to another.
-
-A declared `update` is **verified, not trusted** (`decision.py`): it needs a substantive `update_reasons` entry (`new_tool`, `new_flow`, `answer_format`, `new_dimension`, `correction`, `fallback`), and `new_tool` is dropped unless `find_novel_tools` — the same tool diff rendered into the prompt as evidence — finds a tool absent from both the matched skills and the target package. Data-only reasons (`examples_only`, `data_values`, `wording`) and unknown tokens degrade the decision to `no_change`, so nothing is written. A reconciled `create` (existing name) passes `strict=False`: the create vocabulary carries no reasons, but declared ones are still verified.
-
-Generated bodies are **abstract** (`abstraction.py`): entities the model declares may appear only in `## 示例`, never in `scenario`/`description`/method sections. A leak gets one repair attempt, then deterministic redaction to `ENTITY_PLACEHOLDER` (`【实体】`, longest first, adjacent placeholders collapsed); examples are never redacted. Entities are bounded (2–64 chars, ≤40) so a sloppy list cannot wipe the body. Learned skills are also **matched first**: `lead_agent/prompt.py` partitions the enabled set by `auto_skill.name_prefix` (via `getattr`, so a partial config degrades to no priority block) and renders `<auto_skill_index>` before `<skill_index>` (deferred) or `<auto_skills>` before `<available_skills>` (full metadata), with an explicit "check learned skills, then decide whether another skill is needed" order. Deferred mode resolves their descriptions from the warm enabled-skills cache — a slug-only index cannot match a non-English request — bounded by `describe.py`'s `AUTO_INDEX_MAX_ENTRIES` / `AUTO_INDEX_DESCRIPTION_BUDGET`, HTML-escaped, and the prefix is part of the legacy section's `lru_cache` key.
-
 ## Request-scoped secrets
 
 A skill declares `required-secrets` in its frontmatter. The caller sends the values
@@ -118,4 +106,3 @@ variables for the activation turn only.
   worker.
 - Recovery of one operation reports an unresolved owner barrier as `NEEDS_REPAIR`.
   Only the host-wide sweep skips it to continue with other owners.
-
