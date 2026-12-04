@@ -358,6 +358,7 @@ sandbox:
     DISABLE_CODE_SERVER: "true"
     DISABLE_VNC: "true"
     HYDC_API_KEY: $HYDC_API_KEY
+    CECE_WEEKLY_PEVC_MCP_URL: "http://172.20.28.224:18910/cece-mcp-servers/PEVC/stream"
   network:
     mode: open
 

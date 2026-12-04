@@ -11,6 +11,48 @@ rs.mock("@/components/workspace/artifacts", () => ({
 }));
 afterEach(cleanup);
 
+it("shows the URL and summary of a web search source", () => {
+  const url = "https://example.com/source";
+  const snippet = "A concise summary from the source.";
+  render(
+    <I18nContext.Provider
+      value={{ locale: "en-US", setLocale: () => undefined, t: enUS }}
+    >
+      <MessageGroup
+        messages={[
+          {
+            id: "ai-search",
+            type: "ai",
+            content: "",
+            tool_calls: [
+              {
+                id: "search-call",
+                name: "web_search",
+                args: { query: "test" },
+              },
+            ],
+          },
+          {
+            id: "search-result",
+            type: "tool",
+            name: "web_search",
+            tool_call_id: "search-call",
+            content: JSON.stringify([
+              { title: "Example source", url, snippet },
+            ]),
+          },
+        ]}
+      />
+    </I18nContext.Provider>,
+  );
+
+  expect(
+    screen.getByRole("link", { name: "Example source" }).getAttribute("href"),
+  ).toBe(url);
+  expect(screen.getByText(url)).toBeTruthy();
+  expect(screen.getByText(snippet)).toBeTruthy();
+});
+
 it("updates a memoized reasoning header when only its duration changes", () => {
   const messages: Message[] = [
     {

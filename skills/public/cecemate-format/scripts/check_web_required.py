@@ -5,8 +5,7 @@
 - 页头、页脚各一张 Logo（相对路径或允许的 base64），alt 非空、hash 一致、未隐藏/拉伸；
 - main 的最后一个 section 是 .disclaimer，包含逐字免责短句，页脚不重复；
 
-视觉、交互、外部资源与模板占位符等要求写在 SKILL.md 中，由模型和人工复核，
-脚本不将其作为失败条件。
+周报的 --weekly-header 另校验左上品牌栏、封面渐变和点阵。
 """
 
 from __future__ import annotations
@@ -114,6 +113,22 @@ def validate(page: Path, config_path: Path, *, weekly_header: bool = False) -> l
         header = re.search(r"<header\b[^>]*>(.*?)</header\s*>", source, re.DOTALL)
         if not header or not fragment or header[1].count(fragment) != 1:
             return ["W-LOGO：周报页头必须原样使用固定 PNG 图标与 SVG 字标。"]
+        if not re.search(r'<div class="hero-top">\s*<div class="brand">\s*' + re.escape(fragment), header[1]):
+            return ["W-LOGO：周报标识须位于封面左上品牌栏。"]
+        css = "\n".join(re.findall(r"<style\b[^>]*>(.*?)</style\s*>", source, re.DOTALL))
+        css = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+        for layer in ("hero-bg", "hero-dots"):
+            rule = re.search(r"\." + layer + r"\s*\{([^{}]*)\}", css)
+            if f'<div class="{layer}"></div>' not in header[1] or not rule:
+                return [f"W-COVER：周报封面缺少图层 {layer}。"]
+            style = re.sub(r"\s+", "", rule[1])
+            if layer == "hero-bg":
+                stops = re.findall(r"stop-color=['\"]rgba?\((\d+),(\d+),(\d+)", style)
+                has_blue = any(int(b) > max(int(r), int(g)) for r, g, b in stops)
+                if "<radialGradient" not in style or not has_blue:
+                    return ["W-COVER：封面缺少蓝色渐变。"]
+            elif not re.search(r"background-image:url\([\"']data:image/svg\+xml;base64,[A-Za-z0-9+/=]+[\"']\)", style) or "background-repeat:repeat" not in style:
+                return ["W-COVER：封面缺少可重复的点阵素材。"]
         start = header.start(1) + header[1].index(fragment)
         source = source[:start] + source[start + len(fragment):]
         parser.header_logo = True
@@ -172,7 +187,7 @@ def validate(page: Path, config_path: Path, *, weekly_header: bool = False) -> l
 def main() -> int:
     parser = argparse.ArgumentParser(description="检查 CeCeMate HTML 的 Logo 与免责声明。")
     parser.add_argument("page", type=Path, help="待检查的 HTML 文件")
-    parser.add_argument("--weekly-header", action="store_true", help="检查周报固定页头标识")
+    parser.add_argument("--weekly-header", action="store_true", help="检查周报左上 Logo、蓝色渐变和点阵")
     parser.add_argument(
         "--config",
         type=Path,
@@ -186,7 +201,7 @@ def main() -> int:
         print("HTML 检查未通过：", file=sys.stderr)
         print("\n".join(f"- {issue}" for issue in issues), file=sys.stderr)
         return 1
-    print("HTML Logo 与免责声明检查通过。")
+    print("周报 Logo、蓝色渐变、点阵与免责声明检查通过。" if args.weekly_header else "HTML Logo 与免责声明检查通过。")
     return 0
 
 

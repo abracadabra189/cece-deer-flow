@@ -113,6 +113,50 @@ def test_direct_fetch_resumes_and_imports_short_and_empty_pages(tmp_path, monkey
         collect(directory, {**scope, "region": "上海市"}, call)
 
 
+def test_monitor_command_collects_once_and_resumes_verified_page(tmp_path, monkeypatch, capsys):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    import fetch_financing
+    import render_weekly
+
+    calls = []
+
+    class Session:
+        def __init__(self, endpoint):
+            assert endpoint == "http://pevc.test/stream"
+
+        def __call__(self, args):
+            calls.append(args["page"])
+            return query(rows=[row()] if args["page"] == 1 else [])["result"]
+
+        def close(self):
+            pass
+
+    work = tmp_path / "work"
+    output = tmp_path / "outputs" / "monitor.html"
+    args = ["fetch_financing.py", str(work), "--start-date", SCOPE["start_date"],
+            "--end-date", SCOPE["end_date"], "--round", "天使轮", "--output", str(output)]
+    monkeypatch.setattr(sys, "argv", args)
+    monkeypatch.setenv(fetch_financing.ENDPOINT_ENV, "http://pevc.test/stream")
+    monkeypatch.setattr(fetch_financing, "PevcSession", Session)
+    assert fetch_financing.main() == 0
+    ready = json.loads(capsys.readouterr().out)
+    assert ready["status"] == "ready" and ready["events"] == 1
+    assert ready["path"] == str(output)
+    assert calls == [1, 2]
+    monkeypatch.delenv(fetch_financing.ENDPOINT_ENV)
+    with monkeypatch.context() as resumed:
+        resumed.setattr(render_weekly, "render_page", lambda *args: pytest.fail("duplicate render"))
+        assert fetch_financing.main() == 0
+        assert json.loads(capsys.readouterr().out) == ready
+        resumed.setattr(sys, "argv", [*args, "--region", "江苏省"])
+        assert fetch_financing.main() != 0
+        assert "different scope" in capsys.readouterr().err
+    output.write_text("interrupted", encoding="utf8")
+    assert fetch_financing.main() == 0
+    assert "brand-mark" in output.read_text(encoding="utf8")
+    assert calls == [1, 2]
+
+
 def test_direct_fetch_repeated_page_cannot_complete(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(SCRIPT.parent))
     from fetch_financing import collect

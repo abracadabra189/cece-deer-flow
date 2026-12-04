@@ -2,11 +2,13 @@
 
 使用《早期科技项目融资周报_2026年第47周.html》样式。封面使用原稿蓝色背景、点阵、居中标题和四张指标卡，概述紧随封面。正文沿用原稿的轮次卡、排行榜、分组表格、项目卡、洞察块和波纹页脚。
 
-## 填充模板
+## 渲染与文案输入
 
-1. 从文件读取 assets/visuals/layout.html、common.css 和 header-logo.html。读取 cover.jpg 和 cecemate-format/assets/logo.png，分别编码成 `data:image/jpeg;base64,…` 和 `data:image/png;base64,…`。不要打印这些资源或长数据 URI。
-2. 用封面 URI 填 CSS 的 `{{cover_src}}`，把完整 CSS 填入 `{{common_css}}`。左上角 `{{header_logo}}` 原样填入 header-logo.html 内容，保留参考稿的透明蓝色图标和白色 SVG 字标。页脚 `{{logo_src}}` 使用官方 PNG 原字节。期次、日期、范围和指标填本期值。
-3. 在 `{{report_sections}}` 填入按实际样本生成的章节。正文数据用 HTML 转义，生成明细的代码直接读取统计文件。保留模板内的免责声明，保存为单个离线 HTML，检查没有剩余槽位，再运行 `python3 /mnt/skills/public/cecemate-format/scripts/check_web_required.py <报告路径> --weekly-header`。
+标准看板由分页入口自动调用渲染器。render_weekly.py 统一装配模板和素材，发布前校验左上 Logo、封面蓝色渐变和点阵。完整周报通过 UTF-8 JSON 提供本期核实后的项目与观察，缺项说明待核范围。每条洞察写清现象、解读与线索，checks 依次对应其依据。
+
+```json
+{"projects":[{"company_name":"本期工商全称","financing":"本轮金额、日期、投资方与出让比例","tags":["所属产业","源节点"],"team":"已核实团队及角色","relations":{"股东线":"前三名及持股比例","实控人穿透":"控制比例、直接持股、持股路径","员工持股平台":"核查结果","投资方线":"本轮与历史","任职线":"现任角色","关联企业":"对外投资"},"facts":"已知事实","observation":"观察及边界","peers":[{"name":"可比企业","comparison":"同口径对比"}]}],"signals":["产业、事件与金额依据"],"insights":["现象、解读、线索"],"checks":["已核查事项与待核字段"]}
+```
 
 ## 正文结构
 

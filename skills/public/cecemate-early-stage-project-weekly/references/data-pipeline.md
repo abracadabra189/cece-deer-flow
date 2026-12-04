@@ -1,6 +1,6 @@
 # 固定数据命令
 
-优先用脚本完成取数、落盘和统计。普通执行只需要下列取数和摘要命令。
+标准监测直接执行 SKILL.md 中带 --output 的命令并交付。以下分步命令供完整周报核查和 Gateway 补页使用。
 
 ## 脚本取数
 
@@ -17,6 +17,8 @@ python3 /mnt/skills/public/cecemate-early-stage-project-weekly/scripts/fetch_fin
 ## Gateway 工具路径的来源清单
 
 用write_file保存manifest.json，每批可只包含新页；scope始终与实际查询一致。
+
+从直连分页切换时，把 manifest.json 放在原工作目录。沿用 request.json 中的 scope 和 arguments，将 pages 内连续的成功页以对应 page 和相对路径（如 pages/1.json）列入 queries，直接导入这些文件。Gateway 从第一个缺页继续，无需把已有页内容读进对话。取得终止空页后在同一目录生成 statistics，标准看板重放原 --output 命令即可交付。
 
 ```json
 {

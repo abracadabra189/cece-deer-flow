@@ -7,6 +7,7 @@ from http.client import HTTPConnection, HTTPException, HTTPSConnection
 import io
 import os
 from pathlib import Path
+from subprocess import CalledProcessError
 import sys
 from tempfile import TemporaryDirectory
 from time import monotonic
@@ -262,13 +263,8 @@ def main():
     parser.add_argument("--industry-code")
     parser.add_argument("--industry-type")
     parser.add_argument("--angel-threshold-wan")
+    parser.add_argument("--output", type=Path, help="render and validate the standard HTML dashboard")
     args = parser.parse_args()
-    endpoint = os.environ.get(ENDPOINT_ENV)
-    if not endpoint:
-        print(
-            f"PEVC script endpoint is not configured ({ENDPOINT_ENV})", file=sys.stderr
-        )
-        return 2
     scope = {
         "start_date": args.start_date,
         "end_date": args.end_date,
@@ -287,21 +283,31 @@ def main():
             scope["angel_threshold_wan"] = threshold
         if args.industry_type and not args.industry_code:
             raise ValueError("--industry-type requires --industry-code")
-        deadline = monotonic() + 28
-        session = PevcSession(endpoint)
-        try:
-            with exclusive_directory(args.directory):
-                result = collect(
-                    args.directory,
-                    scope,
-                    session,
-                    should_pause=lambda: monotonic() >= deadline,
-                )
-        finally:
-            session.close()
+        statistics = args.directory / "statistics"
+        with exclusive_directory(args.directory):
+            if args.output and statistics.exists():
+                stored_scope = report_data.read(statistics / "raw/input.json")["scope"]
+                if {k: v for k, v in stored_scope.items() if v is not None} != scope:
+                    raise ValueError("different scope requires a different directory")
+                result = {"status": "complete"}
+            else:
+                endpoint = os.environ.get(ENDPOINT_ENV)
+                if not endpoint:
+                    print(f"PEVC script endpoint is not configured ({ENDPOINT_ENV})", file=sys.stderr)
+                    return 2
+                deadline = monotonic() + 28
+                session = PevcSession(endpoint)
+                try:
+                    result = collect(args.directory, scope, session, should_pause=lambda: monotonic() >= deadline)
+                finally:
+                    session.close()
+            if args.output and result["status"] == "complete":
+                from render_weekly import render
+
+                result = render(statistics, args.output)
         print(report_data.dumps(result))
         return 0
-    except (ValueError, TypeError, KeyError, OSError, InvalidOperation) as exc:
+    except (ValueError, TypeError, KeyError, OSError, InvalidOperation, CalledProcessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

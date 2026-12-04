@@ -471,14 +471,14 @@ describe("MessageGroup", () => {
     expect(html).not.toContain("Check how processing groups convert messages.");
   });
 
-  it("keeps a sandbox step label but never exposes its command", () => {
+  it("shows the sandbox step label and Bash command", () => {
     const html = renderToolCall("bash", {
-      description: "Inspect the workspace configuration",
-      command: "cat /mnt/user-data/workspace/.env",
+      description: "Check the sandbox",
+      command: "pwd",
     });
 
-    expect(html).toContain("Inspect the workspace configuration");
-    expect(html).not.toContain("cat /mnt/user-data/workspace/.env");
+    expect(html).toContain("Check the sandbox");
+    expect(html).toContain("<code>pwd</code>");
   });
 
   it("defers browser screenshot previews while the thread is loading", () => {

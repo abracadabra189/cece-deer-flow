@@ -136,6 +136,69 @@ def read(output, name):
     return json.loads((output / name).read_text(encoding="utf-8"))
 
 
+@pytest.mark.parametrize("rows", [[], [event(company_name="<测试公司>")]])
+def test_dashboard_cli_returns_small_receipt_and_validated_html(tmp_path, rows):
+    result, stats, _ = run_cli(tmp_path, rows)
+    assert result.returncode == 0, result.stderr
+    page = tmp_path / "weekly.html"
+    command = [sys.executable, str(SCRIPT.with_name("render_weekly.py")), str(stats), str(page)]
+    result = subprocess.run(command, capture_output=True, encoding="utf8")
+    assert result.returncode == 0, result.stderr
+    assert len(result.stdout) < 1024
+    receipt = json.loads(result.stdout)
+    assert receipt["events"] == len(rows)
+    html = page.read_text(encoding="utf8")
+    assert "brand-mark" in html and "brand-word" in html and "{{" not in html
+    assert "&lt;测试公司&gt;" in html if rows else "本期无符合口径的记录" in html
+    (stats / "progress.json").write_text('{"status":"pending"}', encoding="utf8")
+    failed = subprocess.run(command, capture_output=True, encoding="utf8")
+    assert failed.returncode != 0
+    assert page.read_text(encoding="utf8") == html
+
+
+def test_weekly_checker_rejects_missing_header_brand_layers(tmp_path):
+    result, stats, _ = run_cli(tmp_path, [])
+    assert result.returncode == 0, result.stderr
+    page = tmp_path / "weekly.html"
+    subprocess.run([sys.executable, str(SCRIPT.with_name("render_weekly.py")), str(stats), str(page)], check=True)
+    source = page.read_text(encoding="utf8")
+    checker = SCRIPT.parents[2] / "cecemate-format/scripts/check_web_required.py"
+    for missing, issue in [
+        ('class="brand-mark"', "W-LOGO"), ('class="brand-word"', "W-LOGO"),
+        ('class="hero-dots"', "W-COVER"), ('.hero-dots{', "W-COVER"),
+        ('class="hero-bg"', "W-COVER"), ('<radialGradient', "W-COVER"),
+    ]:
+        assert missing in source
+        page.write_text(source.replace(missing, "removed"), encoding="utf8")
+        result = subprocess.run([sys.executable, str(checker), str(page), "--weekly-header"],
+                                capture_output=True, encoding="utf8")
+        assert result.returncode != 0 and issue in result.stderr
+
+
+def test_full_weekly_uses_verified_editorial_after_standard_dashboard(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    from render_weekly import render
+
+    result, stats, _ = run_cli(tmp_path, [event()])
+    assert result.returncode == 0, result.stderr
+    page = tmp_path / "weekly.html"
+    render(stats, page)
+    editorial = tmp_path / "editorial.json"
+    project = {
+        "company_name": "测试公司", "financing": "本轮融资", "tags": ["芯片"], "team": "待核",
+        "relations": {"股东线": "核查用例"}, "facts": "融资已核实", "observation": "资料有限",
+        "peers": [],
+    }
+    notes = {"projects": [project], "signals": [], "insights": [], "checks": ["资料范围"]}
+    editorial.write_text(json.dumps(notes), encoding="utf8")
+    assert render(stats, page, editorial)["status"] == "ready"
+    assert "核查用例" in page.read_text(encoding="utf8")
+    notes["projects"][0]["company_name"] = "范围外主体"
+    editorial.write_text(json.dumps(notes), encoding="utf8")
+    with pytest.raises(ValueError, match="重点项目"):
+        render(stats, page, editorial)
+
+
 @pytest.mark.parametrize("marker", [None, False, "true", 1])
 def test_requires_explicit_pagination_completion(tmp_path, marker):
     result, output, _ = run_cli(tmp_path, [event()], {"pagination_complete": marker})
