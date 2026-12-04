@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import contextmanager, redirect_stdout
+from decimal import Decimal, InvalidOperation
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 import io
 import os
@@ -260,6 +261,7 @@ def main():
     parser.add_argument("--region")
     parser.add_argument("--industry-code")
     parser.add_argument("--industry-type")
+    parser.add_argument("--angel-threshold-wan")
     args = parser.parse_args()
     endpoint = os.environ.get(ENDPOINT_ENV)
     if not endpoint:
@@ -278,6 +280,11 @@ def main():
         },
     }
     try:
+        if args.angel_threshold_wan is not None:
+            threshold = Decimal(args.angel_threshold_wan)
+            if not threshold.is_finite() or threshold <= 0:
+                raise ValueError("--angel-threshold-wan must be positive and finite")
+            scope["angel_threshold_wan"] = threshold
         if args.industry_type and not args.industry_code:
             raise ValueError("--industry-type requires --industry-code")
         deadline = monotonic() + 28
@@ -294,7 +301,7 @@ def main():
             session.close()
         print(report_data.dumps(result))
         return 0
-    except (ValueError, TypeError, KeyError, OSError) as exc:
+    except (ValueError, TypeError, KeyError, OSError, InvalidOperation) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

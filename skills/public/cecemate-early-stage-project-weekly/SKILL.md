@@ -1,42 +1,28 @@
 ---
 name: cecemate-early-stage-project-weekly
 catalog_category: business_scenario
+display_name: 早期科技项目投资周报
+display_description: 监测国内早期科技融资，核查重点公司及股权关系，输出品牌 HTML 周报
+icon_path: /images/skills/early-stage-project-weekly.svg
 reference_cases:
   - title: 早期科技项目融资周报
     preview_image_path: /images/skills/early-stage-project-weekly-case.png
     artifact_name: 早期科技项目融资周报.html
-starter_prompt: 跟踪[全国][科技赛道]的早期项目融资，重点关注：①本周融资事件；②简述重点融资项目；③热点赛道信号；HTML一页纸形态输出
+starter_prompt: 生成上一完整自然周的全国早期科技项目融资周报，含融资速览、重点项目、赛道信号和核心洞察，交付单个 HTML。
 starter_references: []
-display_description: 监测全国科技领域早期项目,追踪早期融资与热点信号,汇总国内融资动态
 example_queries:
-  - "帮我生成一份一级市场早期项目融资看板"
-  - "本周科技赛道天使轮融资监测"
+  - "生成上周早期科技项目融资周报"
+  - "本周半导体天使轮融资监测"
   - "帮我做个近一个月早期项目融资盘点"
-icon_path: /images/skills/early-stage-project-weekly.svg
-display_name: 早期科技项目投资周报
-description: 当用户需要生成天使轮、Pre-A、A 或 A+ 轮融资的早期科技项目投资周报、早期融资盘点或一级市场早期项目监测报告时使用。
+description: 当用户要求早期科技项目投资周报、天使轮周报、早期融资盘点或一级市场早期项目监测时使用。
 ---
 
-# 早期融资简报
+# 早期科技项目融资周报
 
-用CeCe MCP整理本期早期融资事件，生成一份简洁HTML，包含融资概况、事件表、重点项目、赛道信号和核心洞察。只做融资监测，不做尽调。
+以 CeCe MCP 为唯一取数来源，用统一统计生成融资看板，再核查重点项目的工商、股权、团队、融资历史和可比企业。交付一个可离线打开和 A4 打印的 HTML。报告用于事实与线索跟踪，观点须有证据支持。
 
-## 默认范围
-
-全国，天使/Pre-A/A/A+；未指定时间取上一完整自然周，“本周”取本周一至截至日，“近一个月”取向前一个日历月至截至日。用户指定优先，种子轮只按明确要求纳入。有默认值直接执行，不先追问。
-
-## 最短执行路径
-
-1. 按references/data-pipeline.md运行fetch_financing.py，传实际日期与轮次，脚本翻页、保存原始响应并统计。指定产业或区域且缺标识时才用entity_resolve解析。脚本返回pending就原命令续跑；只有未配置直连（退出码2）才用references/mcp-playbook.md的工具路径。
-2. 取数完成后用report_data.py view读一次最终摘要，直接使用其中的排名、地区分布、重点项目候选、赛道信号和洞察指标。生成页面明细时直接读statistics/events.json，不打印整表或回读原始页。
-3. 按report-spec.md写最多5家重点项目、3条赛道信号和2条核心洞察。信号陈述本期事实，洞察按“数据依据 → 判断 → 适用边界”成稿，每个判断都须由所列数字支持。只用已有结果，样本不足就少写。缺字段标未披露，不补查企业工商、股权、人物、历史融资、同行或基金/LP，不另写统计脚本。
-4. 按references/report-spec.md组织短报，使用references/visual-style.md定义的唯一新版样式，生成一个资源内嵌的HTML到/mnt/user-data/outputs/。使用模板文件填槽一次成稿。
-5. 最后只确认：分页已完整、页面数字引用同一统计、HTML可交付。品牌校验正常只运行一次；有明确错误时局部修正并复查。用present_files交付，回复文件和一句数据口径。
-
-## 底线
-
-只用CeCe MCP，不用HYDC或公网补数。原始产业标签不按简介改写，未知金额不填0或估计，低于5万元待核由现有脚本排除，去重和金额计算交给脚本。观点只来自本期数据，不谈控制权、团队、老股东加注、首次投资、估值或历史趋势等需要额外调查的结论。
-
-零事件直接交付零样本简报，不扩大日期/轮次，不深查原因；主分页失败不冒充零事件或完整报告。恢复只使用已有原始文件和统计，不重新取成功数据。预算告警时停止额外加工，保存现状并如实说明完成范围。Skill不改变Gateway、steps或token预算。
-
-新版样式仅属于本Skill，品牌资源和必要免责声明沿用cecemate-format。内部资料保存在/mnt/user-data/workspace/<报告名>/，不再手工维护项目维度核验、freeze或多套检查清单。详细数据规则仅在脚本报告具体异常时查阅data-contract.md。
+1. 集中确认尚未明确的周期、地区、产业、轮次、大小天使分界、重点项目数。默认北京时间上一个完整自然周、全国、全部产业、天使/Pre-A/A/A+、10000 万元、5 家（允许 5–10 家）。用户要求按默认直接生成时直接执行。种子轮仅按明确要求单列。“本周”取本周一至用户指定截至日或今天，“近一个月”取向前一个日历月至截至日。自然周期次用 `date.isocalendar()`，非单一自然周显示实际监测区间。
+2. 按 [取数与统计](references/data-pipeline.md) 取完融资分页。成功空页终止，业务错误、缺页或字段漂移阻断成稿。主数据完整后，按 [字段与口径](references/data-contract.md) 从同一统计结果取总数、披露金额、分组和排名。
+3. 按 [MCP 核验路径](references/mcp-playbook.md) 选择并核查重点项目。保留原始响应和字段出处。核实不全时优先考虑证据更完整的候选，并在实际保留的卡片标注缺项。只展示能核实且可用于本报告的字段。禁止以人名猜编号、以法人代实控人、以持股比例代控制比例。
+4. 按 [成稿规则](references/report-spec.md) 输出内容提要、融资速览、重点关注项目、本周赛道信号、本周核心洞察和页尾口径。主库确认零事件时保留相同结构与品牌，正文用本期无样本状态。信号和洞察条数服从证据。
+5. 按 [第 47 周视觉模板](references/visual-style.md) 套用资源。**左上角必须完整显示参考稿的蓝色图标和白色字标。** 按 [交付检查](references/quality-checklist.md) 运行品牌校验并检查实际渲染。把 HTML 写到 `/mnt/user-data/outputs/`，用 `present_files` 交付。回复汇报纳入事件数、披露金额合计、覆盖产业数、重点项目数、剔除的非早期轮次和占位投资方计数及本期证据缺口。原始查询和核验资料留在工作目录。

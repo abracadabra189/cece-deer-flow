@@ -117,7 +117,7 @@ def display_amount(value):
     return f"{decimal_text(value)} 万元"
 
 
-def normalize(row, index):
+def normalize(row, index, angel_threshold):
     if not isinstance(row, dict):
         raise ValueError("event must be an object")
     missing = [key for key in CORE if key not in row]
@@ -166,6 +166,7 @@ def normalize(row, index):
             "province",
             "prefecture",
             "district",
+            "reported_controller",
             "source_note",
             "event_id",
             "evidence_level",
@@ -184,7 +185,11 @@ def normalize(row, index):
         round_key=round_key,
         amount_review_required=money is not None and money < 5,
         angel_size=(
-            "undisclosed" if money is None else "large" if money >= 10000 else "small"
+            "undisclosed"
+            if money is None
+            else "large"
+            if money >= angel_threshold
+            else "small"
         )
         if round_key == "天使"
         else None,
@@ -193,13 +198,13 @@ def normalize(row, index):
     return result, removed
 
 
-def compute(rows, start, end, rounds):
+def compute(rows, start, end, rounds, angel_threshold):
     events, excluded, invalid = [], [], []
     seen_ids, seen_fallback = set(), set()
     placeholder_count = 0
     for index, raw in enumerate(rows):
         try:
-            row, removed = normalize(raw, index)
+            row, removed = normalize(raw, index, angel_threshold)
         except (ValueError, InvalidOperation) as exc:
             excluded.append(
                 dict(
@@ -324,7 +329,7 @@ def sector_signals(events):
         *nodes[:2],
         {
             "kind": "large_angel",
-            "name": "亿元级天使轮",
+            "name": "大天使轮",
             "event_count": len(large_angels),
             "disclosed_count": len(large_angels),
             "amount_wan": amount_wan,
@@ -513,6 +518,12 @@ def main(argv=None):
             raise ValueError("pagination_complete must be explicitly true")
         if payload.get("amount_unit") != "万元":
             raise ValueError("amount_unit must be explicitly 万元")
+        scope = payload.get("scope", {})
+        if not isinstance(scope, dict):
+            raise ValueError("scope must be an object")
+        angel_threshold = amount(scope.get("angel_threshold_wan", 10000))
+        if angel_threshold is None:
+            raise ValueError("angel_threshold_wan must be positive")
         rows = payload.get("events")
         if not isinstance(rows, list):
             raise ValueError("events must be a list")
@@ -560,7 +571,9 @@ def main(argv=None):
         )
         with localcontext() as context:
             context.prec = 320 + len(str(len(rows)))
-            events, excluded, invalid, removed = compute(rows, start, end, rounds)
+            events, excluded, invalid, removed = compute(
+                rows, start, end, rounds, angel_threshold
+            )
             write_json(output / "excluded.json", excluded)
             if invalid:
                 raise ValueError("; ".join(invalid))
@@ -573,6 +586,7 @@ def main(argv=None):
                 rounds,
                 set(rounds) != set(DEFAULT_ROUNDS),
             )
+            summary["angel_threshold_wan"] = angel_threshold
             for key in ("top_projects", "featured_projects"):
                 for index, project in enumerate(rankings[key]):
                     profile = rows[project["input_index"]].get("company_profile")

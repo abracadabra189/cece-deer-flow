@@ -89,6 +89,22 @@ def test_report_material_has_distinct_candidates_and_both_signal_types(tmp_path)
     assert summary["insight_metrics"]["top_three_disclosed_amount_wan"] == "130000"
 
 
+def test_custom_angel_threshold_preserves_disclosure_and_controller_evidence(tmp_path):
+    rows = [
+        event(company_name="甲", amount_wan=2000, reported_controller="待核姓名"),
+        event(company_name="乙", amount_wan=1999),
+        event(company_name="丙", amount_wan=None),
+    ]
+    result, output, _ = run_cli(
+        tmp_path, rows, meta={"scope": {"angel_threshold_wan": 2000}}
+    )
+    assert result.returncode == 0, result.stderr
+    summary = read(output, "summary.json")
+    assert summary["angel_threshold_wan"] == "2000"
+    assert summary["angel_counts"] == {"large": 1, "small": 1, "undisclosed": 1}
+    assert read(output, "events.json")[0]["reported_controller"] == "待核姓名"
+
+
 def run_cli(tmp_path, rows, meta=None, args=()):
     payload = {"pagination_complete": True, "amount_unit": "万元", "events": rows}
     if meta:

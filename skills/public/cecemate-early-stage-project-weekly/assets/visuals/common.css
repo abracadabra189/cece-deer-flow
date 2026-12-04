@@ -169,8 +169,9 @@ h2.sec-title{
 .wk thead th:nth-child(3){width:93px}
 .wk thead th:nth-child(4){width:89px}
 .wk thead th:nth-child(5){width:111px}
-.wk thead th:nth-child(6){width:175px}
-.wk thead th:nth-child(7){width:142px}
+.wk thead th:nth-child(6){width:69px}
+.wk thead th:nth-child(7){width:132px}
+.wk thead th:nth-child(8){width:116px}
 
 /* ---------------- project ---------------- */
 .company{border:1px solid #dbe9f8;border-radius:8px;padding:16px;background:#fff}
@@ -268,9 +269,17 @@ h2.sec-title{
   .kpi{height:auto;min-height:118px;gap:12px}
   .k-label{white-space:normal}
 }
+@page{size:A4;margin:10mm}
 @media print{
-  .report{box-shadow:none}
+  body{background:#fff;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  .report{width:100%;box-shadow:none;overflow:visible}
+  .sec{padding-inline:16px}
   .tbl-wrap{overflow:visible}
   .tbl.wk{min-width:0}
+  .tbl thead th:nth-child(n){width:auto;white-space:normal}
+  .tbl th,.tbl td,.wk thead th,.wk tbody td{padding-inline:6px}
   thead{display:table-header-group}
+  tr{break-inside:avoid}
+  .hero,.g-head,.block-h,.insight-h{break-inside:avoid}
+  .g-head,.block-h,.insight-h,h2.sec-title{break-after:avoid}
 }
