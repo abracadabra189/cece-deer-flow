@@ -129,7 +129,7 @@ def event_tables(events):
                 )
             )
         groups.append(
-            f'<div class="group"><div class="g-head"><b>{h(chain)}</b></div>'
+            f'<div class="group"><div class="g-head"><span class="g-ic" aria-hidden="true">●</span><b>{h(chain)}</b></div>'
             + table(
                 "wk",
                 [
@@ -427,29 +427,30 @@ def render_page(statistics, output, editorial):
 
 
 def project_card(p, event):
-    return (
-        f'<article class="company"><h3>{h(p["company_name"])}</h3><h4>融资信息</h4>{paragraphs([p["financing"]])}'
-        + "<h4>产业标签</h4>"
-        + "".join(f'<span class="tag">{h(t)}</span>' for t in (event["industry_chain"], event["industry_node"] or "待核"))
-        + '<p class="co-intro">标签口径：所属产业及依据本期证据选取的信源节点。</p>'
-        + "<h4>实控人与核心团队</h4>"
-        + paragraphs([p["team"]])
-        + "<h4>关系网络表</h4>"
-        + table(
-            "kv2",
-            ["关系", "核查结果"],
-            [(key, p["relations"].get(key)) for key in RELATIONS],
-        )
-        + "<h4>投资理由</h4>"
-        + paragraphs(["事实：" + p["facts"], "观察：" + p["observation"]])
-        + "<h4>同业对比</h4>"
-        + table(
-            "cmp",
-            ["公司", "对比依据"],
-            [(r["name"], r["comparison"]) for r in p["peers"]],
-        )
-        + (paragraphs([p["peer_gap"]]) if p.get("peer_gap") else "") + "</article>"
-    )
+    def heading(number, title):
+        return f'<div class="block-h"><span class="bn">{number:02}</span><h3>{title}</h3></div>'
+
+    fields = (("融资轮次", event["finance_round"]), ("融资日期", event["event_date"]),
+              ("本轮金额", event["amount_display"]), ("投资方", investors(event)))
+    cells = "".join(f'<span class="cell"><span class="k">{label}</span><span class="v">{h(value)}</span></span>'
+                    for label, value in fields)
+    return "".join((
+        '<article class="company"><div class="co-head">',
+        f'<h3>{h(p["company_name"])}</h3><span class="co-amount">{h(event["amount_display"])}</span></div>',
+        heading(1, "融资信息"), f'<div class="panel fin"><div class="row">{cells}</div>',
+        paragraphs([p["financing"]]), "</div>",
+        heading(2, "产业标签"), '<div class="panel tags">',
+        "".join(f'<span class="tag">{h(t)}</span>' for t in (event["industry_chain"], event["industry_node"] or "待核")),
+        '</div>', heading(3, "实控人与核心团队"), '<div class="panel">',
+        paragraphs([p["team"]]), "</div>", heading(4, "关系网络表"),
+        table("kv2", ["关系", "核查结果"], [(key, p["relations"].get(key)) for key in RELATIONS]),
+        heading(5, "同业对比"),
+        table("cmp", ["公司", "对比依据"], [(r["name"], r["comparison"]) for r in p["peers"]]),
+        paragraphs([p["peer_gap"]]) if p.get("peer_gap") else "",
+        '<div class="reason"><h4>投资理由</h4>',
+        paragraphs(["事实：" + p["facts"], "观察：" + p["observation"]]), "</div></article>",
+    ))
+
 
 
 if __name__ == "__main__":

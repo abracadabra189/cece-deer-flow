@@ -257,6 +257,9 @@ h2.sec-title{
 .tbl.wk{min-width:620px}
 .tbl th,.tbl td,.company,.insight{overflow-wrap:anywhere}
 .company+.company{margin-top:12px}
+.company .tags{height:auto;min-height:38px;align-items:center;flex-wrap:wrap}
+.company .panel>p{margin:8px 14px;font-size:13px;line-height:1.65}
+.company .cmp thead th:nth-child(2):last-child{width:auto}
 .co-head{flex-wrap:wrap}
 .insight-h h3{min-width:0}
 .weekly-sec .tbl-wrap+.group{margin-top:16px}
