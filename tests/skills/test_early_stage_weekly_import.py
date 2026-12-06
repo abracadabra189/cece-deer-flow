@@ -72,6 +72,28 @@ def view(directory, module):
     return json.loads(result.stdout)
 
 
+def test_enterprise_evidence_cache_reuses_empty_and_limits_retries(tmp_path):
+    result, data = load(tmp_path, [query(rows=[row()]), query(page=2)])
+    assert result.returncode == 0, result.stderr
+    path = tmp_path / "requests.json"
+    common = {"tool": "enterprise_get_enterprise_shareholders", "arguments": {"company_name": "测试公司"}}
+    def check(*items):
+        path.write_text(json.dumps(items), encoding="utf8")
+        result = cli("evidence", data, path)
+        assert result.returncode == 0, result.stderr
+        return json.loads(result.stdout)
+    assert [r["status"] for r in check(common, common)] == ["missing"]
+    assert check({**common, "result": {"状态码": "查询无数据", "数据": None}})[0]["status"] == "empty"
+    assert check({**common, "failure": "ignored duplicate"})[0]["status"] == "empty"
+    other = {**common, "arguments": {"company_name": "测试公司", "page": 2}}
+    for attempt, state in [(1, "retry"), (1, "retry"), (2, "retry"), (3, "failed"), (3, "failed")]:
+        assert check({**other, "attempt": attempt, "failure": "timeout"})[0]["status"] == state
+    stored = json.loads((data / "queries.json").read_text(encoding="utf8"))["queries"]
+    assert [q["attempt"] for q in stored if q["tool"] == common["tool"]] == [1, 3]
+    summary = cli("view", data, "--module", "project_evidence", "--company", "测试公司")
+    assert json.loads(summary.stdout)["total"] == 2
+
+
 def test_direct_fetch_resumes_and_imports_short_and_empty_pages(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(SCRIPT.parent))
     from fetch_financing import collect

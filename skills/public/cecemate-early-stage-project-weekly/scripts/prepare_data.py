@@ -202,7 +202,7 @@ def normalize(row, index, angel_threshold):
         city=row.get("city") or "未公开",
         source_note=row.get("source_note") or "",
         industry_chain=(
-            row.get("industry_chain") or classify(node or row["industry_node"] or "")
+            row.get("industry_chain") or classify(node or "")
         ),
         amount_wan=money,
         amount_display=display_amount(money),

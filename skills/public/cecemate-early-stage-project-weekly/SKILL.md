@@ -37,8 +37,8 @@ python3 /mnt/skills/public/cecemate-early-stage-project-weekly/scripts/fetch_fin
 
 ## 标准看板及完整周报的入选企业
 
-同一分页命令省略 `--output` 获取统计。按 [核验路径](references/mcp-playbook.md) 和 [成稿口径](references/report-spec.md)，用 report_data.py view 的有界摘要选择候选，默认最多选 5 家，优先选择符合入选条件且有证据的企业，样本不足按实际数量。只核查入选企业。详情保存到工作目录，同一主体和字段复用已存证据。分别核实控制比例、直接持股和持股路径，资料缺口标明待核。
+同一分页命令省略 `--output`。完成后读取回执指向的 `brief.json`，使用其中已记录入选理由的企业名单（默认最多 5 家，用户明确指定数量时传 `--project-limit N`，上限 10）。只审阅清单中的歧义节点，凭证据选择一个原始标签，其余由程序标待核。企业核验先运行 `report_data.py evidence <工作目录>/data <工作目录>/statistics/requests.json`，仅对 missing/retry 调用 Gateway MCP；将每批真实响应路径或失败回填到同一命令，再读取企业证据摘要。命令与批次格式见[取数说明](references/data-pipeline.md)。分别核实控制比例、直接持股和持股路径，资料缺口标明待核。
 
 每家写全六块：融资信息（含日期、投资方和出让比例）、产业标签（所属产业和一个有证据支持的原始节点，无法判定写“待核”）、实控人与核心团队、固定六行关系网络、150–250 字投资理由（事实与观察分开）、2–4 家同业对比。缺少可靠可比企业时说明已核验范围，不凑数。
 
-金额异常、单一节点集中度由程序计算。根据已核实的股权出让或连续融资证据补充信号。核心洞察以 3–5 条为目标，分别说明事实、判断及局限，小样本按实际证据撰写。按 [文案输入格式](references/visual-style.md) 写一份 editorial.json，运行 `python3 /mnt/skills/public/cecemate-early-stage-project-weekly/scripts/render_weekly.py <工作目录>/statistics <输出HTML路径> --editorial <文案路径>`。程序执行 [交付检查](references/quality-checklist.md) 中的品牌校验，返回 ready 即交付。续作时仅补未完成的核查，已有文案和统计可直接用相同渲染命令恢复。大/小天使默认分界 10000 万元，其他口径见 [字段与口径](references/data-contract.md)。
+复制回执中的 `editorial.template.json` 为工作目录的 `editorial.json`，用核实的事实填写六块及 3–5 条洞察。正文用 `{{metric:disclosed}}` 引用披露口径的合计、均值和中位数，剔除头部用 `{{metric:after_top1}}` 或 `{{metric:after_top3}}`；日期、覆盖数与节点用 period、coverage、nodes 引用。缺口写入 peer_gap 或 project_gap。金额异常、单一节点集中度由程序计算。运行 `python3 /mnt/skills/public/cecemate-early-stage-project-weekly/scripts/render_weekly.py <工作目录>/statistics <输出HTML路径> --editorial <文案路径>`。程序检查文案并执行品牌校验，返回 ready 即交付。核查和成稿口径见[核验路径](references/mcp-playbook.md)和[成稿口径](references/report-spec.md)。

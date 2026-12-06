@@ -509,6 +509,9 @@ def import_results(directory, manifest, base):
             q["extracted"] = f"evidence/{query_id}.{attempt}.data.json"
             write(directory / q["extracted"], data)
             q["status"] = "complete"
+            q["empty"] = data in ([], {}) or (
+                isinstance(data, dict) and (data.get("总数") == 0 or data.get("列表") == [])
+            )
         except (ValueError, TypeError, KeyError, OSError) as exc:
             q["issue"] = str(exc)
         q["attempts"].append(
@@ -587,15 +590,14 @@ def statistics_view(args):
     if source.get("scope") != journal["scope"]:
         raise ValueError("statistics scope does not match imported query scope")
     if args.module == "node_review":
-        from prepare_data import industry_candidates, select_industry_node
+        from weekly_brief import node_review
 
-        items = []
-        for event in read(directory / "events.json"):
-            raw = source["events"][event["input_index"]]
-            if select_industry_node(raw) or (args.company and raw["company_name"] != args.company):
-                continue
-            items.append({"input_index": event["input_index"], "company_name": raw["company_name"],
-                          "candidates": industry_candidates(raw), "profile": (raw.get("company_profile") or "")[:300]})
+        rankings = read(directory / "rankings.json")
+        brief = directory / "brief.json"
+        projects = read(brief)["projects"] if brief.is_file() else rankings["featured_projects"]
+        items = node_review(read(directory / "events.json"), source["events"], projects)
+        if args.company:
+            items = [item for item in items if item["company_name"] == args.company]
         return {"total": len(items), "items": items[args.offset:args.offset + args.limit]}
     if args.module == "summary":
         summary = read(directory / "summary.json")
@@ -672,6 +674,28 @@ def statistics_view(args):
 
 
 def view(args):
+    if args.module == "project_evidence":
+        if not args.company:
+            raise ValueError("项目证据摘要需要 --company 工商全称")
+        journal = read(args.directory / "queries.json")
+        items = []
+        for q in journal["queries"]:
+            if q["arguments"].get("company_name") != args.company:
+                continue
+            item = {"tool": q["tool"], "arguments": q["arguments"], "status": q["status"]}
+            if q.get("extracted"):
+                data = read(args.directory / q["extracted"])
+                item["evidence"] = q["extracted"]
+                if isinstance(data, dict) and isinstance(data.get("列表"), list):
+                    item["count"] = len(data["列表"])
+                    data = data["列表"][:3]
+                # A text excerpt is for orientation; the artifact retains full fields and precision.
+                excerpt = dumps(data)
+                item["excerpt"] = excerpt[:700] + ("…" if len(excerpt) > 700 else "")
+            if q.get("issue"):
+                item["issue"] = q["issue"]
+            items.append(item)
+        return {"company_name": args.company, "total": len(items), "items": items[args.offset:args.offset + args.limit]}
     if args.statistics_dir:
         if args.evidence:
             raise ValueError("choose statistics view or evidence view")
@@ -771,6 +795,80 @@ def prepare(directory, output):
         return module.main([str(source), "--output-dir", str(output)])
 
 
+def create_brief(statistics, limit):
+    from weekly_brief import editorial_skeleton, metric_facts, node_review, project_candidates
+
+    summary = read(statistics / "summary.json")
+    events = read(statistics / "events.json")
+    raw = read(statistics / "raw/input.json")
+    if read(statistics / "progress.json")["status"] != "complete" or len(events) != summary["event_count"]:
+        raise ValueError("融资统计尚未完成")
+    projects = project_candidates(events, read(statistics / "rankings.json"), raw["events"],
+                                  Decimal(summary.get("angel_threshold_wan", 10000)), limit)
+    brief = {
+        "projects": projects, "project_limit": limit, "scope": raw.get("scope"),
+        "node_review": node_review(events, raw["events"], projects),
+        "metrics": metric_facts(events, summary),
+    }
+    template = statistics / "editorial.template.json"
+    write(template, editorial_skeleton(projects))
+    requests = []
+    for project in projects:
+        for tool, options in (
+            ("enterprise_get_enterprise_basic", {}),
+            ("enterprise_get_company_graphy", {"depth": 3}),
+            ("enterprise_get_enterprise_controller_beneficial", {}),
+            ("enterprise_get_enterprise_shareholders", {}),
+            ("enterprise_get_enterprise_management", {}),
+            ("enterprise_get_enterprise_financing_detail", {"types": ["创投融资"], "page": 1}),
+            ("pevc_get_query_competitive_Finance", {"page_size": 4}),
+        ):
+            requests.append({"tool": tool, "arguments": {"company_name": project["company_name"], **options}})
+    write(statistics / "requests.json", requests)
+    write(statistics / "brief.json", brief)
+    return {"brief": str(statistics / "brief.json"), "editorial_template": str(template),
+            "evidence_requests": str(statistics / "requests.json"),
+            "projects": len(projects), "node_reviews": len(brief["node_review"])}
+
+
+def evidence_plan(directory, requests, batch_path):
+    """Use the import journal as the cache for planned Gateway MCP calls."""
+    journal = read(directory / "queries.json")
+    if not isinstance(requests, list):
+        raise ValueError("evidence 请求须为含 tool 和 arguments 的数组")
+    existing = {q["id"]: q for q in journal["queries"]}
+    planned, records, seen = [], [], set()
+    for item in requests:
+        tool, args = item["tool"], item["arguments"]
+        if kind(tool) == "financing" or not isinstance(args, dict):
+            raise ValueError("evidence 仅用于企业核验，请传真实工具参数")
+        key = sha([journal["scope"], tool, args])
+        if key in seen:
+            continue
+        seen.add(key)
+        cached = existing.get(key, {})
+        next_attempt = cached.get("attempt", 0) + 1
+        if cached.get("status") == "complete":
+            records.append({"tool": tool, "arguments": args, "evidence": cached["extracted"],
+                            "status": "empty" if cached.get("empty") else "cached"})
+        elif cached.get("attempt", 0) >= 3:
+            records.append({"tool": tool, "arguments": args, "status": "failed", "issue": cached["issue"]})
+        elif any(k in item for k in ("source", "result", "failure")) and item.get("attempt", 1) == next_attempt:
+            planned.append(item)
+        else:
+            if item.get("attempt", 1) > next_attempt:
+                raise ValueError("evidence 批次的 attempt 超前，请复用本次查询清单")
+            record = {"tool": tool, "arguments": args, "attempt": next_attempt,
+                      "status": "retry" if cached else "missing"}
+            if cached:
+                record["issue"] = cached["issue"]
+            records.append(record)
+    if planned:
+        import_results(directory, {"scope": journal["scope"], "queries": planned}, batch_path.parent)
+        return evidence_plan(directory, [{"tool": i["tool"], "arguments": i["arguments"]} for i in requests], batch_path)
+    return records
+
+
 def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -786,7 +884,7 @@ def main(argv=None):
         "view", help="bounded previews or local JSON Pointer evidence"
     )
     vi.add_argument("directory", type=Path)
-    vi.add_argument("--module", choices=(*MODULES, "node_review"), default="summary")
+    vi.add_argument("--module", choices=(*MODULES, "node_review", "project_evidence"), default="summary")
     vi.add_argument("--company")
     vi.add_argument("--offset", type=int, default=0)
     vi.add_argument("--limit", type=int, default=10)
@@ -798,14 +896,26 @@ def main(argv=None):
     )
     prep.add_argument("directory", type=Path)
     prep.add_argument("--output-dir", required=True, type=Path)
+    brief = commands.add_parser("brief", help="generate a shortlist, bounded node review and editorial template")
+    brief.add_argument("directory", type=Path, help="completed statistics directory")
+    brief.add_argument("--project-limit", type=int, default=5)
+    evidence = commands.add_parser("evidence", help="check or record a batch against the report's MCP evidence cache")
+    evidence.add_argument("directory", type=Path, help="imported data directory")
+    evidence.add_argument("batch", type=Path)
     args = parser.parse_args(argv)
     try:
-        if args.command == "import":
-            result = import_results(
-                args.directory, read(args.manifest), args.manifest.resolve().parent
-            )
+        if args.command in ("brief", "evidence", "import"):
+            from fetch_financing import exclusive_directory
+
+            with exclusive_directory(args.directory):
+                if args.command == "brief":
+                    result = create_brief(args.directory, args.project_limit)
+                elif args.command == "evidence":
+                    result = evidence_plan(args.directory, read(args.batch), args.batch)
+                else:
+                    result = import_results(args.directory, read(args.manifest), args.manifest.resolve().parent)
             print(dumps(result))
-            return 1 if result["issues"] else 0
+            return int(args.command == "import" and bool(result["issues"]))
         if args.command == "prepare":
             return prepare(args.directory, args.output_dir)
         if args.offset < 0 or not 1 <= args.limit <= 100:

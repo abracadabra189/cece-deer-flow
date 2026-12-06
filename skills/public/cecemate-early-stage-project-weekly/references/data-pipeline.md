@@ -18,7 +18,7 @@ python3 /mnt/skills/public/cecemate-early-stage-project-weekly/scripts/fetch_fin
 
 用write_file保存manifest.json，每批可只包含新页；scope始终与实际查询一致。
 
-从直连分页切换时，把 manifest.json 放在原工作目录。沿用 request.json 中的 scope 和 arguments，将 pages 内连续的成功页以对应 page 和相对路径（如 pages/1.json）列入 queries，直接导入这些文件。Gateway 从第一个缺页继续，无需把已有页内容读进对话。取得终止空页后在同一目录生成 statistics，标准看板重放原 --output 命令即可交付。
+从直连分页切换时，把 manifest.json 放在原工作目录。沿用 request.json 中的 scope 和 arguments，将 pages 内连续的成功页以对应 page 和相对路径（如 pages/1.json）列入 queries，直接导入这些文件。Gateway 从第一个缺页继续。生成 statistics 后，标准看板运行 `report_data.py brief <工作目录>/statistics` 生成同一套核验清单与文案模板；快速速览可重放原 --output 命令。
 
 ```json
 {
@@ -46,7 +46,17 @@ python3 /mnt/skills/public/cecemate-early-stage-project-weekly/scripts/report_da
 
 ## 读取成稿数据
 
-标准看板与完整周报对未确定节点的事件分批核验。使用 `report_data.py view <工作目录>/data --statistics-dir <工作目录>/statistics --module node_review --offset 0 --limit 20`。每批仅返回待核事件编号、企业、去重候选及简短简介。用已有证据选一个原始节点，将有依据的结果放入文案的 node_choices，翻到 total 为止。证据不足保留待核，避免逐家补查非入选企业。快速速览直接采用程序可确定的节点。
+标准看板只审阅 brief.json 的 node_review。优先入选企业与可能影响前十或三起集中信号的事件，默认最多 15 条。node_choices 使用事件 input_index、工商全称、原始标签及具体证据。其余待核数量和披露金额在表下单列。
+
+在脚本目录执行以下命令。requests.json 是按入选名单生成的请求数组，按实际 Gateway 契约补充参数后也可传自己的数组。同一报告范围、工具全名、完整参数相同即复用，参数中的企业名称或信用代码参与匹配。
+
+```bash
+python3 report_data.py evidence <工作目录>/data <工作目录>/statistics/requests.json
+python3 report_data.py evidence <工作目录>/data <工作目录>/batch.json
+python3 report_data.py view <工作目录>/data --module project_evidence --company <工商全称>
+```
+
+第一步仅执行 missing、retry 的 Gateway 查询。第二步将刚刚执行的查询组成一个数组，每项保留 tool、arguments 和回执给出的 attempt，再加 source（相对于 batch.json 的真实响应路径）、result（小响应原文）或 failure（实际错误）之一。重放同一失败批次只计一次。cached 和 empty 直接复用，failed 表示已用尽两次重试。摘要附有证据路径，需要具体字段时使用 view --evidence 和 --pointer。
 
 ```bash
 python3 /mnt/skills/public/cecemate-early-stage-project-weekly/scripts/report_data.py view /mnt/user-data/workspace/<报告名>/data --statistics-dir /mnt/user-data/workspace/<报告名>/statistics
@@ -54,6 +64,6 @@ python3 /mnt/skills/public/cecemate-early-stage-project-weekly/scripts/report_da
 
 摘要返回最终KPI、轮次、排除原因、产业链、地区分布、金额前三和节点前十。生成主表的代码直接读取 `statistics/events.json`。只需查看少量明细时才加 `--module events --offset 0 --limit 10`。金额为精确十进制字符串或null，直接使用格式化金额。
 
-重点项目从 `featured_projects` 和 `events.json` 初筛，核验后确定 5–10 家目标的实际入选名单。金额前三引用 `top_projects`。用 `sector_signals`、`insight_metrics` 和事件级数据核对信号。兼容摘要的 `large_angel` 是大小天使分类，异常阈值按 report-spec.md 取分界的 5 倍。列表预览的 count 是总数，items 最多前 8 项，投资方“等 N 家”用实际计数。
+重点项目采用 brief.json 的名单，资格或证据不足时可缩减并在 project_gap 说明。金额前三引用 top_projects，金额异常阈值按 report-spec.md 取天使分界的 5 倍。列表预览的 count 是总数，items 最多前 8 项。
 
 pages保存脚本直接收到的响应，data内的queries.json和evidence保存导入记录。statistics内的events、summary、rankings和excluded是统一口径。旧数据需要新版解析时在新目录重导已有快照，不重新请求成功页面。

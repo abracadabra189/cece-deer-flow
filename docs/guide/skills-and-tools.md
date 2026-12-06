@@ -583,6 +583,10 @@ days; an explicit `published_from` overrides that bound. Webz searches recent
 news rather than the general web: date filters cannot extend the provider's
 [documented 30-day coverage](https://docs.webz.io/docs/webz/news-search-api-response-format).
 
+## Early-stage financing reports
+
+The public early-stage financing report skill generates a reproducible shortlist, an MCP evidence request list and an editorial template alongside its financing statistics. Standard reports review up to five companies by default. An explicit project count can extend the review to ten. The offline renderer resolves disclosure statistics and generates the blue industry ranking from the same event assignments as the detail tables. See the [weekly report data workflow](../../skills/public/cecemate-early-stage-project-weekly/references/data-pipeline.md).
+
 ## Exporting Custom Skills
 
 Administrators can export their own custom skills from **Capability Center → Skills → My skills → View details → Export**. Review the file list and declared environment requirements, then choose **Download .skill**. The archive contains the currently saved skill, including supporting files and empty directories; disabled skills can also be exported. If the skill changes after preview, refresh the file list before downloading. Import the archive on another DeerFlow instance with **Install .skill**; existing-name conflicts and normal installation security checks still apply.

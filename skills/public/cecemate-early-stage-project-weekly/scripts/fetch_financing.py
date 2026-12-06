@@ -263,6 +263,7 @@ def main():
     parser.add_argument("--industry-code")
     parser.add_argument("--industry-type")
     parser.add_argument("--angel-threshold-wan")
+    parser.add_argument("--project-limit", type=int, choices=range(1, 11), default=5)
     parser.add_argument("--output", type=Path, help="render and validate the standard HTML dashboard")
     args = parser.parse_args()
     scope = {
@@ -305,6 +306,9 @@ def main():
                 from render_weekly import render
 
                 result = render(statistics, args.output)
+            elif result["status"] == "complete":
+                with exclusive_directory(statistics):
+                    result.update(report_data.create_brief(statistics, args.project_limit))
         print(report_data.dumps(result))
         return 0
     except (ValueError, TypeError, KeyError, OSError, InvalidOperation, CalledProcessError) as exc:

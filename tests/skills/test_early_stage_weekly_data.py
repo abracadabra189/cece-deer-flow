@@ -175,7 +175,73 @@ def test_multi_node_events_have_one_amount_assignment_and_separate_alerts(tmp_pa
         "node_choices": {"1": {"company_name": "乙", "node": "图形处理器", "evidence": "项目资料核验"}}}), encoding="utf8")
     render(stats, page, notes)
     html = page.read_text(encoding="utf8")
-    assert "图形处理器 · 2 起 · 25.00 亿元" in html and "待核节点 0 起" in html
+    assert "<td>图形处理器</td><td>25.00 亿元</td>" in html and "待核节点 0 起" in html
+    assert 'class="tbl top10"' in html and 'class="count">2 起' in html
+    assert 'class="rank medal m1"' in html and 'style="width:100.00%"' in html and "<meter" not in html
+
+
+def test_standard_metrics_and_frozen_company_scope(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    from report_data import create_brief
+    from render_weekly import render
+
+    amounts = [50000, 10000, 9000, 4000, 2000, 1000, 1000, 800, 500, None, None, None, None]
+    rows = [event(company_name=f"企业{i}", amount_wan=value) for i, value in enumerate(amounts)]
+    rows[11].update(registered_capital="0.5亿元", established_date="2025-11-25")
+    result, stats, _ = run_cli(tmp_path, rows)
+    assert result.returncode == 0, result.stderr
+    create_brief(stats, 5)
+    brief = read(stats, "brief.json")
+    assert len(brief["projects"]) == 5 and brief["projects"][0]["company_name"] == "企业0"
+    assert brief["projects"][1]["company_name"] == "企业11" and "成立" in brief["projects"][1]["reason"]
+    assert "8 起披露，合计 2.83 亿元，单笔均值 0.35375 亿元" in brief["metrics"]["after_top1"]
+    assert "未披露 4 起" in brief["metrics"]["coverage"]
+    assert len(read(stats, "requests.json")) == 35
+    notes = read(stats, "editorial.template.json")
+    for p in notes["projects"]:
+        p.update(financing="已核实本轮", team="团队未披露", facts="融资已核实", observation="跟踪后续轮次",
+                 peer_gap="已核验同行字段，未找到同口径样本")
+        p["relations"] = dict.fromkeys(p["relations"], "未披露")
+    notes["insights"] = ["{{metric:after_top1}}。头部项目显著影响披露总额。"]
+    file = tmp_path / "editorial.json"
+    out = tmp_path / "standard.html"
+    def run():
+        file.write_text(json.dumps(notes), encoding="utf8")
+        return render(stats, out, file)
+    assert run()["projects"] == 5
+    assert brief["metrics"]["after_top1"] in out.read_text(encoding="utf8")
+    notes["insights"] = ["单笔均值约0.24亿元"]
+    with pytest.raises(ValueError, match="均值"):
+        run()
+    notes["insights"] = ["{{metric:unknown}}"]
+    with pytest.raises(ValueError, match="引用不存在"):
+        run()
+    notes["insights"] = []
+    notes["projects"][0]["company_name"] = "企业12"
+    with pytest.raises(ValueError, match="核验名单"):
+        run()
+    create_brief(stats, 8)
+    assert len(read(stats, "brief.json")["projects"]) == 8
+
+
+def test_node_review_stays_bounded_and_rejects_outside_choices(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    from report_data import create_brief
+    from render_weekly import render
+
+    rows = [event(company_name=f"项目{i:02}", amount_wan=200-i,
+                  raw_industry_labels=["芯片", "电池"]) for i in range(30)]
+    result, stats, _ = run_cli(tmp_path, rows)
+    assert result.returncode == 0, result.stderr
+    create_brief(stats, 5)
+    brief = read(stats, "brief.json")
+    assert [r["input_index"] for r in brief["node_review"]] == list(range(15))
+    notes = {"node_choices": {"29": {"company_name": "项目29", "node": "芯片", "evidence": "资料"}},
+             "projects": [], "checks": [], "signals": [], "insights": []}
+    file = tmp_path / "editorial.json"
+    file.write_text(json.dumps(notes), encoding="utf8")
+    with pytest.raises(ValueError, match="清单外"):
+        render(stats, tmp_path / "report.html", file)
 
 
 def test_weekly_checker_rejects_missing_header_brand_layers(tmp_path):

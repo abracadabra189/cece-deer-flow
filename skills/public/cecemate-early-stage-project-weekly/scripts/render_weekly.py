@@ -16,6 +16,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from prepare_data import aggregates, amount_alerts, classify, display_amount, industry_candidates, select_industry_node
+from weekly_brief import RELATIONS, metric_facts, node_review
 
 SKILL = Path(__file__).resolve().parents[1]
 VISUALS = SKILL / "assets/visuals"
@@ -47,6 +48,49 @@ def table(style, columns, rows):
 
 def section(style, title, body):
     return f'<section class="sec {style}"><h2 class="sec-title">{title}</h2>{body or EMPTY}</section>'
+
+
+def node_ranking(groups):
+    headers = ("序号", "产业节点", "融资金额", "金额对比", "事件数")
+    rows = []
+    for rank, group in enumerate(groups[:10], 1):
+        width = group["amount_wan"] * 100 / groups[0]["amount_wan"]
+        badge = f'rank medal m{rank}' if rank <= 3 else 'rank'
+        rows.append(
+            f'<tr><td><span class="{badge}">{rank}</span></td><td>{h(group["name"])}</td>'
+            f'<td>{h(amount(group["amount_wan"]))}</td><td><div class="bar" aria-label="榜首的 {width:.2f}%">'
+            f'<i style="width:{width:.2f}%"></i></div></td><td class="count">{group["event_count"]} 起</td></tr>'
+        )
+    body = "".join(rows) or '<tr><td colspan="5">暂无已归属且披露金额的节点。</td></tr>'
+    return ('<div class="tbl-wrap"><table class="tbl top10"><thead><tr>'
+            + "".join(f"<th>{name}</th>" for name in headers)
+            + f"</tr></thead><tbody>{body}</tbody></table></div>")
+
+
+def editorial_lines(items, facts, structured):
+    def resolve(match):
+        if match[1] not in facts:
+            raise ValueError(f"文案统计引用不存在：{match[1]}")
+        return facts[match[1]]
+
+    lines = []
+    for item in items:
+        if not isinstance(item, str):
+            raise ValueError("signals、insights、checks 的条目须为文本")
+        if structured and re.search(r"(?:均值|中位数|平均(?:金额)?)[为约是\s]*(?:人民币)?\d+(?:\.\d+)?\s*(?:亿|万)元", item):
+            raise ValueError("本期汇总均值和中位数请引用 {{metric:disclosed}}、{{metric:after_top1}} 或 {{metric:after_top3}}")
+        if structured:
+            for match in re.finditer(r"(\d{4}-\d{2}-\d{2})\s*[（(]?\s*(?:星期|周)([一二三四五六日天])", item):
+                weekday = "一二三四五六日"[date.fromisoformat(match[1]).weekday()]
+                if weekday != match[2].replace("天", "日"):
+                    raise ValueError("日期与星期不一致，请核对或引用 {{metric:period}}")
+            week = re.search(r"(?:周|星期)([一二三四五六日天])\s*(?:至|到|[–—-])\s*(?:周|星期)([一二三四五六日天])", item)
+            if week and re.search(r"本期|本周|统计区间|统计期间|自然周", item):
+                expected = re.findall(r"（周(.)）", facts["period"])
+                if [d.replace("天", "日") for d in week.groups()] != expected:
+                    raise ValueError("报告周期与星期不一致，请引用 {{metric:period}}")
+        lines.append(re.sub(r"\{\{metric:([^{}]+)\}\}", resolve, item))
+    return paragraphs(lines)
 
 
 def investors(row):
@@ -157,7 +201,10 @@ def render(statistics, output, editorial=None):
     )]
     if editorial is not None:
         sources.append(editorial)
-    sources.extend([Path(__file__), SKILL / "scripts/prepare_data.py", VISUALS / "layout.html", VISUALS / "common.css"])
+    if editorial and (statistics / "brief.json").exists():
+        sources.append(statistics / "brief.json")
+    sources.extend([Path(__file__), SKILL / "scripts/prepare_data.py", SKILL / "scripts/weekly_brief.py",
+                    VISUALS / "layout.html", VISUALS / "common.css"])
     signature = [sha256(path.read_bytes()).hexdigest() for path in sources]
     receipt_path = statistics / ("weekly-report.json" if editorial else "dashboard.json")
     if receipt_path.is_file() and output.is_file():
@@ -185,7 +232,16 @@ def render_page(statistics, output, editorial):
     source = read(statistics / "raw/input.json")
     scope = source.get("scope", {})
     notes = read(editorial) if editorial else {}
+    brief_path = statistics / "brief.json"
+    brief = read(brief_path) if editorial and brief_path.exists() else None
+    if brief and brief["scope"] != source.get("scope"):
+        raise ValueError("核验清单与统计范围不符")
     choices = notes.get("node_choices", {})
+    if choices:
+        projects_for_review = brief["projects"] if brief else ranks["featured_projects"]
+        reviewable = node_review(events, source["events"], projects_for_review)
+        if choices.keys() - {str(item["input_index"]) for item in reviewable}:
+            raise ValueError("节点核验包含本期核验清单外事件")
     indexed = {}
     tag_frequency = Counter()
     for row in events:
@@ -199,7 +255,7 @@ def render_page(statistics, output, editorial):
                 raise ValueError("节点核验须匹配本期事件、原始标签及依据")
             node = choice["node"]
         row["industry_node"] = node
-        row["industry_chain"] = raw.get("industry_chain") or classify(node or raw.get("industry_node") or "")
+        row["industry_chain"] = raw.get("industry_chain") or classify(node or "")
         if row["amount_wan"] is not None:
             row["amount_wan"] = Decimal(str(row["amount_wan"]))
         indexed[index] = row
@@ -228,11 +284,32 @@ def render_page(statistics, output, editorial):
         names = [p["company_name"] for p in notes["projects"]]
         if len(set(names)) != len(names) or set(names) - known:
             raise ValueError("重点项目须来自本期且主体唯一")
+        if len(names) > (brief["project_limit"] if brief else 5):
+            raise ValueError("重点项目数量超过本次上限，扩展报告须在取数时明确 --project-limit")
+        representatives = {p["company_name"]: indexed[p["input_index"]] for p in (brief or {}).get("projects", [])}
+        if brief and set(names) - representatives.keys():
+            raise ValueError("重点项目须来自本次核验名单")
+        if brief and set(names) != representatives.keys() and not notes.get("project_gap", "").strip():
+            raise ValueError("重点项目证据不足时请在 project_gap 说明未收录原因")
+        for p in notes["projects"]:
+            if brief and (not all(str(p.get(k) or "").strip() for k in ("financing", "team", "facts", "observation"))
+                          or not all(str(p["relations"].get(k) or "").strip() for k in RELATIONS)):
+                raise ValueError(f'{p["company_name"]} 的六块文案未完成，缺证据的字段请写明缺口')
+            peers = [row["name"].strip() for row in p["peers"]]
+            if len(set(peers)) != len(peers) or any(name in ("", p["company_name"], "本公司融资快照", "本公司") for name in peers):
+                raise ValueError(f'{p["company_name"]} 的同业须为其他独立主体')
+            if brief and (len(peers) > 4 or (len(peers) < 2 and not p.get("peer_gap", "").strip())):
+                raise ValueError("同业目标 2–4 家，可比证据不足时填写 peer_gap")
         count = len(names)
-        projects = "".join(project_card(p, next(r for r in ranks["featured_projects"] + events if r["company_name"] == p["company_name"])) for p in notes["projects"])
-        signals += paragraphs(notes["signals"])
-        insights = paragraphs(notes["insights"])
-        checks = paragraphs(notes["checks"])
+        for r in ranks["featured_projects"] + events:
+            representatives.setdefault(r["company_name"], r)
+        projects = "".join(project_card(p, representatives[p["company_name"]]) for p in notes["projects"])
+        if notes.get("project_gap"):
+            projects += paragraphs([notes["project_gap"]])
+        facts = metric_facts(events, s)
+        signals += editorial_lines(notes["signals"], facts, brief is not None)
+        insights = editorial_lines(notes["insights"], facts, brief is not None)
+        checks = editorial_lines(notes["checks"], facts, brief is not None)
     rounds = (
         '<div class="rounds">'
         + "".join(
@@ -255,11 +332,7 @@ def render_page(statistics, output, editorial):
             for r in ranks["top_projects"]
         ],
     )
-    nodes = "".join(
-        f'<p>{i}. {h(g["name"])} · {g["event_count"]} 起 · {h(amount(g["amount_wan"]))}</p>'
-        f'<meter style="width:100%" min="0" max="{assigned[0]["amount_wan"] or 1}" value="{g["amount_wan"]}"></meter>'
-        for i, g in enumerate(assigned[:10], 1)
-    ) or "<p>暂无已归属且披露金额的节点。</p>"
+    nodes = node_ranking(assigned)
     pending_sum = sum((r["amount_wan"] or 0 for r in pending), Decimal(0))
     rest = sum((g["amount_wan"] for g in assigned[10:]), Decimal(0))
     nodes += paragraphs([f"其余已归属节点披露金额 {amount(rest)}；待核节点 {len(pending)} 起，其中已披露合计 {amount(pending_sum)}。"])
@@ -354,14 +427,6 @@ def render_page(statistics, output, editorial):
 
 
 def project_card(p, event):
-    relations = [
-        "股东线",
-        "实控人穿透",
-        "员工持股平台",
-        "投资方线",
-        "任职线",
-        "关联企业",
-    ]
     return (
         f'<article class="company"><h3>{h(p["company_name"])}</h3><h4>融资信息</h4>{paragraphs([p["financing"]])}'
         + "<h4>产业标签</h4>"
@@ -373,7 +438,7 @@ def project_card(p, event):
         + table(
             "kv2",
             ["关系", "核查结果"],
-            [(key, p["relations"].get(key)) for key in relations],
+            [(key, p["relations"].get(key)) for key in RELATIONS],
         )
         + "<h4>投资理由</h4>"
         + paragraphs(["事实：" + p["facts"], "观察：" + p["observation"]])
@@ -383,7 +448,7 @@ def project_card(p, event):
             ["公司", "对比依据"],
             [(r["name"], r["comparison"]) for r in p["peers"]],
         )
-        + "</article>"
+        + (paragraphs([p["peer_gap"]]) if p.get("peer_gap") else "") + "</article>"
     )
 
 
