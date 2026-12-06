@@ -117,6 +117,28 @@ def display_amount(value):
     return f"{decimal_text(value)} 万元"
 
 
+def industry_candidates(row):
+    labels = row.get("raw_industry_labels")
+    if not isinstance(labels, list):
+        labels = (row.get("industry_node") or "").split(" / ")
+    return list(dict.fromkeys(label.strip() for label in labels if label.strip()))
+
+
+def select_industry_node(row):
+    candidates = industry_candidates(row)
+    primary = row.get("primary_industry_node")
+    if primary and primary in candidates:
+        return primary
+    if len(candidates) == 1:
+        return candidates[0]
+    profile = row.get("company_profile") or ""
+    matches = [label for label in candidates if label in profile and label not in {
+        "技术层", "应用层", "基础层", "终端层", "技术推广服务", "其他技术推广服务", "其他科技推广服务业"
+    }]
+    specific = [label for label in matches if not any(label != other and label in other for other in matches)]
+    return specific[0] if len(specific) == 1 else None
+
+
 def normalize(row, index, angel_threshold):
     if not isinstance(row, dict):
         raise ValueError("event must be an object")
@@ -172,13 +194,15 @@ def normalize(row, index, angel_threshold):
             "evidence_level",
         )
     }
+    node = select_industry_node(row)
     result.update(
+        industry_node=node,
         company_name=row["company_name"].strip(),
         investors=cleaned,
         city=row.get("city") or "未公开",
         source_note=row.get("source_note") or "",
         industry_chain=(
-            row.get("industry_chain") or classify(row["industry_node"] or "")
+            row.get("industry_chain") or classify(node or row["industry_node"] or "")
         ),
         amount_wan=money,
         amount_display=display_amount(money),
@@ -309,6 +333,22 @@ def featured_projects(events, eligible):
     return list(selected.values())
 
 
+def amount_alerts(events, angel_threshold):
+    alerts = []
+    for row in events:
+        money = row["amount_wan"]
+        if money is None:
+            continue
+        if row["angel_size"] and money >= 5 * angel_threshold:
+            reason = f"达到天使轮分界的 5 倍（{display_amount(5 * angel_threshold)}）"
+        elif row["round_key"] == "A" and money >= 200000:
+            reason = "达到 A 轮 20 亿元门槛"
+        else:
+            continue
+        alerts.append(f"{row['company_name']}本轮{row['amount_display']}，{reason}。")
+    return alerts
+
+
 def sector_signals(events):
     nodes = [
         {
@@ -390,7 +430,7 @@ def summarize(events, excluded, removed, start, end, rounds, overridden):
     )
     rankings = dict(
         top_projects=eligible[:3],
-        industry_nodes=aggregates(events, "industry_node", ranked=True)[:10],
+        industry_nodes=aggregates([r for r in events if r["industry_node"]], "industry_node", ranked=True)[:10],
     )
     rankings["featured_projects"] = featured_projects(events, eligible)
     summary["sector_signals"] = sector_signals(events)
@@ -587,6 +627,7 @@ def main(argv=None):
                 set(rounds) != set(DEFAULT_ROUNDS),
             )
             summary["angel_threshold_wan"] = angel_threshold
+            summary["amount_alerts"] = amount_alerts(events, angel_threshold)
             for key in ("top_projects", "featured_projects"):
                 for index, project in enumerate(rankings[key]):
                     profile = rows[project["input_index"]].get("company_profile")

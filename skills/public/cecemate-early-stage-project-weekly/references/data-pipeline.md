@@ -1,6 +1,6 @@
 # 固定数据命令
 
-标准监测直接执行 SKILL.md 中带 --output 的命令并交付。以下分步命令供完整周报核查和 Gateway 补页使用。
+快速速览直接使用 --output。标准监测先生成统计，再核查入选企业。以下分步命令供完整周报核查和 Gateway 补页使用。
 
 ## 脚本取数
 
@@ -45,6 +45,8 @@ python3 /mnt/skills/public/cecemate-early-stage-project-weekly/scripts/report_da
 尚未取得终止空页时，import可能返回terminal empty page missing，继续相同条件下一页并导入即可；其他明确错误按提示处理，失败不能冒充空页。分页完整后prepare衔接既有统计脚本，成功即继续成稿，不重复人工检查。输出目录必须全新，恢复时直接用已存在的成功统计。
 
 ## 读取成稿数据
+
+标准看板与完整周报对未确定节点的事件分批核验。使用 `report_data.py view <工作目录>/data --statistics-dir <工作目录>/statistics --module node_review --offset 0 --limit 20`。每批仅返回待核事件编号、企业、去重候选及简短简介。用已有证据选一个原始节点，将有依据的结果放入文案的 node_choices，翻到 total 为止。证据不足保留待核，避免逐家补查非入选企业。快速速览直接采用程序可确定的节点。
 
 ```bash
 python3 /mnt/skills/public/cecemate-early-stage-project-weekly/scripts/report_data.py view /mnt/user-data/workspace/<报告名>/data --statistics-dir /mnt/user-data/workspace/<报告名>/statistics

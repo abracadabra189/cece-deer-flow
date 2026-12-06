@@ -1,12 +1,13 @@
 # Skills & Tools
 
-The CeCe weekly financing skill serves financing monitors and dashboards through
-one command. “一级市场早期项目融资看板” defaults to the previous complete calendar
+The CeCe weekly financing skill covers early-stage financing monitors and dashboards.
+“一级市场早期项目融资看板” defaults to the previous complete calendar
 week in Beijing time. “本周科技赛道天使轮融资监测” covers angel rounds from Monday
-through today. The command archives financing pages, calculates statistics, and
-checks the header logo, blue gradient and dot pattern before returning the HTML
-for delivery. Repeating the same command resumes the request. Ask for a full
-weekly report to include verified company, ownership and peer analysis.
+through today. The dashboard shows one source industry node per event and marks
+unresolved assignments as pending. The cover counts industry chains. Disclosed
+amounts enter a single node group or the pending subtotal. Standard reports
+include ownership and peer research for selected projects. Request a quick
+overview for a statistics-only report. Both use the same branded HTML renderer.
 
 **Runtime tool approvals.** HITL approval is **disabled by default**. When it is
 disabled, tool calls can execute without runtime human review, and the Gateway

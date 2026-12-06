@@ -4,6 +4,7 @@ import argparse
 import base64
 from datetime import date
 from decimal import Decimal
+from collections import Counter
 from hashlib import sha256
 from html import escape
 from itertools import groupby
@@ -14,7 +15,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from prepare_data import display_amount
+from prepare_data import aggregates, amount_alerts, classify, display_amount, industry_candidates, select_industry_node
 
 SKILL = Path(__file__).resolve().parents[1]
 VISUALS = SKILL / "assets/visuals"
@@ -23,7 +24,7 @@ EMPTY = "本期无符合口径的记录。"
 
 
 def read(path):
-    return json.loads(path.read_text(encoding="utf-8-sig"))
+    return json.loads(path.read_text(encoding="utf-8-sig"), parse_float=Decimal)
 
 
 def h(value):
@@ -77,7 +78,7 @@ def event_tables(events):
                     r["company_name"],
                     r["finance_round"],
                     r["amount_display"],
-                    r["industry_node"],
+                    r["industry_node"] or "待核",
                     f"{controller}（待核）" if controller else None,
                     investors(r),
                     r["city"],
@@ -104,11 +105,12 @@ def event_tables(events):
     return "".join(groups)
 
 
-def card(row):
+def card(row, reason):
     return (
         f'<article class="company"><div class="co-head"><h3>{h(row["company_name"])}</h3>'
         f'<span class="co-amount">{h(row["amount_display"])}</span></div>'
         f"<p>{h(row['finance_round'])} · {h(row['event_date'])} · {h(row['city'])}</p>"
+        f"<p>产业节点：{h(row['industry_node'] or '待核')}。入选依据：{h(reason)}。</p>"
         f'<p class="co-intro">{h(row["industry_chain"])} · 本轮投资方 {h(investors(row))}</p></article>'
     )
 
@@ -132,10 +134,18 @@ def dashboard_sections(s, ranks):
         if share is not None
         else []
     )
+    if ranks["top_projects"] and s["disclosed_amount_wan"]:
+        lead = ranks["top_projects"][0]
+        weight = lead["amount_wan"] * 100 / Decimal(str(s["disclosed_amount_wan"]))
+        insights.append(f"{lead['company_name']}占披露金额 {weight:.1f}%。" +
+                        ("单笔交易贡献过半，本期总额对该项目较敏感。" if weight > 50 else "该比例反映最大单笔交易对总额的贡献。"))
+    if s["undisclosed_count"]:
+        insights.append(f"{s['event_count']} 起中有 {s['undisclosed_count']} 起未披露金额，金额排名仅覆盖已披露部分。")
     return (
         len(projects),
-        "".join(card(row) for row in projects),
-        paragraphs(signals or ["本期未观察到同一产业标签组合达到三起的集中信号。"]),
+        "".join(card(row, "位列本期披露金额前三" if row in ranks["top_projects"] else
+                     "本期大天使轮样本" if row["angel_size"] == "large" else "按产业覆盖和披露金额选取的样本") for row in projects),
+        paragraphs(signals or ["本期已归属节点中，未观察到三起及以上的集中信号。"]),
         paragraphs(insights),
     )
 
@@ -147,6 +157,7 @@ def render(statistics, output, editorial=None):
     )]
     if editorial is not None:
         sources.append(editorial)
+    sources.extend([Path(__file__), SKILL / "scripts/prepare_data.py", VISUALS / "layout.html", VISUALS / "common.css"])
     signature = [sha256(path.read_bytes()).hexdigest() for path in sources]
     receipt_path = statistics / ("weekly-report.json" if editorial else "dashboard.json")
     if receipt_path.is_file() and output.is_file():
@@ -171,7 +182,38 @@ def render_page(statistics, output, editorial):
     progress = read(statistics / "progress.json")
     if progress["status"] != "complete" or len(events) != s["event_count"]:
         raise ValueError("融资统计尚未完成或事件数不一致")
-    scope = read(statistics / "raw/input.json").get("scope", {})
+    source = read(statistics / "raw/input.json")
+    scope = source.get("scope", {})
+    notes = read(editorial) if editorial else {}
+    choices = notes.get("node_choices", {})
+    indexed = {}
+    tag_frequency = Counter()
+    for row in events:
+        index = row["input_index"]
+        raw = source["events"][index]
+        tag_frequency.update(industry_candidates(raw))
+        node = select_industry_node(raw)
+        choice = choices.get(str(index))
+        if choice:
+            if choice["node"] not in industry_candidates(raw) or not choice["evidence"].strip() or choice["company_name"] != row["company_name"]:
+                raise ValueError("节点核验须匹配本期事件、原始标签及依据")
+            node = choice["node"]
+        row["industry_node"] = node
+        row["industry_chain"] = raw.get("industry_chain") or classify(node or raw.get("industry_node") or "")
+        if row["amount_wan"] is not None:
+            row["amount_wan"] = Decimal(str(row["amount_wan"]))
+        indexed[index] = row
+    if choices.keys() - {str(index) for index in indexed}:
+        raise ValueError("节点核验包含范围外事件")
+    for key in ("top_projects", "featured_projects"):
+        ranks[key] = [indexed[r["input_index"]] for r in ranks[key]]
+    assigned = aggregates([r for r in events if r["industry_node"]], "industry_node", ranked=True)
+    pending = [r for r in events if not r["industry_node"]]
+    s["sector_signals"] = [
+        {**g, "kind": "industry_node", "amount_display": amount(g["amount_wan"])}
+        for g in aggregates([r for r in events if r["industry_node"]], "industry_node") if g["event_count"] >= 3
+    ][:3]
+    chains = aggregates(events, "industry_chain")
     dates = f"{s['start_date']} 至 {s['end_date']}"
     start, end = (date.fromisoformat(s[k]) for k in ("start_date", "end_date"))
     period = (
@@ -182,14 +224,13 @@ def render_page(statistics, output, editorial):
     count, projects, signals, insights = dashboard_sections(s, ranks)
     checks = ""
     if editorial:
-        notes = read(editorial)
         known = {r["company_name"] for r in events}
         names = [p["company_name"] for p in notes["projects"]]
         if len(set(names)) != len(names) or set(names) - known:
             raise ValueError("重点项目须来自本期且主体唯一")
         count = len(names)
-        projects = "".join(project_card(p) for p in notes["projects"])
-        signals = paragraphs(notes["signals"])
+        projects = "".join(project_card(p, next(r for r in ranks["featured_projects"] + events if r["company_name"] == p["company_name"])) for p in notes["projects"])
+        signals += paragraphs(notes["signals"])
         insights = paragraphs(notes["insights"])
         checks = paragraphs(notes["checks"])
     rounds = (
@@ -208,21 +249,26 @@ def render_page(statistics, output, editorial):
                 r["company_name"],
                 r["finance_round"],
                 r["amount_display"],
-                r["industry_node"],
+                r["industry_node"] or "待核",
                 r["city"],
             )
             for r in ranks["top_projects"]
         ],
     )
-    nodes = table(
-        "top10",
-        ["排名", "产业节点", "已披露金额", "事件数"],
-        [
-            (i, r["name"], amount(r["amount_wan"]), r["event_count"])
-            for i, r in enumerate(ranks["industry_nodes"], 1)
-            if r["disclosed_count"]
-        ],
-    )
+    nodes = "".join(
+        f'<p>{i}. {h(g["name"])} · {g["event_count"]} 起 · {h(amount(g["amount_wan"]))}</p>'
+        f'<meter style="width:100%" min="0" max="{assigned[0]["amount_wan"] or 1}" value="{g["amount_wan"]}"></meter>'
+        for i, g in enumerate(assigned[:10], 1)
+    ) or "<p>暂无已归属且披露金额的节点。</p>"
+    pending_sum = sum((r["amount_wan"] or 0 for r in pending), Decimal(0))
+    rest = sum((g["amount_wan"] for g in assigned[10:]), Decimal(0))
+    nodes += paragraphs([f"其余已归属节点披露金额 {amount(rest)}；待核节点 {len(pending)} 起，其中已披露合计 {amount(pending_sum)}。"])
+    signals += paragraphs(amount_alerts(events, Decimal(str(s.get("angel_threshold_wan", 10000)))))
+    if pending:
+        recurring = [(name, count) for name, count in tag_frequency.most_common(3) if count >= 3]
+        if recurring:
+            signals += paragraphs(["原始标签覆盖：" + "、".join(f"{name}（{count} 起）" for name, count in recurring)
+                                   + "。同一事件内同名标签只计一次，跨标签可重叠，仅统计事件数。"])
     n = s["event_count"]
     money = amount(s["disclosed_amount_wan"]).split()
     scope_text = " · ".join(
@@ -235,15 +281,15 @@ def render_page(statistics, output, editorial):
             ],
         )
     )
-    notes_text = f"按融资事件去重，{s['undisclosed_count']} 起金额未披露。产业节点保留原始标签组合。剔除非选定轮次 {s['exclusion_counts'].get('round_not_selected', 0)} 条、占位投资方 {s['placeholder_investors_removed']} 处。"
+    notes_text = f"按融资事件去重，{s['undisclosed_count']} 起金额未披露。每起只归属一个展示节点，待核单列。覆盖产业链含其他组。剔除非选定轮次 {s['exclusion_counts'].get('round_not_selected', 0)} 条、占位投资方 {s['placeholder_investors_removed']} 处。"
     sections = [
         section("rounds-sec", "轮次构成", rounds),
         section("top3-sec", "本期披露金额前三", top),
         section("top10-sec", "融资 TOP10 产业", nodes),
         section("weekly-sec", "本期融资情况速览", event_tables(events)),
-        section("project-sec", "重点关注项目", projects),
-        section("insight-sec", "本周赛道信号", signals),
-        section("insight-sec", "本周核心洞察", insights),
+        section("project-sec", "重点关注项目" if editorial else "项目速览", projects),
+        section("insight-sec", "本期赛道信号", signals),
+        section("insight-sec", "本期核心洞察", insights),
         section(
             "note", "统计口径", checks + paragraphs([notes_text, *s["data_notes"]])
         ),
@@ -266,7 +312,7 @@ def render_page(statistics, output, editorial):
         event_count=n,
         amount_value=money[0],
         amount_unit=money[1] if len(money) > 1 else "",
-        industry_count=s["industry_node_count"],
+        industry_count=len(chains),
         project_count=count,
         overview_text=f"本期共 {n} 起融资，{s['disclosed_count']} 起披露金额，选列 {count} 家项目。",
         report_sections="".join(sections),
@@ -300,14 +346,14 @@ def render_page(statistics, output, editorial):
         "path": str(output),
         "events": n,
         "disclosed_amount": amount(s["disclosed_amount_wan"]),
-        "industries": s["industry_node_count"],
+        "industries": len(chains),
         "projects": count,
         "scope": f"{dates} · {scope_text}。{notes_text}",
         "status": "ready",
     }, digest
 
 
-def project_card(p):
+def project_card(p, event):
     relations = [
         "股东线",
         "实控人穿透",
@@ -319,7 +365,8 @@ def project_card(p):
     return (
         f'<article class="company"><h3>{h(p["company_name"])}</h3><h4>融资信息</h4>{paragraphs([p["financing"]])}'
         + "<h4>产业标签</h4>"
-        + "".join(f'<span class="tag">{h(t)}</span>' for t in p["tags"])
+        + "".join(f'<span class="tag">{h(t)}</span>' for t in (event["industry_chain"], event["industry_node"] or "待核"))
+        + '<p class="co-intro">标签口径：所属产业及依据本期证据选取的信源节点。</p>'
         + "<h4>实控人与核心团队</h4>"
         + paragraphs([p["team"]])
         + "<h4>关系网络表</h4>"
@@ -329,7 +376,7 @@ def project_card(p):
             [(key, p["relations"].get(key)) for key in relations],
         )
         + "<h4>投资理由</h4>"
-        + paragraphs([p["facts"], p["observation"]])
+        + paragraphs(["事实：" + p["facts"], "观察：" + p["observation"]])
         + "<h4>同业对比</h4>"
         + table(
             "cmp",

@@ -235,6 +235,7 @@ def event(row, evidence):
         established_date=row.get("成立日期"),
         reported_controller=row.get("实控人"),
         raw_industry_labels=row.get("新华产业"),
+        primary_industry_node=row.get("主产业节点"),
         evidence_level="db",
         source_note=evidence,
         evidence=evidence,
@@ -585,6 +586,17 @@ def statistics_view(args):
     journal = read(args.directory / "queries.json")
     if source.get("scope") != journal["scope"]:
         raise ValueError("statistics scope does not match imported query scope")
+    if args.module == "node_review":
+        from prepare_data import industry_candidates, select_industry_node
+
+        items = []
+        for event in read(directory / "events.json"):
+            raw = source["events"][event["input_index"]]
+            if select_industry_node(raw) or (args.company and raw["company_name"] != args.company):
+                continue
+            items.append({"input_index": event["input_index"], "company_name": raw["company_name"],
+                          "candidates": industry_candidates(raw), "profile": (raw.get("company_profile") or "")[:300]})
+        return {"total": len(items), "items": items[args.offset:args.offset + args.limit]}
     if args.module == "summary":
         summary = read(directory / "summary.json")
         result = {
@@ -627,6 +639,7 @@ def statistics_view(args):
             preview(row) for row in summary.get("sector_signals", [])[:3]
         ]
         result["insight_metrics"] = summary.get("insight_metrics", {})
+        result["amount_alerts"] = summary.get("amount_alerts", [])[:10]
         result["industry_nodes"] = [
             preview(row) for row in rankings["industry_nodes"][:10]
         ]
@@ -773,7 +786,7 @@ def main(argv=None):
         "view", help="bounded previews or local JSON Pointer evidence"
     )
     vi.add_argument("directory", type=Path)
-    vi.add_argument("--module", choices=MODULES, default="summary")
+    vi.add_argument("--module", choices=(*MODULES, "node_review"), default="summary")
     vi.add_argument("--company")
     vi.add_argument("--offset", type=int, default=0)
     vi.add_argument("--limit", type=int, default=10)

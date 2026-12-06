@@ -156,6 +156,28 @@ def test_dashboard_cli_returns_small_receipt_and_validated_html(tmp_path, rows):
     assert page.read_text(encoding="utf8") == html
 
 
+def test_multi_node_events_have_one_amount_assignment_and_separate_alerts(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    from render_weekly import render
+
+    labels = ["集成电路设计", "图形处理器", "图形处理器"]
+    rows = [
+        event(company_name="甲", raw_industry_labels=labels, company_profile="主营图形处理器", amount_wan=50000),
+        event(company_name="乙", raw_industry_labels=labels, amount_wan=200000, finance_round="A轮"),
+    ]
+    result, stats, _ = run_cli(tmp_path, rows)
+    assert result.returncode == 0, result.stderr
+    assert [r["industry_node"] for r in read(stats, "events.json")] == ["图形处理器", None]
+    assert len(read(stats, "summary.json")["amount_alerts"]) == 2
+    page = tmp_path / "review.html"
+    notes = tmp_path / "notes.json"
+    notes.write_text(json.dumps({"projects": [], "signals": [], "checks": [], "insights": [],
+        "node_choices": {"1": {"company_name": "乙", "node": "图形处理器", "evidence": "项目资料核验"}}}), encoding="utf8")
+    render(stats, page, notes)
+    html = page.read_text(encoding="utf8")
+    assert "图形处理器 · 2 起 · 25.00 亿元" in html and "待核节点 0 起" in html
+
+
 def test_weekly_checker_rejects_missing_header_brand_layers(tmp_path):
     result, stats, _ = run_cli(tmp_path, [])
     assert result.returncode == 0, result.stderr
