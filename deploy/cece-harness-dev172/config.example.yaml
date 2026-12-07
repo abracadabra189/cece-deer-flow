@@ -263,7 +263,7 @@ skills:
   tool_policies:
     cecemate-early-stage-project-weekly:
       required_tools: [weekly_submit_collection]
-      allowed_tools: [read_file]
+      allowed_tools: [read_file, weekly_resolve_scope, ask_clarification]
       notification_tools: [read_file, write_file, bash, present_files]
       notification_required_tools: [bash, present_files]
       notification_task: weekly-financing-collection
