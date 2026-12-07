@@ -134,7 +134,7 @@ def _make_skill(skills_root: Path, name: str, allowed_tools: list[str] | None) -
     skill_file.write_text("\n".join(lines), encoding="utf-8")
 
 
-def _lead_middlewares(monkeypatch, app_config: AppConfig) -> list:
+def _lead_middlewares(monkeypatch, app_config: AppConfig, **kwargs) -> list:
     monkeypatch.setattr(lead_agent_module, "build_lead_runtime_middlewares", lambda *, app_config, lazy_init=True: [])
     monkeypatch.setattr(lead_agent_module, "_create_summarization_middleware", lambda **_kwargs: None)
     monkeypatch.setattr(lead_agent_module, "_create_todo_list_middleware", lambda is_plan_mode: None)
@@ -144,6 +144,7 @@ def _lead_middlewares(monkeypatch, app_config: AppConfig) -> list:
         {"configurable": {"is_plan_mode": False, "subagent_enabled": False}},
         model_name="safe-model",
         app_config=app_config,
+        **kwargs,
     )
 
 
@@ -325,3 +326,61 @@ def test_allowed_tools_metadata_cannot_grant_rbac_denied_tool(monkeypatch, tmp_p
     # The denial must be visible in the ToolMessage content itself, not only
     # via the status error flag.
     assert "authz.denied" in blocked[0].content
+
+
+@pytest.mark.parametrize("explicit", [True, False], ids=["inline", "slash"])
+def test_operator_skill_policy_blocks_discovery_and_direct_calls(monkeypatch, tmp_path, explicit):
+    from deerflow.agents.middlewares.deferred_tool_filter_middleware import DeferredToolFilterMiddleware
+    from deerflow.tools.builtins.tool_search import assemble_deferred_tools
+    from deerflow.tools.mcp_metadata import tag_mcp_tool
+
+    _make_skill(tmp_path, "demo-skill", None)
+    config = _make_app_config(tmp_path)
+    config.skills = SkillsConfig(path=str(tmp_path), tool_policies={"demo-skill": {"required_tools": ["parse_document"], "notification_tools": ["write_file"]}})
+    tools, setup = assemble_deferred_tools([tag_mcp_tool(parse_document.model_copy()), write_file, read_file], enabled=True)
+    chain = _lead_middlewares(monkeypatch, config, deferred_setup=setup)
+    middlewares = [*_skill_authority_slice(chain), *(mw for mw in chain if isinstance(mw, DeferredToolFilterMiddleware))]
+    calls = [
+        {"id": "guess", "name": "write_file", "args": {"path": "out", "content": "x"}},
+        {"id": "search", "name": "tool_search", "args": {"query": "select:parse_document"}},
+        {"id": "submit", "name": "parse_document", "args": {"path": "report"}},
+    ]
+    model = _RecordingModel([AIMessage(content="", tool_calls=calls), AIMessage(content="done"), AIMessage(content="new turn")])
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    graph = create_agent(model=model, tools=tools, middleware=middlewares, state_schema=ThreadState, checkpointer=InMemorySaver())
+    run = {"configurable": {"thread_id": "policy-test"}}
+    message = HumanMessage(content="report", additional_kwargs={"skill_references": ["demo-skill"]}) if explicit else HumanMessage(content="/demo-skill report")
+    _WRITE_CALLS.clear()
+    _PARSE_CALLS.clear()
+    result = asyncio.run(graph.ainvoke({"messages": [message]}, run, context={}))
+    assert _PARSE_CALLS == ["report"]
+    assert not _WRITE_CALLS
+    assert model.bound_tool_names == [["parse_document"], ["parse_document"]]
+    assert {m.tool_call_id: m.status for m in result["messages"] if isinstance(m, ToolMessage)} == {"guess": "error", "search": "error", "submit": "success"}
+    graph.invoke({"messages": [HumanMessage(content="ordinary QA")]}, run, context={})
+    assert {"read_file", "tool_search", "write_file"} <= set(model.bound_tool_names[-1])
+    assert "parse_document" not in model.bound_tool_names[-1]
+
+
+def test_missing_required_tool_stops_before_model(monkeypatch, tmp_path):
+    _make_skill(tmp_path, "demo-skill", None)
+    config = _make_app_config(tmp_path)
+    config.skills = SkillsConfig(path=str(tmp_path), tool_policies={"demo-skill": {"required_tools": ["missing_submit"], "allowed_tools": ["read_file"]}})
+    model = _RecordingModel([AIMessage(content="unguarded")])
+    graph = create_agent(model=model, tools=[read_file], middleware=_skill_authority_slice(_lead_middlewares(monkeypatch, config)), state_schema=ThreadState)
+    result = graph.invoke({"messages": [HumanMessage(content="/demo-skill report")]}, context={})
+    assert not model.bound_tool_names
+    assert "missing_submit" in result["messages"][-1].content
+
+
+def test_skill_deferred_exemption_is_limited_to_current_policy_and_phase():
+    from deerflow.agents.middlewares.deferred_tool_filter_middleware import DeferredToolFilterMiddleware
+    from deerflow.config.skills_config import SkillToolPolicy
+
+    policy = SkillToolPolicy(required_tools=["report_submit"], notification_tools=["report_render"])
+    middleware = DeferredToolFilterMiddleware(frozenset({"report_submit", "report_render", "other_query"}), None, skill_policies={"sample-report": policy})
+    scope = {"skills": ["sample-report"], "phase": "initial"}
+    assert middleware._hidden({"skill_tool_policy": scope}) == {"report_render", "other_query"}
+    assert middleware._hidden({"skill_tool_policy": {**scope, "phase": "completed"}}) == {"report_submit", "other_query"}
+    assert middleware._hidden({"skill_tool_policy": {**scope, "skills": ["unknown"]}}) == {"report_submit", "report_render", "other_query"}

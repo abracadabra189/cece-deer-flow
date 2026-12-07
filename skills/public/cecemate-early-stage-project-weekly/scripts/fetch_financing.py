@@ -26,7 +26,8 @@ DEFAULT_ROUNDS = ["天使轮", "Pre-A轮", "A轮", "A+轮"]
 class PevcSession:
     """Streamable HTTP for the one synchronous PEVC tool used by the skill."""
 
-    def __init__(self, url):
+    def __init__(self, url, *, timeout=8):
+        self.timeout = timeout
         self.url = urlsplit(url)
         if (
             self.url.scheme not in ("http", "https")
@@ -51,7 +52,7 @@ class PevcSession:
             self.request_id += 1
             message["id"] = self.request_id
         factory = HTTPSConnection if self.url.scheme == "https" else HTTPConnection
-        conn = factory(self.url.hostname, self.url.port, timeout=8)
+        conn = factory(self.url.hostname, self.url.port, timeout=self.timeout)
         try:
             conn.request(
                 "POST",
@@ -90,7 +91,7 @@ class PevcSession:
         elif content_type == "text/event-stream":
             remaining = MAX_RESPONSE_BYTES
             data_lines = []
-            deadline = monotonic() + 8
+            deadline = monotonic() + self.timeout
             while remaining and monotonic() < deadline:
                 line = response.readline(remaining + 1)
                 if not line:
@@ -111,6 +112,9 @@ class PevcSession:
         raise ValueError("no matching PEVC MCP response")
 
     def __call__(self, arguments):
+        return self.call(TOOL, arguments)
+
+    def call(self, tool, arguments):
         if not self.initialized:
             info = self._post(
                 "initialize",
@@ -126,7 +130,7 @@ class PevcSession:
             self.headers["MCP-Protocol-Version"] = version
             self._post("notifications/initialized", notification=True)
             self.initialized = True
-        return self._post("tools/call", {"name": TOOL, "arguments": arguments})
+        return self._post("tools/call", {"name": tool, "arguments": arguments})
 
     def close(self):
         if "Mcp-Session-Id" not in self.headers:
@@ -186,6 +190,15 @@ def collect(directory, scope, call_page, *, should_pause=lambda: False):
     else:
         report_data.write(request_path, request)
 
+    data_dir = directory / "data"
+    statistics = directory / "statistics"
+    if statistics.exists():
+        # The final directory appears only after the terminal page was imported
+        # and validated statistics were atomically renamed into place.
+        journal = report_data.read(data_dir / "queries.json")
+        page_count = sum(q["kind"] == "financing" for q in journal["queries"])
+        return collected_statistics(data_dir, statistics, page_count)
+
     queries = []
     seen = set()
     page = 1
@@ -227,30 +240,35 @@ def collect(directory, scope, call_page, *, should_pause=lambda: False):
         seen.add(fingerprint)
         page += 1
 
-    data_dir = directory / "data"
-    statistics = directory / "statistics"
-    if not statistics.exists():
-        result = report_data.import_results(
-            data_dir, {"scope": scope, "queries": queries}, directory
-        )
-        if not result["pagination_complete"] or result["issues"]:
-            raise ValueError("financing pages could not be imported completely")
-        with TemporaryDirectory(dir=directory, prefix="prepare-") as temporary:
-            output = Path(temporary) / "statistics"
-            with redirect_stdout(io.StringIO()):
-                if report_data.prepare(data_dir, output):
-                    raise ValueError("financing statistics failed")
-            output.rename(statistics)
+    result = report_data.import_results(
+        data_dir, {"scope": scope, "queries": queries}, directory
+    )
+    if not result["pagination_complete"] or result["issues"]:
+        raise ValueError("financing pages could not be imported completely")
+    with TemporaryDirectory(dir=directory, prefix="prepare-") as temporary:
+        output = Path(temporary) / "statistics"
+        with redirect_stdout(io.StringIO()):
+            if report_data.prepare(data_dir, output):
+                raise ValueError("financing statistics failed")
+        output.rename(statistics)
+    return collected_statistics(data_dir, statistics, page)
+
+
+def collected_statistics(data_dir, statistics, page_count):
     summary = report_data.read(statistics / "summary.json")
     return {
         "status": "complete",
-        "pages": page,
+        "pages": page_count,
         "input_count": summary["input_count"],
         "event_count": summary["event_count"],
         "company_count": summary["company_count"],
         "data_directory": str(data_dir),
         "statistics_directory": str(statistics),
     }
+
+
+class GatewayRequired(Exception):
+    pass
 
 
 def main():
@@ -263,6 +281,7 @@ def main():
     parser.add_argument("--industry-code")
     parser.add_argument("--industry-type")
     parser.add_argument("--angel-threshold-wan")
+    parser.add_argument("--gateway-pages", action="store_true", help="resume from programmatic Gateway page receipts")
     parser.add_argument("--project-limit", type=int, choices=range(1, 11), default=5)
     parser.add_argument("--output", type=Path, help="render and validate the standard HTML dashboard")
     args = parser.parse_args()
@@ -291,6 +310,30 @@ def main():
                 if {k: v for k, v in stored_scope.items() if v is not None} != scope:
                     raise ValueError("different scope requires a different directory")
                 result = {"status": "complete"}
+            elif args.gateway_pages:
+                from weekly_queue import receipt_name, request
+
+                def gateway_page(arguments):
+                    item = request("pevc_search_financing_companies", **arguments)
+                    for attempt in range(1, 4):
+                        item["attempt"] = attempt
+                        path = args.directory / receipt_name(item)
+                        if not path.exists():
+                            report_data.write(args.directory / "gateway-plan.json", [item])
+                            raise GatewayRequired()
+                        record = report_data.read(path)
+                        if "result" in record:
+                            try:
+                                report_data.rows(report_data.unwrap(record["result"]))
+                            except ValueError:
+                                continue
+                            return record["result"]
+                    raise ValueError("Gateway financing page failed after three attempts")
+
+                try:
+                    result = collect(args.directory, scope, gateway_page)
+                except GatewayRequired:
+                    result = {"status": "needs_gateway", "directory": args.directory.name}
             else:
                 endpoint = os.environ.get(ENDPOINT_ENV)
                 if not endpoint:
@@ -309,6 +352,9 @@ def main():
             elif result["status"] == "complete":
                 with exclusive_directory(statistics):
                     result.update(report_data.create_brief(statistics, args.project_limit))
+                    from collect_evidence import synchronize
+
+                    result["collection"] = synchronize(args.directory)
         print(report_data.dumps(result))
         return 0
     except (ValueError, TypeError, KeyError, OSError, InvalidOperation, CalledProcessError) as exc:

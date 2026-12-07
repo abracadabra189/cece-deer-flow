@@ -475,6 +475,7 @@ class ThreadState(AgentState):
     promoted: Annotated[PromotedTools | None, merge_promoted]
     delegations: Annotated[list[DelegationEntry], merge_delegations]
     skill_context: Annotated[list[SkillEntry], merge_skill_context]
+    skill_tool_policy: NotRequired[dict | None]
     tool_artifacts: Annotated[list[ArtifactEntry], merge_tool_artifacts]
     tool_artifact_processed: Annotated[list[str], merge_artifacts]
     task_notes: Annotated[dict | None, TaskNotesChannel(dict | None, merge_task_notes)]

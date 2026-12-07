@@ -141,11 +141,13 @@ def test_dashboard_cli_returns_small_receipt_and_validated_html(tmp_path, rows):
     result, stats, _ = run_cli(tmp_path, rows)
     assert result.returncode == 0, result.stderr
     page = tmp_path / "weekly.html"
-    command = [sys.executable, str(SCRIPT.with_name("render_weekly.py")), str(stats), str(page)]
+    cache = tmp_path / "render-cache"
+    command = [sys.executable, str(SCRIPT.with_name("render_weekly.py")), str(stats), str(page), "--receipt-dir", str(cache)]
     result = subprocess.run(command, capture_output=True, encoding="utf8")
     assert result.returncode == 0, result.stderr
     assert len(result.stdout) < 1024
     receipt = json.loads(result.stdout)
+    assert (cache / "dashboard.json").is_file() and not (stats / "dashboard.json").exists()
     assert receipt["events"] == len(rows)
     html = page.read_text(encoding="utf8")
     assert "brand-mark" in html and "brand-word" in html and "{{" not in html
@@ -584,3 +586,175 @@ def test_explicit_chain_is_preserved_and_does_not_replace_source_node(tmp_path):
     row = read(output, "events.json")[0]
     assert row["industry_node"] == "芯片"
     assert row["industry_chain"] == "前沿科技"
+
+
+@pytest.fixture
+def weekly_task(tmp_path, monkeypatch):
+    pytest.importorskip("fcntl", reason="Gateway stdio workers run on Linux")
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    import weekly_tasks
+
+    def enter(thread):
+        workspace = tmp_path / "users" / "operator" / "threads" / thread / "user-data" / "workspace"
+        workspace.mkdir(parents=True, exist_ok=True)
+        monkeypatch.chdir(workspace)
+        monkeypatch.setenv("TMPDIR", str(workspace / ".mcp" / "tmp"))
+        return workspace
+
+    root = tmp_path / "weekly-tasks"
+    monkeypatch.setenv("WEEKLY_TASK_ROOT", str(root))
+    workspace = enter("first")
+    launches = []
+    monkeypatch.setattr(weekly_tasks, "_spawn_worker", lambda task, *fds: launches.append(task))
+    return weekly_tasks, enter, root, workspace, launches
+
+
+def test_weekly_task_scoped_replay_refresh_and_cancel(weekly_task):
+    tasks, enter, _, _, launches = weekly_task
+    dates = {"start_date": "2026-11-23", "end_date": "2026-11-29"}
+    submit = tasks.submit_collection(**dates, rounds=["A轮", "天使轮"])
+    assert submit["status"] == "running"
+    assert tasks.submit_collection(**dates, rounds=["天使轮", "A轮", "天使轮"]) == submit
+    task_id = submit["task_id"]
+    assert tasks.status_collection(task_id)["status"] == "running"
+    assert len(launches) == 3  # Each poll/replay recovers the missing worker.
+    assert tasks.cancel_collection(task_id)["status"] == "cancelled"
+    assert tasks.status_collection(task_id)["status"] == "cancelled"
+    assert tasks.submit_collection(**dates, rounds=["天使轮", "A轮"]) == submit
+    assert len(launches) == 3
+    with pytest.raises(ValueError, match="request_id"):
+        tasks.submit_collection(**dates, refresh=True)
+    fresh = tasks.submit_collection(**dates, refresh=True, request_id="new-1")
+    assert fresh != submit
+    assert tasks.submit_collection(**dates, refresh=True, request_id="new-1") == fresh
+    with pytest.raises(ValueError, match="request_id"):
+        tasks.submit_collection(**dates, request_id="new-1", region="上海")
+    enter("second")
+    assert tasks.status_collection(task_id)["error_code"] == "task_not_found"
+    assert tasks.cancel_collection(task_id)["error_code"] == "task_not_found"
+    assert tasks.submit_collection(**dates, rounds=["A轮", "天使轮"]) != submit
+
+
+def test_weekly_task_publication_and_terminal_replay(weekly_task):
+    import os
+
+    tasks, _, _, workspace, launches = weekly_task
+    receipt = tasks.submit_collection("2026-11-23", "2026-11-29")
+    task_id = receipt["task_id"]
+    published = workspace / ("weekly-" + task_id)
+
+    def collect(work, params, check_cancel):
+        check_cancel()
+        assert workspace not in work.parents
+        assert params["project_limit"] == 5
+        (work / "data").mkdir()
+        (work / "data" / "facts.json").write_text("[]")
+        return {"materials": {"facts": "data/facts.json"}}
+
+    fd = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        tasks._run_worker(launches[0], fd, collect)
+    finally:
+        os.close(fd)
+    done = tasks.status_collection(task_id)
+    assert done["status"] == "completed"
+    assert done["result"]["workspace_directory"] == f"/mnt/user-data/workspace/{published.name}"
+    assert (published / done["result"]["materials"]["facts"]).read_text() == "[]"
+    assert published.stat().st_mode & 0o005 == 0o005
+    assert tasks.cancel_collection(task_id) == done
+    assert tasks.submit_collection("2026-11-23", "2026-11-29") == receipt
+    assert len(launches) == 1
+
+
+def test_weekly_task_rejects_workspace_alias_and_occupied_destination(weekly_task, monkeypatch, tmp_path):
+    import os
+
+    tasks, _, _, workspace, launches = weekly_task
+    receipt = tasks.submit_collection("2026-11-23", "2026-11-29")
+    private = tmp_path / "private"
+    private.mkdir()
+    destination = workspace / ("weekly-" + receipt["task_id"])
+    destination.symlink_to(private, target_is_directory=True)
+    fd = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        tasks._run_worker(launches[0], fd, lambda work, params, check: {"materials": {}})
+    finally:
+        os.close(fd)
+    assert tasks.status_collection(receipt["task_id"])["status"] == "failed"
+    assert destination.is_symlink()
+    assert list(private.iterdir()) == []
+    alias = tmp_path / "users" / "operator" / "threads" / "other" / "user-data" / "workspace"
+    alias.parent.mkdir(parents=True)
+    alias.symlink_to(workspace, target_is_directory=True)
+    monkeypatch.setenv("TMPDIR", str(alias / ".mcp" / "tmp"))
+    with pytest.raises(ValueError, match="workspace"):
+        tasks.status_collection(receipt["task_id"])
+
+
+def test_weekly_task_cancel_after_committed_rename_returns_completed(weekly_task):
+    import os
+
+    tasks, _, _, workspace, launches = weekly_task
+    task_id = tasks.submit_collection("2026-11-23", "2026-11-29")["task_id"]
+    task = launches[0]
+    path = task / "state.json"
+    running = path.read_bytes()
+    fd = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        tasks._run_worker(task, fd, lambda *_: {"materials": {}})
+    finally:
+        os.close(fd)
+    completed = tasks.status_collection(task_id)
+    path.write_bytes(running)  # simulate death between rename and state write
+    assert tasks.cancel_collection(task_id) == completed
+    assert len(launches) == 1
+
+
+def test_weekly_task_stdio_tools_and_detached_worker(tmp_path):
+    import asyncio
+    import os
+
+    pytest.importorskip("fcntl")
+    pytest.importorskip("mcp")
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    workspace = tmp_path / "users" / "u" / "threads" / "t" / "user-data" / "workspace"
+    workspace.mkdir(parents=True)
+    config = tmp_path / "extensions.json"
+    config.write_text(json.dumps({"mcpInterceptors": ["fixture"]}))
+    server = StdioServerParameters(
+        command=sys.executable,
+        args=["-I", str(SCRIPT.parent / "weekly_gateway.py")],
+        cwd=workspace,
+        env={
+            **os.environ,
+            "TMPDIR": str(workspace / ".mcp" / "tmp"),
+            "WEEKLY_TASK_ROOT": str(tmp_path / "tasks"),
+            "WEEKLY_MCP_CONFIG": str(config),
+        },
+    )
+
+    async def exercise():
+        async with stdio_client(server) as streams, ClientSession(*streams) as client:
+            await client.initialize()
+            names = {tool.name for tool in (await client.list_tools()).tools}
+            assert names == {"submit_collection", "status_collection", "cancel_collection"}
+            result = await client.call_tool(
+                "submit_collection", {"start_date": "2026-11-23", "end_date": "2026-11-29"}
+            )
+            assert not result.isError and result.structuredContent["status"] == "running"
+            task_id = result.structuredContent["task_id"]
+        # New MCP process and session recover the handle using only the caller
+        # workspace binding. A deliberately unsupported upstream fails offline.
+        async with stdio_client(server) as streams, ClientSession(*streams) as client:
+            await client.initialize()
+            async with asyncio.timeout(10):
+                while True:
+                    result = await client.call_tool("status_collection", {"task_id": task_id})
+                    assert not result.isError
+                    if result.structuredContent["status"] == "failed":
+                        assert "interceptors" in result.structuredContent["error"]
+                        break
+                    await asyncio.sleep(0.05)
+    asyncio.run(exercise())

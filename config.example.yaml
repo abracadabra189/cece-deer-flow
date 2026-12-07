@@ -2412,6 +2412,8 @@ hitl_approval:
 # Configure skills directory for specialized agent workflows
 
 skills:
+  # Per-skill tool names permitted by the operator when that skill is activated.
+  tool_policies: {}
   # Skills source root read by the Gateway (contains public/ and legacy custom/).
   # Absolute, or relative to DEER_FLOW_PROJECT_ROOT (process cwd when unset).
   # Default: skills under that root, with a source-checkout fallback to repo skills/.

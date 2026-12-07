@@ -101,7 +101,7 @@ def sha(value):
     return hashlib.sha256(dumps(value).encode("utf-8")).hexdigest()
 
 
-def unwrap(value):
+def unwrap_envelope(value):
     for _ in range(12):
         if isinstance(value, str):
             value = loads(value)
@@ -122,6 +122,11 @@ def unwrap(value):
             value = value[0]["text"]
         else:
             break
+    return value
+
+
+def unwrap(value):
+    value = unwrap_envelope(value)
     if (
         not isinstance(value, dict)
         or value.get("状态码") not in ("查询成功", "查询无数据")
@@ -522,9 +527,11 @@ def import_results(directory, manifest, base):
             }
         )
         existing[query_id] = q
-        journal["queries"] = list(existing.values())
-        write(path, journal)
+    journal["queries"] = list(existing.values())
     summary = rebuild(directory, journal)
+    # The journal commits the batch. A restart before this write replays the
+    # archived receipts and regenerates every derived module.
+    write(path, journal)
     return {
         "directory": str(directory),
         "queries": len(existing),
@@ -673,28 +680,35 @@ def statistics_view(args):
     }
 
 
+def evidence_excerpt(directory, q):
+    item = {"tool": q["tool"], "arguments": q["arguments"], "status": q["status"]}
+    if q.get("extracted"):
+        data = read(directory / q["extracted"])
+        item["evidence"] = q["extracted"]
+        if q.get("empty"):
+            item["empty"] = True
+        if isinstance(data, dict) and isinstance(data.get("列表"), list):
+            item["count"] = len(data["列表"])
+            data = data["列表"][:3]
+        excerpt = dumps(data)
+        item["excerpt"] = excerpt[:700] + ("…" if len(excerpt) > 700 else "")
+    if q.get("issue"):
+        item["issue"] = q["issue"]
+    return item
+
+
 def view(args):
     if args.module == "project_evidence":
         if not args.company:
             raise ValueError("项目证据摘要需要 --company 工商全称")
         journal = read(args.directory / "queries.json")
+        links = args.directory / "related-evidence.json"
+        related = set(read(links).get(args.company, [])) if links.exists() else set()
         items = []
         for q in journal["queries"]:
-            if q["arguments"].get("company_name") != args.company:
+            if q["arguments"].get("company_name") != args.company and q["id"] not in related:
                 continue
-            item = {"tool": q["tool"], "arguments": q["arguments"], "status": q["status"]}
-            if q.get("extracted"):
-                data = read(args.directory / q["extracted"])
-                item["evidence"] = q["extracted"]
-                if isinstance(data, dict) and isinstance(data.get("列表"), list):
-                    item["count"] = len(data["列表"])
-                    data = data["列表"][:3]
-                # A text excerpt is for orientation; the artifact retains full fields and precision.
-                excerpt = dumps(data)
-                item["excerpt"] = excerpt[:700] + ("…" if len(excerpt) > 700 else "")
-            if q.get("issue"):
-                item["issue"] = q["issue"]
-            items.append(item)
+            items.append(evidence_excerpt(args.directory, q))
         return {"company_name": args.company, "total": len(items), "items": items[args.offset:args.offset + args.limit]}
     if args.statistics_dir:
         if args.evidence:

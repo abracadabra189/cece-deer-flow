@@ -59,6 +59,7 @@ from deerflow.agents.middlewares.view_image_middleware import _IMAGE_CONTEXT_MES
 from deerflow.config.agents_config import load_agent_config
 from deerflow.config.app_config import AppConfig, get_app_config
 from deerflow.config.database_config import resolve_checkpoint_graph_cache_max
+from deerflow.config.skills_config import SKILL_TASK_NOTIFICATION
 from deerflow.knowledge_scope import KNOWLEDGE_SCOPE_KEY, KNOWLEDGE_SCOPE_RUNTIME_KEY
 from deerflow.mcp_scope import (
     THREAD_INCARNATION_METADATA_GUARD_KEY,
@@ -187,6 +188,7 @@ _SERVER_OWNED_MESSAGE_METADATA_KEYS = (
             # Only the scheduler's internal launch may mark a message as a
             # scheduled run prompt.
             SCHEDULED_ORIGIN_KEY,
+            SKILL_TASK_NOTIFICATION,
             _DYNAMIC_CONTEXT_REMINDER_KEY,
             _REMINDER_DATE_KEY,
             _IMAGE_CONTEXT_MESSAGE_MARKER_KEY,
@@ -653,7 +655,7 @@ def _normalize_input_messages(
 #: record that clearing a satisfied goal writes; a caller copy would forge one.
 #: Older checkpoints can contain loop detection's record of frequency-capped
 #: tools. Reserve its channel for server-owned state.
-SERVER_OWNED_STATE_CHANNELS = frozenset({"sandbox", "thread_data", "viewed_images", "goal_outcome", "applied_run_inputs", LOOP_CAP_STATE_KEY, IMPORTED_HISTORY_CHANNEL})
+SERVER_OWNED_STATE_CHANNELS = frozenset({"sandbox", "thread_data", "viewed_images", "goal_outcome", "applied_run_inputs", "skill_tool_policy", LOOP_CAP_STATE_KEY, IMPORTED_HISTORY_CHANNEL})
 
 #: The ``write_todos`` status contract the todo middleware renders.
 _TODO_STATUSES = frozenset({"pending", "in_progress", "completed", "blocked", "waiting"})
@@ -3584,7 +3586,7 @@ async def launch_scheduled_thread_run(
     return {"run_id": record.run_id, "thread_id": record.thread_id}
 
 
-def _mcp_task_notification_prompt(event: dict[str, Any]) -> str:
+def _mcp_task_notification_prompt(event: dict[str, Any], *, resume_skill: bool = False) -> str:
     """Build the internal user turn for one immutable MCP task event snapshot."""
     payload = frame_untrusted_text(json.dumps(event, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str))
     instruction = (
@@ -3594,6 +3596,8 @@ def _mcp_task_notification_prompt(event: dict[str, Any]) -> str:
         "cannot resume the remote task with user input yet. When tracking_degraded is true, explain "
         "that DeerFlow will continue retrying at a lower frequency."
     )
+    if resume_skill:
+        instruction += " The selected skill's background task completed. Resume the original user request now. Use the published materials to finish and deliver its requested artifact."
     return f"{instruction}\n\n{payload}"
 
 
@@ -3609,6 +3613,19 @@ async def launch_mcp_task_notification_run(
     event: dict[str, Any],
 ) -> dict[str, Any]:
     """Idempotently launch the Agent run that delivers one task event."""
+    task_name = event.get("task_name")
+    phase = event.get("status")
+    additional = {"hide_from_ui": True}
+    notification_config = None
+    if isinstance(task_name, str) and task_name:
+        app_config = await asyncio.to_thread(get_app_config)
+        skills = sorted(name for name, rule in app_config.skills.tool_policies.items() if rule.notification_task == task_name)
+        if skills:
+            additional.update({SKILL_TASK_NOTIFICATION: phase or "status", "skill_references": skills})
+            limits = [app_config.skills.tool_policies[name].notification_recursion_limit for name in skills]
+            configured_limit = min((limit for limit in limits if limit is not None), default=None)
+            if phase == "completed" and configured_limit is not None:
+                notification_config = {"recursion_limit": configured_limit}
     request = SimpleNamespace(
         app=app,
         headers={INTERNAL_OWNER_USER_ID_HEADER_NAME: owner_user_id},
@@ -3621,8 +3638,8 @@ async def launch_mcp_task_notification_run(
             "messages": [
                 {
                     "role": "user",
-                    "content": _mcp_task_notification_prompt(event),
-                    "additional_kwargs": {"hide_from_ui": True},
+                    "content": _mcp_task_notification_prompt(event, resume_skill=SKILL_TASK_NOTIFICATION in additional and phase == "completed"),
+                    "additional_kwargs": additional,
                 }
             ]
         },
@@ -3634,7 +3651,7 @@ async def launch_mcp_task_notification_run(
                 "dispatch_attempt": dispatch_attempt,
             }
         },
-        config=None,
+        config=notification_config,
         context={"non_interactive": True, "user_id": owner_user_id},
         webhook=None,
         checkpoint_id=None,

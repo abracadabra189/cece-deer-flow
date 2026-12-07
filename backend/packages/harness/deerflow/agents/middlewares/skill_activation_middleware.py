@@ -21,6 +21,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from deerflow.agents.middlewares.skill_usage import SKILL_USAGE_KEY, SKILL_USAGES_KEY, build_skill_usage, record_skill_usage
 from deerflow.authz.activation_decisions import ActivationDecisions
+from deerflow.config.skills_config import SKILL_TASK_NOTIFICATION
 from deerflow.runtime.events.catalog import (
     MIDDLEWARE_SKILL_ACTIVATION_TAG,
     MIDDLEWARE_SKILL_SECRETS_TAG,
@@ -112,6 +113,8 @@ def is_slash_skill_activation_reminder(message: object) -> bool:
 
 
 def _is_user_activation_target(message: object) -> bool:
+    if isinstance(message, HumanMessage) and message.additional_kwargs.get(SKILL_TASK_NOTIFICATION) == "completed" and message.additional_kwargs.get("skill_references"):
+        return True
     return is_real_user_message(message)
 
 
@@ -487,7 +490,7 @@ Follow this skill before choosing a general workflow. Load supporting resources 
         run_key = self._activation_run_key(target)
         recorded = self._recorded_activation(run_context, run_key)
         if recorded is not None:
-            if self._target_answered(messages, target_index):
+            if self._target_answered(messages, target_index) and target.additional_kwargs.get(SKILL_TASK_NOTIFICATION) != "completed":
                 return None
             return target_index, target, _ActivationResolution(activation=recorded, replayed=True), run_key
 

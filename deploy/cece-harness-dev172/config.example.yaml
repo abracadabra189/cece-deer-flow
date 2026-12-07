@@ -260,6 +260,17 @@ input_polish:
 
 skills:
   deferred_discovery: true
+  tool_policies:
+    cecemate-early-stage-project-weekly:
+      required_tools: [weekly_submit_collection]
+      allowed_tools: [read_file]
+      notification_tools: [read_file, write_file, bash, present_files]
+      notification_required_tools: [bash, present_files]
+      notification_task: weekly-financing-collection
+      notification_recursion_limit: 600
+
+mcp_tasks:
+  enabled: true
 
 # ============================================================================
 # Auto Skill —— 运行结束后自动沉淀技能
@@ -372,7 +383,6 @@ sandbox:
     DISABLE_CODE_SERVER: "true"
     DISABLE_VNC: "true"
     HYDC_API_KEY: $HYDC_API_KEY
-    CECE_WEEKLY_PEVC_MCP_URL: "http://172.25.18.172:18910/cece-mcp-servers/PEVC/stream"
   network:
     mode: open
 

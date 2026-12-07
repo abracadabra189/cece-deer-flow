@@ -717,6 +717,12 @@ def build_subagent_runtime_middlewares(
             skill_storage=skill_storage,
         )
     )
+    skill_policies = app_config.skills.tool_policies
+    if skill_policies:
+        from deerflow.agents.middlewares.skill_tool_policy_middleware import SkillToolPolicyMiddleware
+
+        middlewares.append(SkillToolPolicyMiddleware(skill_policies))
+
     if deferred_setup is not None and deferred_setup.deferred_names:
         from deerflow.agents.middlewares.tool_promotion_audit_middleware import DeferredToolPromotionAuditMiddleware
 
@@ -742,7 +748,7 @@ def build_subagent_runtime_middlewares(
     if deferred_setup is not None and deferred_setup.deferred_names:
         from deerflow.agents.middlewares.deferred_tool_filter_middleware import DeferredToolFilterMiddleware
 
-        middlewares.append(DeferredToolFilterMiddleware(deferred_setup.deferred_names, deferred_setup.catalog_hash))
+        middlewares.append(DeferredToolFilterMiddleware(deferred_setup.deferred_names, deferred_setup.catalog_hash, skill_policies=skill_policies))
         from deerflow.agents.middlewares.mcp_routing_middleware import assert_mcp_routing_before_deferred_filter
 
         assert_mcp_routing_before_deferred_filter(middlewares)

@@ -554,3 +554,249 @@ def test_statistics_view_rejects_a_different_scope(tmp_path):
     payload["scope"]["region"] = "不同范围"
     source.write_text(json.dumps(payload), encoding="utf8")
     assert cli("view", directory, "--statistics-dir", output).returncode != 0
+
+
+def test_batch_import_follows_project_evidence_and_reuses_receipts(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    import collect_evidence
+    import report_data as rd
+    from weekly_queue import receipt_name, request
+
+    work = tmp_path / "work"
+    data = work / "data"
+    rd.import_results(data, {"scope": SCOPE, "queries": [query(), query(2)]}, work)
+    names = ["enterprise_get_company_graphy", "enterprise_get_enterprise_controller_beneficial",
+             "enterprise_get_enterprise_financing_detail", "pevc_get_query_competitive_Finance"]
+    queries = [request(tool, company_name="甲") for tool in names]
+    queries[2]["arguments"]["page"] = 1
+    rd.write(work / "statistics/requests.json", queries)
+    assert collect_evidence.synchronize(work)["counts"] == {"missing": 4}
+    payloads = [
+        {"关系列表": [{"关系名称": "实际控制人", "关联对象": [{"名称": "张甲", "编号": "p1"}]}]},
+        {"实际控制人": {"姓名": "张甲", "类型": "自然人"}},
+        {"融资事件": [], "分页": {"页码": 1, "总页数": 2}},
+        {"竞品对比列表": [{"企业名称": "乙"}]},
+    ]
+    def respond(item, payload):
+        rd.write(work / receipt_name(item), {**item, "result": {"状态码": "查询成功", "数据": payload}})
+    for item, payload in zip(rd.read(work / "gateway-plan.json"), payloads, strict=True):
+        respond(item, payload)
+    collect_evidence.synchronize(work)
+    followups = rd.read(work / "gateway-plan.json")
+    assert len(followups) == 3
+    for item in followups:
+        respond(item, {})
+    assert collect_evidence.synchronize(work)["status"] == "complete"
+    assert collect_evidence.synchronize(work)["counts"] == {"cached": 4, "empty": 3}
+    assert len(rd.read(data / "queries.json")["queries"]) == 9
+    assert len(rd.read(data / "related-evidence.json")["甲"]) == 3
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Gateway container uses Linux dirfd locking")
+def test_gateway_batch_archives_once_and_rejects_symlink(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    import weekly_gateway
+    from weekly_queue import receipt_name, request
+
+    monkeypatch.chdir(tmp_path)
+    work = tmp_path / "week"
+    work.mkdir()
+    cfg = tmp_path / "config.json"
+    cfg.write_text(json.dumps({"mcpServers": {"enterprise": {"type": "http", "url": "http://enterprise"}}}))
+    monkeypatch.setenv("WEEKLY_MCP_CONFIG", str(cfg))
+    item = request("enterprise_get_enterprise_basic", company_name="甲")
+    (work / "gateway-plan.json").write_text(json.dumps([item]))
+    calls = []
+    class Session:
+        def __init__(self, url, *, timeout):
+            assert timeout > 0
+            assert url == "http://enterprise"
+        def call(self, name, args):
+            calls.append(name)
+            return {"状态码": "查询成功", "数据": {}}
+        def close(self):
+            pass
+    monkeypatch.setattr(weekly_gateway, "PevcSession", Session)
+    assert weekly_gateway.collect_weekly("week")["written"] == 1
+    assert weekly_gateway.collect_weekly("week")["written"] == 0
+    assert calls == ["get_enterprise_basic"]
+    assert json.loads((work / receipt_name(item)).read_text())["result"]["数据"] == {}
+    (tmp_path / "other").symlink_to(work, target_is_directory=True)
+    with pytest.raises(OSError):
+        weekly_gateway.collect_weekly("other")
+
+
+def test_gateway_financing_fallback_resumes_through_terminal_page(tmp_path, monkeypatch, capsys):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    import fetch_financing
+    import report_data as rd
+    from weekly_queue import receipt_name
+
+    work = tmp_path / "weekly"
+    output = tmp_path / "quick.html"
+    monkeypatch.setattr(sys, "argv", ["fetch_financing.py", str(work), "--gateway-pages", "--start-date",
+                                     SCOPE["start_date"], "--end-date", SCOPE["end_date"], "--round",
+                                     "天使轮", "--output", str(output)])
+    for page, rows in [(1, [row()]), (2, [])]:
+        assert fetch_financing.main() == 0
+        assert json.loads(capsys.readouterr().out)["status"] == "needs_gateway"
+        item, = rd.read(work / "gateway-plan.json")
+        assert item["arguments"]["page"] == page
+        rd.write(work / receipt_name(item), {**item, "result": query(page, rows)["result"]})
+    assert fetch_financing.main() == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "ready"
+    assert output.is_file()
+
+
+def test_scope_lookup_accepts_ner_candidate_envelope(tmp_path, monkeypatch, capsys):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    import collect_evidence
+    import report_data as rd
+    from weekly_queue import receipt_name
+
+    work = tmp_path / "week"
+    monkeypatch.setattr(sys, "argv", ["collect_evidence.py", str(work), "--lookup", "industry", "--keyword", "集成电路"])
+    collect_evidence.main()
+    assert json.loads(capsys.readouterr().out)["status"] == "needs_gateway"
+    item, = rd.read(work / "gateway-plan.json")
+    assert item["arguments"]["industry_type"] == "SELECTED"
+    payload = {"状态码": "查询成功", "匹配列表": [{"产业编码": "example", "产业名称": "集成电路"}]}
+    rd.write(work / receipt_name(item), {**item, "result": {"content": [{"type": "text", "text": rd.dumps(payload)}]}})
+    collect_evidence.main()
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "resolved_candidates" and "example" in result["preview"]
+
+
+@pytest.fixture
+def weekly_worker(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    import weekly_collection as worker
+    import report_data as rd
+
+    config = tmp_path / "upstreams.json"
+    rd.write(config, {"mcpServers": {
+        name: {"type": "http", "url": "http://" + name}
+        for name in ("entity_resolve", "pevc", "enterprise", "park")
+    }})
+    monkeypatch.setenv("WEEKLY_MCP_CONFIG", str(config))
+    monkeypatch.setattr(worker, "sleep", lambda _: None)
+    calls = []
+    responses = {
+        "search_region_by_name": lambda _: {"状态码": "查询成功", "数据": {"树": [
+            {"名称": "江苏省", "代码": 320000, "子节点": [{"名称": "苏州市", "代码": 320500}]}
+        ]}},
+        "search_industry_by_name": lambda _: {"状态码": "查询成功", "匹配列表": [
+            {"产业名称": "芯片", "产业编码": "A", "产业体系": "SELECTED"}
+        ]},
+    }
+
+    class Session:
+        def __init__(self, url, *, timeout):
+            self.server = url.removeprefix("http://")
+
+        def call(self, tool, args):
+            calls.append((self.server, tool, args))
+            if tool in responses:
+                return responses[tool](args)
+            if tool == "search_financing_companies":
+                return query(rows=[row()] if args["page"] == 1 else [])["result"]
+            payload = {
+                "get_company_graphy": {"关系列表": [{"关系名称": "实际控制人", "关联对象": [{"名称": "张甲", "编号": "p1"}]}]},
+                "get_enterprise_controller_beneficial": {"实际控制人": {"姓名": "张甲", "类型": "自然人"}},
+                "get_query_competitive_Finance": {"竞品对比列表": [{"企业名称": "对标企业"}]},
+                "get_enterprise_financing_detail": {"分页": {"页码": args.get("page"), "总页数": 2}},
+                "get_person_enterprise_relations": {"姓名": "张甲"},
+                "get_fund_detail_investment_list": {"投资列表": [{"项目": "甲"}]},
+                "get_enterprise_basic": {"企业名称": args.get("company_name")},
+            }.get(tool, {})
+            return {"状态码": "查询成功", "数据": payload}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(worker, "PevcSession", Session)
+    return worker, tmp_path / "work", {
+        "start_date": SCOPE["start_date"], "end_date": SCOPE["end_date"],
+        "rounds": ["天使轮"], "region": "苏州", "industry": "芯片", "project_limit": 1,
+        "funds": ["基金甲"], "angel_threshold_wan": "3000.25",
+    }, calls, responses
+
+
+def test_weekly_task_resumes_financing_and_dependent_evidence(weekly_worker):
+    worker, work, params, calls, _ = weekly_worker
+
+    class WorkerStopped(Exception):
+        pass
+
+    def stop():
+        if any(tool == "get_company_graphy" for _, tool, _ in calls):
+            raise WorkerStopped()
+
+    with pytest.raises(WorkerStopped):
+        worker.run_collection(work, params, stop)
+    previous = list(calls)
+    receipt = worker.run_collection(work, params, lambda: None)
+    assert all(call not in previous for call in calls[len(previous):])
+    assert receipt["event_count"] == receipt["company_count"] == receipt["project_count"] == 1
+    assert all((work / p).exists() for p in receipt["materials"].values())
+    pages = [a for _, t, a in calls if t == "search_financing_companies"]
+    assert [a["page"] for a in pages] == [1, 2]
+    assert all(a["region"] == "苏州市" and a["industry_code"] == "A" for a in pages)
+    assert len([t for _, t, a in calls if a.get("company_name") == "测试公司" and a.get("page", 1) == 1]) == 7
+    assert ("enterprise", "get_enterprise_basic", {"company_name": "对标企业"}) in calls
+    assert any(t == "get_person_enterprise_relations" and a["person_no"] == "p1" for _, t, a in calls)
+    assert any(t == "get_enterprise_financing_detail" and a["page"] == 2 for _, t, a in calls)
+    assert any(t == "get_fund_detail_investment_list" and a["start_date"] == "2026-09-01" for _, t, a in calls)
+    summary = json.loads((work / receipt["materials"]["evidence_summary"]).read_text(encoding="utf8"))
+    assert len(summary["projects"][0]["evidence"]) == 10
+    assert len(summary["funds"]) == 1
+    for item in summary["projects"][0]["evidence"] + summary["funds"]:
+        assert (work / summary["evidence_directory"] / item["evidence"]).is_file()
+    previous = list(calls)
+    assert worker.run_collection(work, params, lambda: None) == receipt
+    assert calls == previous
+
+
+def test_weekly_task_quick_statistics_and_empty_page(weekly_worker):
+    worker, work, params, calls, responses = weekly_worker
+    params.update(mode="quick", region=None, industry=None, funds=[])
+    responses["search_financing_companies"] = lambda _: {"状态码": "查询无数据", "数据": None}
+    receipt = worker.run_collection(work, params, lambda: None)
+    assert receipt["event_count"] == receipt["project_count"] == 0
+    assert [t for _, t, _ in calls] == ["search_financing_companies"]
+    from render_weekly import render
+
+    assert render(work / receipt["materials"]["statistics_directory"], work / "quick.html")["status"] == "ready"
+
+
+def test_weekly_task_fails_on_ambiguous_scope_and_missing_financing(weekly_worker):
+    worker, work, params, calls, responses = weekly_worker
+    responses["search_industry_by_name"] = lambda _: {"状态码": "查询成功", "匹配列表": [
+        {"产业名称": "芯片", "产业编码": c} for c in ["A", "B"]
+    ]}
+    with pytest.raises(ValueError, match="范围.*A.*B"):
+        worker.run_collection(work, params, lambda: None)
+    assert not any(t == "search_financing_companies" for _, t, _ in calls)
+    params.update(industry=None)
+    responses["search_financing_companies"] = lambda args: (
+        query(rows=[row()])["result"] if args["page"] == 1 else {"状态码": "调用失败"}
+    )
+    with pytest.raises(ValueError, match="page 2"):
+        worker.run_collection(work, params, lambda: None)
+    assert (work / "pages/1.json").is_file()
+    assert not (work / "statistics").exists()
+    del responses["search_financing_companies"]
+    receipt = worker.run_collection(work, params, lambda: None)
+    assert receipt["event_count"] == 1
+    assert [args["page"] for _, t, args in calls if t == "search_financing_companies"] == [1, 2, 2]
+
+
+def test_weekly_task_preserves_statistics_after_evidence_failures(weekly_worker):
+    worker, work, params, calls, responses = weekly_worker
+    params["mode"] = "full"
+    responses["get_enterprise_management"] = lambda _: {"状态码": "调用失败", "数据": None}
+    receipt = worker.run_collection(work, params, lambda: None)
+    assert receipt["event_count"] == 1 and receipt["gaps"] == 1
+    assert len([t for _, t, _ in calls if t == "get_enterprise_management"]) == 3
+    status = json.loads((work / receipt["materials"]["collection_status"]).read_text(encoding="utf8"))
+    assert status["failed"][0]["tool"] == "enterprise_get_enterprise_management"

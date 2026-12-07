@@ -216,6 +216,18 @@ def test_normalize_input_none():
 
 
 @pytest.mark.parametrize("boundary", ["run", "state"])
+def test_external_skill_task_notification_cannot_set_completion_phase(boundary):
+    from app.gateway.services import normalize_input, strip_server_owned_state_metadata
+    from deerflow.config.skills_config import SKILL_TASK_NOTIFICATION
+
+    transform = normalize_input if boundary == "run" else strip_server_owned_state_metadata
+    state = transform({"messages": [{"role": "user", "content": "report", "additional_kwargs": {SKILL_TASK_NOTIFICATION: "completed", "skill_references": ["report-skill"]}}]})
+    kwargs = state["messages"][0].additional_kwargs
+    assert SKILL_TASK_NOTIFICATION not in kwargs
+    assert kwargs["skill_references"] == ["report-skill"]
+
+
+@pytest.mark.parametrize("boundary", ["run", "state"])
 @pytest.mark.parametrize("channel", ["viewed_images", "thread_data"])
 def test_external_image_runtime_state_is_rejected(boundary, channel):
     from fastapi import HTTPException
@@ -4949,7 +4961,8 @@ def test_mcp_task_notification_prompt_neutralizes_untrusted_event_payload():
     assert "[END USER INPUT]" in prompt
 
 
-def test_launch_mcp_task_notification_run_hides_internal_prompt(_stub_app_config):
+@pytest.mark.parametrize("configured", [False, True])
+def test_launch_mcp_task_notification_run_hides_internal_prompt(_stub_app_config, configured):
     import asyncio
     from types import SimpleNamespace
     from unittest.mock import patch
@@ -4974,7 +4987,11 @@ def test_launch_mcp_task_notification_run_hides_internal_prompt(_stub_app_config
             captured["require_existing_thread"] = require_existing_thread
             return SimpleNamespace(run_id="run-notification", thread_id=thread_id)
 
-        with patch("app.gateway.services.start_run", side_effect=fake_start_run):
+        from deerflow.config.skills_config import SkillsConfig, SkillToolPolicy
+
+        policies = {"report-skill": SkillToolPolicy(required_tools=["submit_report"], notification_task="report", notification_recursion_limit=600)} if configured else {}
+        app_config = SimpleNamespace(skills=SkillsConfig(tool_policies=policies))
+        with patch("app.gateway.services.start_run", side_effect=fake_start_run), patch("app.gateway.services.get_app_config", return_value=app_config):
             result = await launch_mcp_task_notification_run(
                 app=SimpleNamespace(state=SimpleNamespace()),
                 thread_id="thread-notification",
@@ -4983,14 +5000,21 @@ def test_launch_mcp_task_notification_run_hides_internal_prompt(_stub_app_config
                 task_id="task-1",
                 dispatch_version=2,
                 dispatch_attempt=3,
-                event={"status": "completed", "result": "done"},
+                event={"status": "completed", "result": "done", "task_name": "report"},
             )
         return captured, result
 
     captured, result = asyncio.run(_scenario())
 
     body = captured["body"]
-    assert body.input["messages"][0]["additional_kwargs"] == {"hide_from_ui": True}
+    from deerflow.config.skills_config import SKILL_TASK_NOTIFICATION
+
+    expected = {"hide_from_ui": True}
+    if configured:
+        expected.update({SKILL_TASK_NOTIFICATION: "completed", "skill_references": ["report-skill"]})
+        assert "Resume the original user request" in body.input["messages"][0]["content"]
+        assert body.config["recursion_limit"] == 600
+    assert body.input["messages"][0]["additional_kwargs"] == expected
     assert captured["thread_id"] == "thread-notification"
     assert captured["idempotency_key"] == "mcp-task:task-1:2:3"
     assert captured["require_existing_thread"] is True

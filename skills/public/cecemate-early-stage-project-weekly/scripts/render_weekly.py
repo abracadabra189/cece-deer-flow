@@ -194,7 +194,7 @@ def dashboard_sections(s, ranks):
     )
 
 
-def render(statistics, output, editorial=None):
+def render(statistics, output, editorial=None, *, receipt_dir=None):
     """Reuse a validated artifact only for the same inputs, mode and destination."""
     sources = [statistics / name for name in (
         "progress.json", "summary.json", "events.json", "rankings.json", "raw/input.json"
@@ -206,14 +206,16 @@ def render(statistics, output, editorial=None):
     sources.extend([Path(__file__), SKILL / "scripts/prepare_data.py", SKILL / "scripts/weekly_brief.py",
                     VISUALS / "layout.html", VISUALS / "common.css"])
     signature = [sha256(path.read_bytes()).hexdigest() for path in sources]
-    receipt_path = statistics / ("weekly-report.json" if editorial else "dashboard.json")
+    cache = receipt_dir if receipt_dir is not None else statistics
+    cache.mkdir(parents=True, exist_ok=True)
+    receipt_path = cache / ("weekly-report.json" if editorial else "dashboard.json")
     if receipt_path.is_file() and output.is_file():
         saved = read(receipt_path)
         if (saved["inputs"] == signature and saved["receipt"]["path"] == str(output)
                 and saved["html_sha256"] == sha256(output.read_bytes()).hexdigest()):
             return saved["receipt"]
     receipt, digest = render_page(statistics, output, editorial)
-    with TemporaryDirectory(dir=statistics) as temporary:
+    with TemporaryDirectory(dir=cache) as temporary:
         checkpoint = Path(temporary) / "receipt.json"
         checkpoint.write_text(json.dumps({
             "inputs": signature, "html_sha256": digest, "receipt": receipt
@@ -458,11 +460,12 @@ if __name__ == "__main__":
     parser.add_argument("statistics", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--editorial", type=Path)
+    parser.add_argument("--receipt-dir", type=Path, help="writable cache for render receipts when statistics are published by the Gateway")
     args = parser.parse_args()
     try:
         print(
             json.dumps(
-                render(args.statistics, args.output, args.editorial), ensure_ascii=False
+                render(args.statistics, args.output, args.editorial, receipt_dir=args.receipt_dir), ensure_ascii=False
             )
         )
     except (

@@ -6,8 +6,17 @@ week in Beijing time. “本周科技赛道天使轮融资监测” covers angel
 through today. The dashboard shows one source industry node per event and marks
 unresolved assignments as pending. The cover counts industry chains. Disclosed
 amounts enter a single node group or the pending subtotal. Standard reports
-include ownership and peer research for selected projects. Request a quick
+submit a single background collection task for financing events, ownership, financing history and peer evidence. The task persists successful responses for recovery and publishes its materials to the submitting thread. Gateway wakes the chat when collection finishes; the Agent reads the evidence summaries, writes its analysis, and renders the report. Request a quick
 overview for a statistics-only report. Both use the same branded HTML renderer.
+
+Operators can set `skills.tool_policies` by canonical skill name. An activated
+skill uses the exact names in `required_tools` and `allowed_tools`, within the
+agent's existing permissions. The runtime stops the turn when a required tool
+is unavailable. `notification_task` binds a durable MCP task-set name to the
+skill. A completed notification reactivates the skill with
+`notification_tools` and stops if a tool listed in
+`notification_required_tools` is unavailable. The operator may set
+`notification_recursion_limit` within the Gateway ceiling.
 
 **Runtime tool approvals.** HITL approval is **disabled by default**. When it is
 disabled, tool calls can execute without runtime human review, and the Gateway

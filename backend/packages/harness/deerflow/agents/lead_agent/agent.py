@@ -601,6 +601,12 @@ def build_middlewares(
         )
     )
 
+    skill_policies = resolved_app_config.skills.tool_policies
+    if skill_policies:
+        from deerflow.agents.middlewares.skill_tool_policy_middleware import SkillToolPolicyMiddleware
+
+        middlewares.append(SkillToolPolicyMiddleware(skill_policies))
+
     # Observe the final tool_search Command after every inner result
     # transformer has run. Tool wrappers are first-in-list outermost, so this
     # must be registered before the deferred filter below.
@@ -714,7 +720,7 @@ def build_middlewares(
     if deferred_setup is not None and deferred_setup.deferred_names:
         from deerflow.agents.middlewares.deferred_tool_filter_middleware import DeferredToolFilterMiddleware
 
-        middlewares.append(DeferredToolFilterMiddleware(deferred_setup.deferred_names, deferred_setup.catalog_hash))
+        middlewares.append(DeferredToolFilterMiddleware(deferred_setup.deferred_names, deferred_setup.catalog_hash, skill_policies=skill_policies))
         from deerflow.agents.middlewares.mcp_routing_middleware import assert_mcp_routing_before_deferred_filter
 
         assert_mcp_routing_before_deferred_filter(middlewares)
