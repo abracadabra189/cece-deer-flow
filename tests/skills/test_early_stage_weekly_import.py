@@ -791,6 +791,24 @@ def test_weekly_task_fails_on_ambiguous_scope_and_missing_financing(weekly_worke
     assert [args["page"] for _, t, args in calls if t == "search_financing_companies"] == [1, 2, 2]
 
 
+def test_weekly_scope_preview_and_general_technology_scope(weekly_worker):
+    worker, work, params, calls, responses = weekly_worker
+    responses["search_industry_by_name"] = lambda _: {"状态码": "查询成功", "匹配列表": [
+        {"产业名称": "集成电路", "产业编码": "A", "所属路径": "信息技术>集成电路", "级别": "1"},
+        {"产业名称": "集成电路", "产业编码": "B", "所属路径": "先进制造>集成电路", "级别": "3"},
+    ]}
+    result = worker.resolve_scope("集成电路")
+    assert result["status"] == "needs_confirmation"
+    assert [row["path"] for row in result["candidates"]] == ["信息技术>集成电路", "先进制造>集成电路"]
+    assert [row["code"] for row in result["candidates"]] == ["A", "B"]
+    assert [name for _, name, _ in calls] == ["search_industry_by_name"]
+    assert worker.resolve_scope("科技赛道")["status"] == "all_industries"
+    calls.clear()
+    params.update(mode="quick", region=None, industry="科技赛道", funds=[])
+    assert worker.run_collection(work, params, lambda: None)["event_count"] == 1
+    assert all(name == "search_financing_companies" and "industry_code" not in args for _, name, args in calls)
+
+
 def test_weekly_task_preserves_statistics_after_evidence_failures(weekly_worker):
     worker, work, params, calls, responses = weekly_worker
     params["mode"] = "full"

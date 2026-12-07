@@ -70,14 +70,31 @@ class SkillToolPolicyMiddleware(AgentMiddleware):
                     if reference:
                         names.add(reference.name)
                 break
-        if target is None or target.id == current.get("turn_id"):
+        prior_ids = {tid for tid in current.get("prior_turn_ids", ()) if isinstance(tid, str) and tid}
+        cur_turn_id = current.get("turn_id")
+        is_stale_prior_turn = target is not None and target.id is not None and target.id in prior_ids
+        if target is None or target.id == cur_turn_id or is_stale_prior_turn:
             names.update(name for name in current.get("skills", ()) if isinstance(name, str))
             phase = current.get("phase", phase)
+            effective_turn_id = cur_turn_id if (target is None or is_stale_prior_turn) else target.id
+        else:
+            if isinstance(cur_turn_id, str) and cur_turn_id:
+                prior_ids.add(cur_turn_id)
+            effective_turn_id = target.id
         # A durable notification carries its original rule names. If an
         # operator removed a rule while the job ran, deliver it without tools.
         if phase == "initial":
             names.intersection_update(self.policies)
-        scope = {"skills": sorted(names), "phase": phase, "turn_id": target.id if target else current.get("turn_id")} if names else None
+        scope = (
+            {
+                "skills": sorted(names),
+                "phase": phase,
+                "turn_id": effective_turn_id,
+                "prior_turn_ids": sorted(prior_ids),
+            }
+            if names
+            else None
+        )
         return {"skill_tool_policy": scope} if scope != previous else None
 
     async def abefore_model(self, state, runtime):

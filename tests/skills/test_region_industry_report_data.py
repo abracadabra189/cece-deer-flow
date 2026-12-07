@@ -444,7 +444,56 @@ def test_full_collection_render_and_compliance_gate(tmp_path):
     assert "张江科学城" in html_text
     assert "新华社中国经济信息社" in html_text
 
-    # Forbidden word triggers violations
+    # Forbidden word triggers violations with exact field location
     bad_res = render_region.render_html(work, {"ch1_lead": "建议加快推进集成电路发展。"}, tmp_path / "bad.html")
     assert bad_res["status"] == "violations"
-    assert any(v["code"] == "forbidden_word" for v in bad_res["violations"])
+    assert any(v["code"] == "forbidden_word" and "ch1_lead" in v["detail"] for v in bad_res["violations"])
+
+
+def test_inspect_scope_four_tier_funnel_supersedes_child_nodes():
+    """e30d3f71 regression: XHICC L1 root must supersede same-named xh_ child nodes without asking user."""
+    disp = _FakeDispatcher(
+        {
+            "search_region_by_name": _wrap(
+                {"状态码": "查询成功", "数据": {"树": [{"名称": "上海市", "代码": "310000", "等级": "市级"}]}}
+            ),
+            "search_industry_by_name": lambda a: _wrap(
+                {
+                    "状态码": "查询成功",
+                    "匹配列表": (
+                        [
+                            {"产业编码": "XHICC005006", "产业名称": "集成电路", "产业体系": "SELECTED", "级别": "1", "根类目": "XHICC005006", "所属路径": "信息技术>集成电路"},
+                            {"产业编码": "xh_005007003006", "产业名称": "集成电路", "产业体系": "SELECTED", "级别": "3", "根类目": "XHICC005007", "所属路径": "信息技术>半导体>应用>集成电路"},
+                            {"产业编码": "xh_005032001001", "产业名称": "集成电路", "产业体系": "SELECTED", "级别": "3", "根类目": "XHICC005032", "所属路径": "信息技术>新一代信息技术>集成电路"},
+                        ]
+                        if a["keyword"] == "集成电路"
+                        else (
+                            [
+                                {"产业编码": "xh_005001001001", "产业名称": "芯片", "产业体系": "SELECTED", "级别": "4", "根类目": "XHICC005001", "所属路径": "信息技术>元宇宙>基础硬件>芯片"},
+                                {"产业编码": "xh_005001001002", "产业名称": "芯片", "产业体系": "SELECTED", "级别": "4", "根类目": "XHICC005001", "所属路径": "信息技术>元宇宙>另一支>芯片"},
+                                {"产业编码": "xh_001007001001", "产业名称": "芯片", "产业体系": "SELECTED", "级别": "4", "根类目": "XHICC001007", "所属路径": "高端装备>机器人>核心零部件>芯片"},
+                            ]
+                            if a["keyword"] == "芯片"
+                            else []
+                        )
+                    ),
+                }
+            ),
+        }
+    )
+
+    # Tier 1: unique XHICC L1 root supersedes 2 same-named xh_ children
+    res_ic = region_collection.inspect_scope(disp, "上海市", "集成电路")
+    assert res_ic["status"] == "unique"
+    assert res_ic["submit_args"]["industry_code"] == "XHICC005006"
+
+    # Tier 3: child-only matches deduplicated by root chain -> 2 options, not 3
+    res_chip = region_collection.inspect_scope(disp, "上海市", "芯片")
+    assert res_chip["status"] == "ambiguous"
+    assert len(res_chip["industry"]["candidates"]) == 2
+    assert all("label" in c for c in res_chip["industry"]["candidates"])
+
+    # Tier 4: empty -> not_found so LLM can retry with standard term
+    res_none = region_collection.inspect_scope(disp, "上海市", "旅游产业")
+    assert res_none["status"] == "not_found"
+    assert res_none["industry"]["candidates"] == []

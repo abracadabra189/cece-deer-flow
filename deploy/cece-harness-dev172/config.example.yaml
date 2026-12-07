@@ -270,7 +270,7 @@ skills:
       notification_recursion_limit: 600
     cecemate-region-industry-monitor:
       required_tools: [region_submit_collection]
-      allowed_tools: [read_file]
+      allowed_tools: [read_file, region_resolve_scope, ask_clarification]
       notification_tools: [read_file, write_file, bash, present_files]
       notification_required_tools: [bash, present_files]
       notification_task: region-industry-collection

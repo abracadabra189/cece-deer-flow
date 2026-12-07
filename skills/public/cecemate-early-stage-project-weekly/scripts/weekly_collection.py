@@ -5,6 +5,7 @@ from http.client import HTTPException
 import os
 from pathlib import Path
 from time import monotonic, sleep
+from typing import Any
 
 import report_data as rd
 from collect_evidence import synchronize
@@ -67,6 +68,49 @@ def region_nodes(nodes, parent=""):
         yield from region_nodes(children, path)
 
 
+TECH_SCOPE_LABELS = {"科技", "科技赛道", "科技领域", "全部科技赛道", "全科技赛道"}
+INDUSTRY_SYSTEMS = {"SELECTED", "CSF", "NSEI", "GB", "DE"}
+
+
+def industry_candidates(envelope, keyword, industry_type):
+    if not isinstance(envelope, dict) or envelope.get("状态码") not in ("查询成功", "查询无数据"):
+        raise ValueError("产业解析服务未返回成功或无数据状态")
+    if envelope["状态码"] == "查询无数据":
+        return []
+    candidates = {}
+    for row in envelope["匹配列表"]:
+        kind = row.get("industryType", row.get("产业体系", industry_type))
+        if kind != industry_type:
+            continue
+        name = row.get("产业名称") or row.get("name")
+        code = row.get("产业编码") or row.get("code")
+        if not isinstance(name, str) or not name or not isinstance(code, str) or not code:
+            raise ValueError("产业解析结果缺少名称或编码")
+        path = row.get("所属路径") or name
+        candidates.setdefault(code, {"name": name, "code": code, "industry_type": kind,
+                                     "path": path, "level": row.get("级别")})
+    items = list(candidates.values())
+    return [item for item in items if keyword in (item["name"], item["path"])] or items
+
+
+def resolve_scope(industry: str, industry_type: str = "SELECTED") -> dict[str, Any]:
+    """Preview industry options before submitting weekly collection. Use the returned code and system to submit a chosen industry."""
+    keyword = industry.strip()
+    industry_type = industry_type.strip().upper()
+    if not keyword or industry_type not in INDUSTRY_SYSTEMS:
+        raise ValueError("请填写产业名称，并使用支持的产业体系")
+    if keyword in TECH_SCOPE_LABELS:
+        return {"status": "all_industries", "scope": "按原版周报全产业取数，再依据原始产业节点分类"}
+    client = WeeklyUpstreams()
+    try:
+        raw = client.call(request("entity_resolve_search_industry_by_name", keyword=keyword, industry_type=industry_type))
+        candidates = industry_candidates(rd.unwrap_envelope(raw), keyword, industry_type)
+    finally:
+        client.close()
+    return {"status": "resolved" if len(candidates) == 1 else "needs_confirmation",
+            "keyword": keyword, "candidates": candidates[:10]}
+
+
 def resolve(work, kind, keyword, industry_type, save):
     args = {"keyword": keyword}
     if kind == "industry":
@@ -87,15 +131,8 @@ def resolve(work, kind, keyword, industry_type, save):
             if envelope["状态码"] == "查询无数据":
                 candidates = []
             elif kind == "industry":
-                candidates = []
-                for row in envelope["匹配列表"]:
-                    if row.get("industryType", row.get("产业体系", industry_type)) != industry_type:
-                        continue
-                    name = row.get("产业名称") or row.get("name")
-                    code = row.get("产业编码") or row.get("code")
-                    if not isinstance(name, str) or not name or not isinstance(code, str) or not code:
-                        raise ValueError("产业解析结果缺少名称或编码")
-                    candidates.append((name, code, name, True))
+                candidates = [(row["name"], row["code"], row["path"], True)
+                              for row in industry_candidates(envelope, keyword, industry_type)]
             else:
                 candidates = list(region_nodes(envelope["数据"]["树"]))
         except (KeyError, ValueError, TypeError, AttributeError) as exc:
@@ -167,7 +204,7 @@ def run_collection(work: Path, params: dict, check_cancel) -> dict:
         if params.get("industry_code"):
             scope["industry_code"] = params["industry_code"]
             scope["industry_type"] = params.get("industry_type") or "SELECTED"
-        elif params.get("industry"):
+        elif params.get("industry") and params["industry"] not in TECH_SCOPE_LABELS:
             scope["industry_type"] = params.get("industry_type") or "SELECTED"
             scope["industry"], scope["industry_code"] = resolve(
                 work, "industry", params["industry"], scope["industry_type"], save

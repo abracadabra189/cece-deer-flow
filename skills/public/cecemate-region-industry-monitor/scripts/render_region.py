@@ -214,7 +214,30 @@ def _cn_sub(idx: int) -> str:
     return f"（{CN_NUMS[idx]}）" if idx < len(CN_NUMS) else f"（{idx + 1}）"
 
 
-def _check_compliance(html_text: str, cover_html: str, expected_figs: int) -> list[dict[str, str]]:
+def _find_editorial_hits(editorial: dict[str, Any], word: str) -> list[str]:
+    hits: list[str] = []
+    for k, v in editorial.items():
+        if isinstance(v, str) and word in v:
+            idx = v.index(word)
+            snippet = v[max(0, idx - 18) : idx + len(word) + 18]
+            hits.append(f"{k}:「...{snippet}...」")
+        elif isinstance(v, list):
+            for i, item in enumerate(v):
+                if isinstance(item, dict):
+                    for sk, sv in item.items():
+                        if isinstance(sv, str) and word in sv:
+                            idx = sv.index(word)
+                            snippet = sv[max(0, idx - 15) : idx + len(word) + 15]
+                            hits.append(f"{k}[{i}].{sk}:「...{snippet}...」")
+    return hits[:3]
+
+
+def _check_compliance(
+    html_text: str,
+    cover_html: str,
+    expected_figs: int,
+    editorial: dict[str, Any] | None = None,
+) -> list[dict[str, str]]:
     violations: list[dict[str, str]] = []
     # Strip style block and exclude appendix section before scanning main body prose
     body_only = re.sub(r"<style>.*?</style>", "", html_text, flags=re.S)
@@ -223,7 +246,9 @@ def _check_compliance(html_text: str, cover_html: str, expected_figs: int) -> li
 
     for w in FORBIDDEN_WORDS + FORBIDDEN_PERIOD_WORDS:
         if w in main_plain:
-            violations.append({"code": "forbidden_word", "detail": f"正文出现禁用词「{w}」"})
+            locs = _find_editorial_hits(editorial or {}, w)
+            loc_str = f"（定位：{'; '.join(locs)}）" if locs else ""
+            violations.append({"code": "forbidden_word", "detail": f"正文出现禁用词「{w}」{loc_str}"})
 
     if re.search(r"XHICC\d+|dz_[a-zA-Z0-9_]+|\b\d{6}\b", cover_html):
         violations.append({"code": "cover_internal_id", "detail": "封面包含产业编码或区域代码等内部标识"})
@@ -889,7 +914,7 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
         "</div>\n</body>\n</html>\n"
     )
 
-    violations = _check_compliance(full_html, cover_html, figs.n)
+    violations = _check_compliance(full_html, cover_html, figs.n, editorial)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(full_html, encoding="utf-8")
 

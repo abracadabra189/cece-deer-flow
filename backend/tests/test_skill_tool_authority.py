@@ -384,3 +384,49 @@ def test_skill_deferred_exemption_is_limited_to_current_policy_and_phase():
     assert middleware._hidden({"skill_tool_policy": scope}) == {"report_render", "other_query"}
     assert middleware._hidden({"skill_tool_policy": {**scope, "phase": "completed"}}) == {"report_submit", "other_query"}
     assert middleware._hidden({"skill_tool_policy": {**scope, "skills": ["unknown"]}}) == {"report_submit", "report_render", "other_query"}
+
+
+def test_completed_phase_survives_summarization_removing_notification_message():
+    from deerflow.agents.middlewares.skill_tool_policy_middleware import SkillToolPolicyMiddleware, resolve_skill_tool_limits
+    from deerflow.config.skills_config import SKILL_TASK_NOTIFICATION, SkillToolPolicy
+
+    policy = SkillToolPolicy(
+        required_tools=["region_submit_collection"],
+        allowed_tools=["read_file"],
+        notification_tools=["read_file", "write_file", "bash", "present_files"],
+        notification_required_tools=["bash", "present_files"],
+        notification_task="region-industry-collection",
+    )
+    mw = SkillToolPolicyMiddleware({"region-skill": policy})
+
+    # Turn 1: initial user prompt
+    h1 = HumanMessage(id="turn-1", content="report", additional_kwargs={"skill_references": ["region-skill"]})
+    state = {"messages": [h1]}
+    state.update(mw.before_model(state, None) or {})
+    assert state["skill_tool_policy"]["phase"] == "initial"
+
+    # Turn 2: background task completed notification
+    h2 = HumanMessage(
+        id="turn-2",
+        content="completed",
+        additional_kwargs={SKILL_TASK_NOTIFICATION: "completed", "skill_references": ["region-skill"]},
+    )
+    state["messages"] = [h1, h2]
+    state.update(mw.before_model(state, None) or {})
+    assert state["skill_tool_policy"]["phase"] == "completed"
+    _, allowed = resolve_skill_tool_limits(state, mw.policies)
+    assert "present_files" in allowed and "bash" in allowed
+
+    # Mid-Turn 2: summarization drops h2, leaving h1 + summary HumanMessage
+    summary = HumanMessage(id="sum-1", name="summary", content="## SESSION INTENT ...")
+    state["messages"] = [h1, summary]
+    state.update(mw.before_model(state, None) or {})
+    assert state["skill_tool_policy"]["phase"] == "completed"
+    _, allowed_after = resolve_skill_tool_limits(state, mw.policies)
+    assert "present_files" in allowed_after and "bash" in allowed_after
+
+    # Turn 3: genuinely new user message exits completed policy cleanly
+    h3 = HumanMessage(id="turn-3", content="ordinary question")
+    state["messages"] = [h1, summary, h3]
+    state.update(mw.before_model(state, None) or {})
+    assert state["skill_tool_policy"] is None

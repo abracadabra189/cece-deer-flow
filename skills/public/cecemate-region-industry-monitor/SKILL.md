@@ -17,13 +17,15 @@ version: 7.0.0
 
 # 区域产业发展监测报告
 
-## 第一轮：提交取数
+## 第一轮：口径识别与提交取数
 
-区域与产业均为必填；缺失任意一项时先向用户问一句，不自行假设。
+区域与产业均为必填；缺失任意一项时先用 `ask_clarification` 问一句，不自行假设。
 
-调用 `region_submit_collection` 一次，传入 `region`、`industry` 以及用户明确指定的 `as_of`、`benchmark_regions` 或 `mode`（默认 `full`；仅纯统计速览时选 `quick`）。提交后将任务已受理和范围告知用户并结束当前轮次，等待后台完成后自动唤醒同一会话。等待期间不轮询进度、不重复提交。
-
-若后台返回 `input_required`（地区重名、产业词为别名/子节点或多条新华链并列），向用户列出候选请其选定；用户确认后带 `region_code` 或 `industry_code` + `industry_type` 重新调用 `region_submit_collection`。提交工具不可用时告知“区域产业监测采集服务不可用”并结束。
+1. **先识别口径**：自行将用户口语转为标准行政区名与标准产业词（例如「北京」→「北京市」、「浙江机器人产业」→ 地区「浙江省」+ 产业「机器人」），调用 `region_resolve_scope(region, industry)`。
+   - 若返回 `status == "unique"`：直接使用返回的 `submit_args` 调用 `region_submit_collection`（连同用户指定的 `as_of`、`benchmark_regions` 或 `mode`）。
+   - 若返回 `status == "not_found"`：自行换标准词或上位词重试 `region_resolve_scope`（最多 2 次）；仍无命中则坦诚告知平台产业链库暂未收录，请用户确认是否改用相近标准产业。
+   - 若返回 `status == "ambiguous"`：用 `ask_clarification` 向用户展示**可读的中文业务选项**（如「北京市朝阳区」「元宇宙 > 基础硬件 > 芯片」），**严禁要求用户手填产业编码或区域代码**；用户点选后直接带对应 `region_code` / `industry_code` / `industry_type` 调用 `region_submit_collection`。
+2. **提交并等待**：调用 `region_submit_collection` 一次后，将任务已受理和范围告知用户并结束当前轮次，等待后台完成后自动唤醒同一会话。等待期间不轮询进度、不重复提交。提交工具不可用时告知“区域产业监测采集服务不可用”并结束。
 
 ## 第二轮：唤醒后离线成稿（严格 4 步，不探索目录与源码）
 
@@ -40,5 +42,6 @@ version: 7.0.0
    ```bash
    python3 /mnt/skills/public/cecemate-region-industry-monitor/scripts/render_region.py <材料目录> /mnt/user-data/outputs/<区域><产业>产业发展监测报告.html --editorial /mnt/user-data/workspace/editorial.json --receipt-dir /mnt/user-data/workspace/render-<任务标识>
    ```
-   仅当返回 `"status": "ready"` 时交付；若返回 `violations`，按报错修改 `editorial.json` 后重跑一次渲染。
-4. **一次 `present_files`**：交付生成的 HTML 文件，用 2–3 句向用户交代数据截至日期、核心体量坐标与缺失模块。
+   - 若返回 `"status": "violations"`，直接按报错给出的字段定位修改 `editorial.json` 后重跑一次渲染，**不要写 `grep` 脚本排查**。
+   - 拿到 `"status": "ready"` 后**立即进入第 4 步，禁止运行任何额外的 `bash` 文件检查命令**。
+4. **一次 `present_files`**：严格使用参数名 `filepaths`，调用 `present_files(filepaths=["/mnt/user-data/outputs/<区域><产业>产业发展监测报告.html"])`，并用 2–3 句向用户交代数据截至日期、核心体量坐标与缺失模块。

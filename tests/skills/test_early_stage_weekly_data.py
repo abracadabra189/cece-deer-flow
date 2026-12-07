@@ -739,7 +739,7 @@ def test_weekly_task_stdio_tools_and_detached_worker(tmp_path):
         async with stdio_client(server) as streams, ClientSession(*streams) as client:
             await client.initialize()
             names = {tool.name for tool in (await client.list_tools()).tools}
-            assert names == {"submit_collection", "status_collection", "cancel_collection"}
+            assert names == {"resolve_scope", "submit_collection", "status_collection", "cancel_collection"}
             result = await client.call_tool(
                 "submit_collection", {"start_date": "2026-11-23", "end_date": "2026-11-29"}
             )

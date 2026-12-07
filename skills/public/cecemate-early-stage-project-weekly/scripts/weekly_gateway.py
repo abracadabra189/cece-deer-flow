@@ -130,9 +130,10 @@ def collect_weekly(directory: str) -> dict:
 
 if __name__ == "__main__":
     from mcp.server.fastmcp import FastMCP
+    from weekly_collection import resolve_scope
     from weekly_tasks import cancel_collection, status_collection, submit_collection
 
     server = FastMCP("weekly")
-    for tool in (submit_collection, status_collection, cancel_collection):
+    for tool in (resolve_scope, submit_collection, status_collection, cancel_collection):
         server.tool()(tool)
     server.run()

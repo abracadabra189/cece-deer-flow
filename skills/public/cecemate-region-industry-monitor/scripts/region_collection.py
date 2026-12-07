@@ -152,169 +152,308 @@ class QueryRunner:
             rebuild(self.work_dir, self.journal)
 
 
+def inspect_scope(dispatcher: Any, region: str, industry: str) -> dict[str, Any]:
+    """Read-only four-tier scope resolver for LLM-driven disambiguation without hardcoded dictionaries."""
+    region_kw = (region or "").strip()
+    industry_kw = (industry or "").strip()
+
+    # 1. Region inspection
+    raw_reg = unwrap(dispatcher.call("search_region_by_name", {"keyword": region_kw}))
+    tree = (raw_reg.get("数据") or {}).get("树") or []
+    exact_reg = [n for n in tree if str(n.get("名称") or "").strip() == region_kw]
+    region_result: dict[str, Any] = {"query": region_kw, "status": "not_found", "selected": None, "candidates": []}
+
+    if len(exact_reg) == 1:
+        chosen = exact_reg[0]
+        rcode = str(chosen.get("代码") or "")
+        region_result.update(
+            status="unique",
+            selected={
+                "code": rcode,
+                "name": str(chosen.get("名称") or region_kw),
+                "level": _region_level_from_code(rcode, chosen.get("等级")),
+            },
+        )
+    elif len(exact_reg) > 1:
+        region_result.update(
+            status="ambiguous",
+            candidates=[
+                {
+                    "code": str(n.get("代码") or ""),
+                    "name": str(n.get("名称") or ""),
+                    "level": str(n.get("等级") or ""),
+                    "path": str(n.get("全称") or n.get("名称") or ""),
+                }
+                for n in exact_reg[:5]
+            ],
+        )
+    elif tree:
+        region_result.update(
+            status="ambiguous",
+            candidates=[
+                {
+                    "code": str(n.get("代码") or ""),
+                    "name": str(n.get("名称") or ""),
+                    "level": str(n.get("等级") or ""),
+                    "path": str(n.get("全称") or n.get("名称") or ""),
+                }
+                for n in tree[:5]
+            ],
+        )
+    else:
+        raw_park = unwrap(dispatcher.call("search_park_by_name", {"keyword": region_kw}))
+        p_area = raw_park.get("所属区域") or (raw_park.get("数据") or {}).get("所属区域")
+        if p_area:
+            raw_reg2 = unwrap(dispatcher.call("search_region_by_name", {"keyword": str(p_area)}))
+            tree2 = (raw_reg2.get("数据") or {}).get("树") or []
+            if len(tree2) == 1:
+                rcode = str(tree2[0].get("代码") or "")
+                region_result.update(
+                    status="unique",
+                    selected={
+                        "code": rcode,
+                        "name": str(tree2[0].get("名称") or p_area),
+                        "level": _region_level_from_code(rcode, tree2[0].get("等级")),
+                        "park_name": region_kw,
+                    },
+                )
+
+    # 2. Industry inspection (four-tier funnel: XHICC L1 root strictly supersedes xh_ child nodes)
+    raw_ind = unwrap(
+        dispatcher.call(
+            "search_industry_by_name",
+            {"keyword": industry_kw, "industry_type": "SELECTED"},
+        )
+    )
+    matches = raw_ind.get("匹配列表") or (raw_ind.get("数据") or {}).get("匹配列表") or []
+    selected = [m for m in matches if str(m.get("产业体系") or "").upper() == "SELECTED"]
+
+    # Tier 1: XHICC level-1 root nodes (code == root_category, level == 1, startswith XHICC)
+    all_xhicc_roots = [
+        m
+        for m in selected
+        if str(m.get("产业编码") or "").startswith("XHICC")
+        and str(m.get("产业编码") or "") == str(m.get("根类目") or "")
+        and str(m.get("级别") or "") == "1"
+    ]
+    exact_xhicc_roots = [
+        m for m in all_xhicc_roots if str(m.get("产业名称") or "").strip() == industry_kw
+    ]
+
+    industry_result: dict[str, Any] = {
+        "query": industry_kw,
+        "status": "not_found",
+        "selected": None,
+        "candidates": [],
+    }
+
+    if len(exact_xhicc_roots) == 1:
+        chosen = exact_xhicc_roots[0]
+        industry_result.update(
+            status="unique",
+            selected={
+                "code": str(chosen["产业编码"]),
+                "name": str(chosen["产业名称"]),
+                "type": "SELECTED",
+                "path": str(chosen.get("所属路径") or ""),
+                "is_custom_chain": False,
+            },
+        )
+    elif len(exact_xhicc_roots) > 1:
+        # Tier 2: multiple distinct XHICC L1 roots
+        industry_result.update(
+            status="ambiguous",
+            candidates=[
+                {
+                    "code": str(m.get("产业编码") or ""),
+                    "name": str(m.get("产业名称") or ""),
+                    "type": "SELECTED",
+                    "level": "1",
+                    "path": str(m.get("所属路径") or ""),
+                    "is_root": True,
+                    "label": f"{m.get('产业名称')}（{m.get('所属路径')}，一级主链）",
+                }
+                for m in exact_xhicc_roots[:5]
+            ],
+        )
+    elif len(all_xhicc_roots) == 1:
+        # Single L1 XHICC root returned (e.g. slight naming variation) -> unique
+        chosen = all_xhicc_roots[0]
+        industry_result.update(
+            status="unique",
+            selected={
+                "code": str(chosen["产业编码"]),
+                "name": str(chosen["产业名称"]),
+                "type": "SELECTED",
+                "path": str(chosen.get("所属路径") or ""),
+                "is_custom_chain": False,
+            },
+        )
+    elif len(all_xhicc_roots) > 1:
+        industry_result.update(
+            status="ambiguous",
+            candidates=[
+                {
+                    "code": str(m.get("产业编码") or ""),
+                    "name": str(m.get("产业名称") or ""),
+                    "type": "SELECTED",
+                    "level": "1",
+                    "path": str(m.get("所属路径") or ""),
+                    "is_root": True,
+                    "label": f"{m.get('产业名称')}（{m.get('所属路径')}，一级主链）",
+                }
+                for m in all_xhicc_roots[:5]
+            ],
+        )
+    else:
+        # Tier 3: no XHICC L1 root -> check custom chain root (dz_) or deduplicated child nodes by root chain
+        dz_roots = [
+            m
+            for m in selected
+            if str(m.get("产业编码") or "").startswith("dz_")
+            and str(m.get("产业名称") or "").strip() == industry_kw
+        ]
+        recovered = None
+        if dz_roots:
+            for m in selected:
+                rec = _extract_xhicc_root_from_code(str(m.get("产业编码") or ""))
+                if rec and str(m.get("产业名称") or "").strip() == industry_kw:
+                    recovered = rec
+                    break
+        if recovered:
+            industry_result.update(
+                status="unique",
+                selected={
+                    "code": recovered,
+                    "name": industry_kw,
+                    "type": "SELECTED",
+                    "path": industry_kw,
+                    "is_custom_chain": False,
+                },
+            )
+        elif len(dz_roots) == 1:
+            chosen = dz_roots[0]
+            industry_result.update(
+                status="unique",
+                selected={
+                    "code": str(chosen["产业编码"]),
+                    "name": str(chosen["产业名称"]),
+                    "type": "SELECTED",
+                    "path": str(chosen.get("所属路径") or ""),
+                    "is_custom_chain": True,
+                },
+            )
+        elif selected or matches:
+            # Deduplicate child nodes by root chain so user chooses business scope, not duplicate internal codes
+            seen_roots: set[str] = set()
+            deduped: list[dict[str, Any]] = []
+            for m in selected or matches:
+                root_key = str(m.get("根类目") or m.get("所属路径") or m.get("产业编码") or "")
+                if root_key in seen_roots:
+                    continue
+                seen_roots.add(root_key)
+                deduped.append(
+                    {
+                        "code": str(m.get("产业编码") or ""),
+                        "name": str(m.get("产业名称") or ""),
+                        "type": str(m.get("产业体系") or "SELECTED"),
+                        "level": str(m.get("级别") or ""),
+                        "path": str(m.get("所属路径") or ""),
+                        "is_root": False,
+                        "label": f"{m.get('产业名称')}（{m.get('所属路径')}）",
+                    }
+                )
+                if len(deduped) >= 5:
+                    break
+            industry_result.update(status="ambiguous", candidates=deduped)
+        # Tier 4: empty -> status remains "not_found"
+
+    overall = "unique" if (region_result["status"] == "unique" and industry_result["status"] == "unique") else (
+        "not_found"
+        if (region_result["status"] == "not_found" or industry_result["status"] == "not_found")
+        else "ambiguous"
+    )
+    out: dict[str, Any] = {
+        "status": overall,
+        "region": region_result,
+        "industry": industry_result,
+    }
+    if overall == "unique":
+        rs = region_result["selected"]
+        is_ = industry_result["selected"]
+        out["submit_args"] = {
+            "region": rs["name"],
+            "region_code": rs["code"],
+            "industry": is_["name"],
+            "industry_code": is_["code"],
+            "industry_type": is_["type"],
+        }
+    return out
+
+
 def resolve_scope(dispatcher: Any, params: dict[str, Any]) -> dict[str, Any]:
     """Narrow auto-pass disambiguation for region and industry."""
     as_of = params.get("as_of") or date.today().isoformat()
     region_kw = (params.get("region") or "").strip()
     industry_kw = (params.get("industry") or "").strip()
-    park_name: str | None = None
-
-    # 1. Resolve region
     region_code = (params.get("region_code") or "").strip()
-    region_name = region_kw
-    raw_level = params.get("region_level")
-    if not region_code:
-        raw_reg = unwrap(dispatcher.call("search_region_by_name", {"keyword": region_kw}))
-        tree = (raw_reg.get("数据") or {}).get("树") or []
-        exact = [n for n in tree if str(n.get("名称") or "").strip() == region_kw]
-        if len(exact) == 1:
-            chosen = exact[0]
-            region_code = str(chosen.get("代码") or "")
-            region_name = str(chosen.get("名称") or region_kw)
-            raw_level = chosen.get("等级")
-        elif len(exact) > 1:
-            raise NeedsClarification(
-                {
-                    "field": "region",
-                    "message": f"地区「{region_kw}」存在多个同名行政区，请确认具体目标地区：",
-                    "candidates": [
-                        {
-                            "code": str(n.get("代码") or ""),
-                            "name": str(n.get("名称") or ""),
-                            "level": str(n.get("等级") or ""),
-                            "path": str(n.get("全称") or n.get("名称") or ""),
-                        }
-                        for n in exact[:5]
-                    ],
-                }
-            )
-        elif tree:
-            # Fuzzy only -> must ask user
-            raise NeedsClarification(
-                {
-                    "field": "region",
-                    "message": f"未找到与「{region_kw}」完全一致的行政区，请从候选地区中选择：",
-                    "candidates": [
-                        {
-                            "code": str(n.get("代码") or ""),
-                            "name": str(n.get("名称") or ""),
-                            "level": str(n.get("等级") or ""),
-                            "path": str(n.get("全称") or n.get("名称") or ""),
-                        }
-                        for n in tree[:5]
-                    ],
-                }
-            )
-        else:
-            # Try park resolution fallback
-            raw_park = unwrap(dispatcher.call("search_park_by_name", {"keyword": region_kw}))
-            p_area = raw_park.get("所属区域") or (raw_park.get("数据") or {}).get("所属区域")
-            if p_area:
-                park_name = region_kw
-                raw_reg2 = unwrap(dispatcher.call("search_region_by_name", {"keyword": str(p_area)}))
-                tree2 = (raw_reg2.get("数据") or {}).get("树") or []
-                if len(tree2) == 1:
-                    region_code = str(tree2[0].get("代码") or "")
-                    region_name = str(tree2[0].get("名称") or p_area)
-                    raw_level = tree2[0].get("等级")
-            if not region_code:
-                raise NeedsClarification(
-                    {
-                        "field": "region",
-                        "message": f"未能识别地区「{region_kw}」，请提供标准省/市/区县名称。",
-                        "candidates": [],
-                    }
-                )
-
-    region_level = _region_level_from_code(region_code, raw_level)
-
-    # 2. Resolve industry (SELECTED XHICC root preferred)
     industry_code = (params.get("industry_code") or "").strip()
     industry_type = (params.get("industry_type") or "SELECTED").strip().upper()
-    industry_name = industry_kw
-    is_custom_chain = False
+
+    if region_code and industry_code:
+        region_level = _region_level_from_code(region_code, params.get("region_level"))
+        return {
+            "region_name": region_kw,
+            "region_code": region_code,
+            "region_level": region_level,
+            "park_name": None,
+            "industry_name": industry_kw,
+            "industry_code": industry_code,
+            "industry_type": industry_type,
+            "is_custom_chain": industry_code.startswith("dz_"),
+            "as_of": as_of,
+            "drilldown_level": None,
+            "parallel_nodes": [],
+        }
+
+    inspected = inspect_scope(dispatcher, region_kw, industry_kw)
+    reg = inspected["region"]
+    ind = inspected["industry"]
+
+    if not region_code:
+        if reg["status"] != "unique":
+            raise NeedsClarification(
+                {
+                    "field": "region",
+                    "message": f"地区「{region_kw}」需要确认，请从候选行政区中选择：",
+                    "candidates": reg["candidates"],
+                }
+            )
+        region_code = reg["selected"]["code"]
+        region_name = reg["selected"]["name"]
+        region_level = reg["selected"]["level"]
+        park_name = reg["selected"].get("park_name")
+    else:
+        region_name = region_kw
+        region_level = _region_level_from_code(region_code, params.get("region_level"))
+        park_name = None
 
     if not industry_code:
-        raw_ind = unwrap(
-            dispatcher.call(
-                "search_industry_by_name",
-                {"keyword": industry_kw, "industry_type": "SELECTED"},
-            )
-        )
-        matches = raw_ind.get("匹配列表") or (raw_ind.get("数据") or {}).get("匹配列表") or []
-        selected = [
-            m for m in matches if str(m.get("产业体系") or "").upper() == "SELECTED"
-        ]
-        # Exact XHICC root: code == root_category, level == 1, startswith XHICC, name == keyword
-        xhicc_roots = [
-            m
-            for m in selected
-            if str(m.get("产业编码") or "").startswith("XHICC")
-            and str(m.get("产业编码") or "") == str(m.get("根类目") or "")
-            and str(m.get("级别") or "") == "1"
-            and str(m.get("产业名称") or "").strip() == industry_kw
-        ]
-        if len(xhicc_roots) == 1:
-            chosen = xhicc_roots[0]
-            industry_code = str(chosen["产业编码"])
-            industry_name = str(chosen["产业名称"])
-            industry_type = "SELECTED"
-        elif len(xhicc_roots) > 1:
+        if ind["status"] != "unique":
             raise NeedsClarification(
                 {
                     "field": "industry",
-                    "message": f"产业「{industry_kw}」命中多条新华特色产业链，请选择一条：",
-                    "candidates": [
-                        {
-                            "code": str(m.get("产业编码") or ""),
-                            "name": str(m.get("产业名称") or ""),
-                            "type": "SELECTED",
-                            "level": str(m.get("级别") or ""),
-                            "path": str(m.get("所属路径") or ""),
-                        }
-                        for m in xhicc_roots[:5]
-                    ],
+                    "message": f"产业「{industry_kw}」未唯一命中新华特色产业链根节点，请从候选中选择目标产业口径：",
+                    "candidates": ind["candidates"],
                 }
             )
-        else:
-            # Only attempt XHICC recovery when a custom-chain root (dz_) exists for the exact industry
-            dz_roots = [
-                m
-                for m in selected
-                if str(m.get("产业编码") or "").startswith("dz_")
-                and str(m.get("产业名称") or "").strip() == industry_kw
-            ]
-            recovered_code = None
-            if dz_roots:
-                for m in selected:
-                    rec = _extract_xhicc_root_from_code(str(m.get("产业编码") or ""))
-                    if rec and str(m.get("产业名称") or "").strip() == industry_kw:
-                        recovered_code = rec
-                        break
-            if recovered_code:
-                industry_code = recovered_code
-                industry_name = industry_kw
-            elif len(dz_roots) == 1:
-                industry_code = str(dz_roots[0]["产业编码"])
-                industry_name = str(dz_roots[0]["产业名称"])
-                is_custom_chain = True
-            else:
-                raise NeedsClarification(
-                    {
-                        "field": "industry",
-                        "message": f"「{industry_kw}」未精确匹配到唯一新华特色产业链根节点，请从候选中选择目标产业节点：",
-                        "candidates": [
-                            {
-                                "code": str(m.get("产业编码") or ""),
-                                "name": str(m.get("产业名称") or ""),
-                                "type": str(m.get("产业体系") or "SELECTED"),
-                                "level": str(m.get("级别") or ""),
-                                "path": str(m.get("所属路径") or ""),
-                            }
-                            for m in (selected or matches)[:5]
-                        ],
-                    }
-                )
+        industry_code = ind["selected"]["code"]
+        industry_name = ind["selected"]["name"]
+        industry_type = ind["selected"]["type"]
+        is_custom_chain = bool(ind["selected"].get("is_custom_chain"))
+    else:
+        industry_name = industry_kw
+        is_custom_chain = industry_code.startswith("dz_")
 
     return {
         "region_name": region_name,
