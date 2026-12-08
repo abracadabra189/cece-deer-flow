@@ -267,7 +267,7 @@ skills:
       notification_tools: [read_file, write_file, bash, present_files]
       notification_required_tools: [bash, present_files]
       notification_task: weekly-financing-collection
-      notification_recursion_limit: 600
+      notification_recursion_limit: 1000
     cecemate-region-industry-monitor:
       required_tools: [region_submit_collection]
       allowed_tools: [read_file, region_resolve_scope, ask_clarification]

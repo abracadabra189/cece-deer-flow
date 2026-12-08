@@ -21,7 +21,7 @@ from typing import Any, Literal
 
 # The Gateway and the detached worker both use isolated Python (-I).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fetch_financing import DEFAULT_ROUNDS
+from weekly_brief import DEFAULT_QUERY_ROUNDS as DEFAULT_ROUNDS
 
 
 def _digest(value):
@@ -159,6 +159,7 @@ def submit_collection(
     industry: str | None = None,
     industry_code: str | None = None,
     industry_type: str | None = None,
+    tech_only: bool = False,
     project_limit: int = 5,
     mode: Literal["quick", "standard", "full"] = "standard",
     funds: list[str] | None = None,
@@ -166,7 +167,14 @@ def submit_collection(
     refresh: bool = False,
     request_id: str | None = None,
 ) -> dict[str, Any]:
-    """Collect weekly financing and company evidence. Use inclusive ISO dates. Set refresh and a new stable request_id only for a fresh collection."""
+    """Collect weekly financing and company evidence. Use inclusive ISO dates.
+
+    You MUST call weekly_resolve_scope first whenever the user specifies a concrete
+    single industry (without a verified industry_code) or a non-nationwide region.
+    For broad tech requests (硬科技/科技赛道/科技领域), omit industry/industry_code
+    and set tech_only=True to filter locally to the 14 tech chains.
+    Set refresh and a new stable request_id only for a fresh collection.
+    """
     for value in (start_date, end_date):
         if date.fromisoformat(value).isoformat() != value:
             raise ValueError("dates must use YYYY-MM-DD")
@@ -190,6 +198,8 @@ def submit_collection(
         "mode": mode,
         "funds": sorted({_text(item, "fund") for item in (funds or [])}),
     }
+    if tech_only:
+        params["tech_only"] = True
     for field, value in (
         ("region", region),
         ("industry", industry),

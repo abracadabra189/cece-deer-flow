@@ -201,7 +201,14 @@ h2.sec-title{
 .fin .cell+.cell::before{content:"";position:absolute;left:0;top:5px;width:1px;height:12px;background:#dbe6f3}
 .fin .k{color:var(--ink2)}
 .fin .v{color:var(--ink);margin-left:3px}
-.tags{display:flex;gap:8px;padding:7px 14px;height:38px}
+.tags{display:flex;gap:8px;padding:7px 14px;min-height:38px;flex-wrap:wrap}
+.tags-panel .tags{padding-bottom:2px}
+.tag-note{margin:0;padding:0 14px 8px;font-size:11px;line-height:16px;color:var(--ink2)}
+.sig-card{margin-top:12px;border:1px solid #dbe9f8;border-radius:6px;padding:12px 14px;background:#fff}
+.sig-title{margin:0 0 6px;font-size:15px;line-height:22px;font-weight:600;color:var(--ink)}
+.sig-tags{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.sig-card p{margin:0;font-size:12px;line-height:20px;color:#3f4449}
+.checks-block{margin-bottom:10px}
 .tag{height:24px;display:inline-flex;align-items:center;padding:0 10px;border:1px solid #a9cdf6;border-radius:3px;background:#f7fbff;color:#1f76e0;font-size:12px}
 .kv{width:100%;border-collapse:collapse;table-layout:fixed}
 .project-sec .kv{height:114px}
@@ -349,9 +356,11 @@ h2.sec-title{
 .hero-title{max-width:90%;height:auto}
 .tbl-wrap{max-width:100%;overflow-x:auto}
 .sec.note{margin-inline:50px;height:auto;overflow-wrap:anywhere}
-.top10-sec,.weekly-sec,.project-sec,.insight-sec,.top10,.wk,.company{height:auto}
-.insight-sec .insight:nth-of-type(n),.insight-sec .insight:nth-of-type(n) .kv{height:auto}
-.project-sec .project-entry .kv:not(.kv2),.project-sec .cmp,.reason{height:auto}
+.overview{height:auto;min-height:87px}
+.rounds-sec,.top3-sec,.top10-sec,.weekly-sec,.project-sec,.insight-sec,.top3,.top10,.wk,.company{height:auto}
+.insight-sec .insight:nth-of-type(n),.insight-sec .insight:nth-of-type(n) .kv,.insight-sec .insight:nth-of-type(n) .kv tr:nth-child(n) td{height:auto}
+.project-sec .project-entry .kv,.project-sec .kv2,.project-sec .cmp,.reason{height:auto}
+.wk tbody td,.top3 tbody td,.top10 tbody td{height:auto;padding-top:10px;padding-bottom:10px}
 .weekly-sec .tbl-wrap+.group{margin-top:20px}
 .tbl.wk{min-width:620px}
 .tbl td,.tbl th,.company,.reason,.insight{overflow-wrap:anywhere}
@@ -384,6 +393,7 @@ h2.sec-title{
   .sec{padding-inline:16px}
   .sec.note,.disclaimer{margin-inline:16px}
   .tbl-wrap{overflow:visible}
+  .project-entry,.insight,.sig-card,.sec.note{break-inside:avoid}
   .tbl.wk{min-width:0}
   .tbl thead th:nth-child(n){width:auto;white-space:normal}
   .tbl th,.tbl td,.wk thead th,.wk tbody td{padding-inline:6px}

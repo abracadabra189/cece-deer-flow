@@ -4,4 +4,4 @@
 
 原始响应和尝试记录按任务保存。重启后复用已持久化的成功响应和空页。缺失主融资页时停止生成完整统计。项目分支失败时保留融资主表及已核实结论，记录缺失字段。主体或范围存在多个有效候选时，将候选交回用户确认。
 
-完成结果以 workspace_directory 为材料根目录。materials 提供统计目录、摘要及成稿材料的相对路径。渲染器从 statistics/events.json 直接读事件；成稿优先读重点项目摘要与 brief。核对少量明细时可在沙箱使用只读命令 `report_data.py view <材料目录>/data --module project_evidence --company <工商全称>`。摘要指向的具体字段可用 `--evidence` 和 JSON Pointer 查看。工作范围、产业覆盖、核验清单和指标均以本次材料为准。
+完成结果以 `workspace_directory` 为材料根目录。`materials` 提供统计目录及成稿材料的相对路径。渲染器从 `statistics/report-data.json` 直接读确定性事实；成稿并行读取 `statistics/editorial-input.json`（≤16KB 紧凑事实包）和 `statistics/editorial.template.json` 即可。工作范围、产业覆盖、核验清单和指标均以本次材料为准。
