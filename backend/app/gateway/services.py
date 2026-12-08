@@ -3598,6 +3598,8 @@ def _mcp_task_notification_prompt(event: dict[str, Any], *, resume_skill: bool =
     )
     if resume_skill:
         instruction += " The selected skill's background task completed. Resume the original user request now. Use the published materials to finish and deliver its requested artifact."
+    elif event.get("status") in ("failed", "cancelled"):
+        instruction += " The background task did not complete. Do NOT call any tools. Reply directly to the user explaining the failure reason and clear next steps."
     return f"{instruction}\n\n{payload}"
 
 

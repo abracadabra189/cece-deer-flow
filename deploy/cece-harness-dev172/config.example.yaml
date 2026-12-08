@@ -1,4 +1,5 @@
 config_version: 40
+recursion_limit: 1000
 max_recursion_limit: 2000
 
 # CECE dev172 deploy baseline. Copy to the deployment root as config.yaml.

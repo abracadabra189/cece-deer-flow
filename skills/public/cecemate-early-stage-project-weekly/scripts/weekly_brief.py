@@ -121,14 +121,21 @@ def display_amount(value: Decimal | str | None) -> str:
     return f"{decimal_text(num)} 万元"
 
 
+TAG_CODE_SUFFIX_RE = re.compile(r"\s*[（(](?:xh_|XHICC|shsjj_|gb_|csf_|nsei_|de_)[^）)]*[）)]\s*", re.I)
+
+
+def clean_industry_label(label: str) -> str:
+    return TAG_CODE_SUFFIX_RE.sub("", label).strip()
+
+
 def industry_labels(raw: dict[str, Any]) -> list[str]:
     values = raw.get("raw_industry_labels")
     if values is None:
         values = raw.get("industry_node")
     if isinstance(values, str):
-        items = [part.strip() for part in values.split("/") if part.strip()]
+        items = [clean_industry_label(part) for part in values.split("/") if clean_industry_label(part)]
     elif isinstance(values, list):
-        items = [str(v).strip() for v in values if isinstance(v, str) and v.strip()]
+        items = [clean_industry_label(v) for v in values if isinstance(v, str) and clean_industry_label(v)]
     else:
         items = []
     return list(dict.fromkeys(items))
@@ -136,12 +143,17 @@ def industry_labels(raw: dict[str, Any]) -> list[str]:
 
 def select_industry_node(raw: dict[str, Any]) -> str | None:
     primary = raw.get("primary_industry_node")
-    if isinstance(primary, str) and primary.strip():
-        return primary.strip()
+    if isinstance(primary, str) and clean_industry_label(primary):
+        return clean_industry_label(primary)
     labels = industry_labels(raw)
+    if not labels:
+        return None
     if len(labels) == 1:
         return labels[0]
-    return None
+    for label in labels:
+        if classify(label) != "其他":
+            return label
+    return labels[0]
 
 
 def is_tech_event(row: dict[str, Any], raw: dict[str, Any]) -> bool:

@@ -216,3 +216,72 @@ def test_submit_collection_parameter_validation():
         wt.submit_collection("2026-11-23", "2026-11-29", project_limit=11)
     with pytest.raises(ValueError, match="request_id"):
         wt.submit_collection("2026-11-23", "2026-11-29", refresh=True)
+
+
+def test_multi_region_disambiguation_and_collection_merges_pages(weekly_worker):
+    worker, work, params, calls, responses = weekly_worker
+
+    def region_handler(args):
+        kw = args["keyword"]
+        if kw in ("上海", "上海市"):
+            return {"状态码": "查询成功", "数据": {"树": [{"名称": "上海市", "代码": "310000", "子节点": []}]}}
+        if kw in ("北京", "北京市"):
+            return {"状态码": "查询成功", "数据": {"树": [{"名称": "北京市", "代码": "110000", "子节点": []}]}}
+        return {"状态码": "查询无数据", "数据": {"树": []}}
+
+    responses["search_region_by_name"] = region_handler
+    res = worker.resolve_scope(regions=["上海市", "北京市"])
+    assert res["status"] == "resolved"
+    assert res["resolved_regions"] == ["上海市", "北京市"]
+
+    # Also accepts delimiter-joined string in region parameter.
+    res_str = worker.resolve_scope(region="上海、北京")
+    assert res_str["status"] == "resolved"
+    assert res_str["resolved_regions"] == ["上海市", "北京市"]
+
+    def financing_by_region(args):
+        if args.get("page", 1) > 1:
+            return {"状态码": "查询成功", "数据": {"列表": []}}
+        reg = args.get("region")
+        if reg == "上海市":
+            return {
+                "状态码": "查询成功",
+                "数据": {"列表": [{"融资方": ["上海芯片有限公司"], "投资方": ["沪上基金"], "融资轮次": "天使轮", "融资金额（万元）": "10000", "融资日期": "2026-11-25", "新华产业": "集成电路", "所属市": "上海市", "所属区": "浦东新区"}]},
+            }
+        if reg == "北京市":
+            return {
+                "状态码": "查询成功",
+                "数据": {"列表": [{"融资方": ["北京智能有限公司"], "投资方": ["京华创投"], "融资轮次": "A轮", "融资金额（万元）": "20000", "融资日期": "2026-11-26", "新华产业": "人工智能", "所属市": "北京市", "所属区": "海淀区"}]},
+            }
+        return {"状态码": "查询成功", "数据": {"列表": []}}
+
+    responses["search_financing_companies"] = financing_by_region
+    params.update(mode="quick", regions=["上海市", "北京市"])
+    receipt = worker.run_collection(work, params, lambda: None)
+    assert receipt["event_count"] == 2
+    queried_regions = {args.get("region") for _, tool, args in calls if tool == "search_financing_companies"}
+    assert queried_regions == {"上海市", "北京市"}
+
+
+def test_pevc_transient_connection_reset_recovers_with_retry(weekly_worker, monkeypatch):
+    worker, work, params, calls, responses = weekly_worker
+    monkeypatch.setattr(worker, "sleep", lambda _: None)
+    attempts = {"n": 0}
+
+    def flaky_pevc(args):
+        if args.get("page", 1) > 1:
+            return {"状态码": "查询成功", "数据": {"列表": []}}
+        attempts["n"] += 1
+        if attempts["n"] <= 2:
+            raise ConnectionResetError(104, "Connection reset by peer")
+        return {
+            "状态码": "查询成功",
+            "数据": {"列表": [{"融资方": ["重试成功科技有限公司"], "投资方": ["机构A"], "融资轮次": "天使轮", "融资金额（万元）": "5000", "融资日期": "2026-11-25", "新华产业": "人工智能", "所属市": "北京市", "所属区": "海淀区"}]},
+        }
+
+    responses["search_financing_companies"] = flaky_pevc
+    params["mode"] = "quick"
+    receipt = worker.run_collection(work, params, lambda: None)
+    assert receipt["status"] == "complete"
+    assert receipt["event_count"] == 1
+    assert attempts["n"] == 3

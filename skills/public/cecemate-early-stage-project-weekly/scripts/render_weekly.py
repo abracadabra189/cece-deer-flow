@@ -489,12 +489,17 @@ def render_page(report_data_path: Path, output: Path, editorial: Path | None):
         pending_text = f"待核节点 {len(pending)} 起（均未披露金额）"
     nodes_html += paragraphs([f"{rest_text}；{pending_text}。"])
 
+    region_scope_label = (
+        "、".join(scope["regions"])
+        if isinstance(scope.get("regions"), list) and scope["regions"]
+        else (scope.get("region") or "全国")
+    )
     industry_scope_label = (
         scope.get("industry")
-        or scope.get("industry_code")
         or ("14 类科技赛道" if scope.get("tech_only") or s.get("tech_only") else None)
+        or ("指定产业" if scope.get("industry_code") else None)
     )
-    scope_text = " · ".join(filter(None, [scope.get("region") or "全国", industry_scope_label, "/".join(s["selected_rounds"])]))
+    scope_text = " · ".join(filter(None, [region_scope_label, industry_scope_label, "/".join(s["selected_rounds"])]))
     non_tech_excluded = s["exclusion_counts"].get("non_tech_excluded", 0)
     non_tech_note = f"、按 14 类科技产业链口径剔除非科技项目 {non_tech_excluded} 条" if non_tech_excluded else ""
     chain_note = "仅保留 14 类科技产业链。" if (scope.get("tech_only") or s.get("tech_only")) else "覆盖产业链含其他组。"

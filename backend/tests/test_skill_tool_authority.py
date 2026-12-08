@@ -455,3 +455,36 @@ def test_completed_phase_survives_summarization_removing_notification_message():
     assert state["skill_tool_policy"]["phase"] == "completed"
     _, allowed_final = resolve_skill_tool_limits(state, mw.policies)
     assert "present_files" in allowed_final and "bash" in allowed_final
+
+
+def test_failed_notification_denies_with_explicit_stop_guidance():
+    from types import SimpleNamespace
+
+    from deerflow.agents.middlewares.skill_tool_policy_middleware import SkillToolPolicyMiddleware
+    from deerflow.config.skills_config import SKILL_TASK_NOTIFICATION, SkillToolPolicy
+
+    policy = SkillToolPolicy(
+        required_tools=["weekly_submit_collection"],
+        allowed_tools=["read_file"],
+        notification_tools=["read_file", "bash", "present_files"],
+        notification_task="weekly-financing-collection",
+    )
+    mw = SkillToolPolicyMiddleware({"weekly-skill": policy})
+    h_fail = HumanMessage(
+        id="turn-fail",
+        content="failed",
+        additional_kwargs={SKILL_TASK_NOTIFICATION: "failed", "skill_references": ["weekly-skill"]},
+    )
+    state = {"messages": [h_fail]}
+    state.update(mw.before_model(state, None) or {})
+    assert state["skill_tool_policy"]["phase"] == "failed"
+
+    req = SimpleNamespace(
+        state=state,
+        tool_call={"name": "weekly_submit_collection", "id": "call-1", "args": {}},
+        runtime=SimpleNamespace(tools=[]),
+    )
+    denied = mw._deny(req)
+    assert isinstance(denied, ToolMessage)
+    assert denied.status == "error"
+    assert "Do not call any more tools" in denied.content

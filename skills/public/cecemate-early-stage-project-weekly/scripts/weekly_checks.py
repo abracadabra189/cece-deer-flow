@@ -11,10 +11,12 @@ ADVICE_RE = re.compile(
 )
 LEAK_RE = re.compile(
     r"cece[-_]mcp|pevc_|enterprise_|entity_resolve_|get_company_graphy|get_enterprise_|get_person_"
-    r"|search_financing_companies|amount_wan|controller_source|brief\.json|editorial\.json"
-    r"|editorial-input\.json|summary\.json|evidence-summary\.json|weekly_submit_collection|weekly_resolve_scope",
+    r"|search_financing_companies|amount_wan|controller_source|industry_code|industry_type"
+    r"|brief\.json|editorial\.json|editorial-input\.json|summary\.json|evidence-summary\.json"
+    r"|weekly_submit_collection|weekly_resolve_scope",
     re.I,
 )
+INDUSTRY_CODE_RE = re.compile(r"\b(?:industry_code|XHICC\d+|xh_\d+)\b", re.I)
 LAYOUT_RE = re.compile(
     r"版块[一二三四五六1-6]|第[一二三四五六]版块|每组独立表头|每组带表头|A4\s*打印|base64\s*内嵌|零外链|无\s*JS",
     re.I,
@@ -88,6 +90,7 @@ def check_editorial_compliance(
             for rule, pattern, fix in (
                 ("no_investment_advice", ADVICE_RE, "删除投资建议或评级措辞，改为客观事实与边界观察"),
                 ("no_tool_or_field_leak", LEAK_RE, "删除底层工具、接口、文件名或内部字段名，改用业务语言"),
+                ("no_industry_code", INDUSTRY_CODE_RE, "删除内部产业编码（如 XHICC/xh_/industry_code），仅使用中文产业名称"),
                 ("no_section_numbers_or_layout", LAYOUT_RE, "删除版块序号或版式排版说明，仅保留业务与数据陈述"),
                 ("no_zero_yuan", ZERO_YUAN_RE, "金额缺失/为 0 须写「未公开」或「未披露」，不得出现「0 元」"),
             ):
@@ -155,6 +158,16 @@ def check_editorial_compliance(
                 "rule": "no_zero_yuan",
                 "snippet": _snippet(visible, zero_match.start(), zero_match.end()),
                 "fix": "页面正文不得出现「0 元」，未披露金额统一显示「未披露」",
+            }
+        )
+    code_match = INDUSTRY_CODE_RE.search(visible)
+    if code_match and not any(v["rule"] == "no_industry_code" for v in violations):
+        violations.append(
+            {
+                "field": "rendered_html",
+                "rule": "no_industry_code",
+                "snippet": _snippet(visible, code_match.start(), code_match.end()),
+                "fix": "生成的 HTML 制品中不得出现 industry_code 或内部产业编码（XHICC/xh_），请仅展示中文产业名称",
             }
         )
 

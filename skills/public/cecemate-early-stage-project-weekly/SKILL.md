@@ -26,16 +26,17 @@ description: 当用户要求早期科技项目投资周报、天使轮周报、�
 三种产业口径严格区分：
 - **硬科技 / 科技赛道 / 科技领域 / 纯科技**：省略 `industry`、`industry_code`、`industry_type`，提交 `weekly_submit_collection` 时传 `tech_only=True`。后台一次全量取数后，本地按 14 类科技产业链（半导体、人工智能、生物医药、医疗器械、数字经济、商业航天、前沿科技、企业软件、新能源、新材料、机器人、智能装备、智能硬件、先进制造）过滤并剔除非科技项目，剔除条数自动写入统计口径。
 - **全市场早期融资盘点**（未限定只看科技）：省略 `industry*` 且 `tech_only=False`，保留「其他」组并计入事件总数。
-- **具体单一赛道**（如集成电路、生物医药、商业航天）或**非全国地区**：提交前必须先调用 `weekly_resolve_scope`。
-  - `resolved`：直接使用返回的 `code`、`industry_type`（或规范 `region`）提交；
+- **具体单一赛道**（如集成电路、生物医药、商业航天）或**单/多地区**（非全国，如「上海、北京两地」）：先由你自行将口语地名/产业名归一为标准名称（例如「上海、北京两地」→ `regions=["上海市", "北京市"]`），提交前必须先调用 `weekly_resolve_scope`（传 `industry` 和/或 `region` / `regions`）。
+  - `resolved`：产业同时传中文 `industry` 名称与 `code`、`industry_type`，多地区传 `regions=resolved_regions` 提交；
   - `needs_confirmation`：用 `ask_clarification` 向用户展示中文 `options` 供选择，**不要要求用户输入编码**；
   - `not_found`：换更标准或上位的产业/地区名称重试（最多 2 次）；仍无匹配时用 `ask_clarification` 询问是否改为 14 类科技赛道或全产业取数。
+- **关于「近期成立的早期融资项目」**：平台融资库按**融资日期**检索早期融资事件，不支持按成立日期检索未融资新注册企业；取数后会在项目卡片中展示成立日期，且成立 ≤ 1 年、注册资本 ≥ 5000 万元的项目自动优先入选重点关注项目。
 
 调用 `weekly_submit_collection` 一次，传 `start_date`、`end_date` 和已确定的筛选项。标准模式默认最多核验 5 家，用户明确指定数量时传 `project_limit`（上限 10）。提交后告知用户任务已受理和报告范围，立即结束当前轮次；任务结束后运行时会唤醒同一会话。继续已有报告时复用当前任务或完成结果，明确要求刷新才使用 `refresh` 与新的 `request_id`。
 
 ## 根据完成结果成稿（固定 4 步）
 
-1. **并行读取 2 个主文件**：从成功回执的 `workspace_directory` 定位材料，使用并行 `read_file` 读取 `statistics/editorial-input.json`（≤16KB 紧凑事实包，已由程序确定性算好全部指标、六行关系网络表与同业基准列）和 `statistics/editorial.template.json`。**严禁**重新读取 `SKILL.md`、`scripts/`、`assets/`、`references/`。`quick` 模式直接跳至第 3 步渲染。
+1. **并行读取 2 个主文件**：从成功回执的 `workspace_directory` 定位材料，使用并行 `read_file` 读取 `statistics/editorial-input.json`（≤16KB 紧凑事实包，已由程序确定性算好全部指标、六行关系网络表与同业基准列）和 `statistics/editorial.template.json`。**严禁**重新读取 `SKILL.md`、`scripts/`、`assets/`、`references/`，也**严禁**用 `bash` 探测目录、查看 `report-data.json` 或自写脚本重算统计。`quick` 模式直接跳至第 3 步渲染。
 2. **编写增量 `editorial.json`**：在**报告材料目录之外**的本线程工作区写 `editorial.json`（例如 `/mnt/user-data/workspace/editorial.json`）。程序已确定性渲染所有客观数字、融资信息、双胶囊产业标签、图谱实控穿透及六行关系网络表，你只需填写增量判断：
    - `node_choices`：仅复核 `node_review` 歧义事件（无歧义留 `{}`）；
    - `projects[i]`：填 `facts`（投资理由·已知事实）、`observation`（投资理由·边界观察，不做投资建议或评级）、`peer_comparisons`（为程序锁定的同业补写差异点，缺口填 `peer_gap`），以及可选的 `team_note`；

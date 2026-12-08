@@ -328,3 +328,93 @@ def test_skill_md_preserves_display_description_and_core_rules():
     assert "tech_only=True" in text
     assert "editorial-input.json" in text
     assert "present_files(filepaths=" in text
+
+
+def test_industry_code_never_appears_in_rendered_html_or_passes_checks(tmp_path):
+    scope = {
+        "start_date": "2026-11-23",
+        "end_date": "2026-11-29",
+        "rounds": ["天使轮", "Pre-A轮", "A轮", "A+轮"],
+        "industry_code": "XHICC005006",
+        "industry_type": "SELECTED",
+    }
+    norm = wb.process_financing([raw_event()], scope)
+    selected = wb.rank_candidate_pool(norm["events"], norm["rankings"], norm["raw_events"], Decimal(10000))[:1]
+    artifacts = wb.build_report_artifacts(
+        normalized=norm,
+        selected_projects=selected,
+        project_limit=5,
+        company_bundles={},
+        fund_bundles=[],
+        failed_calls=[],
+        substituted_notes=[],
+        mode="quick",
+    )
+    stats = tmp_path / "statistics"
+    stats.mkdir()
+    (stats / "report-data.json").write_text(json.dumps(artifacts["report_data"], ensure_ascii=False), encoding="utf8")
+
+    out_html = tmp_path / "no-code.html"
+    receipt = rw.render(stats, out_html, receipt_dir=tmp_path / "rcache")
+    assert receipt["status"] == "ready"
+    html = out_html.read_text(encoding="utf8")
+    assert "XHICC005006" not in html
+    assert "industry_code" not in html
+
+    # Compliance checker rejects both literal industry_code and XHICC/xh_ codes.
+    v_ed = wc.check_editorial_compliance(
+        {"insights": ["本赛道编码 XHICC005006 与 xh_005007003006 活跃。"], "checks": ["按 industry_code 筛选"]},
+        [],
+        "<html><body>ok</body></html>",
+    )
+    rules = {(v["field"], v["rule"]) for v in v_ed}
+    assert ("insights[0]", "no_industry_code") in rules
+    assert ("checks[0]", "no_industry_code") in rules
+    assert ("checks[0]", "no_tool_or_field_leak") in rules
+
+    v_html = wc.check_editorial_compliance(None, [], "<html><body><span>XHICC005006</span></body></html>")
+    assert any(v["field"] == "rendered_html" and v["rule"] == "no_industry_code" for v in v_html)
+
+
+def test_multilabel_tag_strips_code_suffixes_and_selects_tech_node(tmp_path):
+    rows = [
+        raw_event(
+            {
+                "融资方": ["隆基乐叶光伏科技有限公司"],
+                "新华产业": ["现代服务业", "光伏组件（xh_010007001001002004004）", "光伏装备（shsjj_080103）"],
+                "融资金额（万元）": "240000",
+            }
+        )
+    ]
+    scope = {
+        "start_date": "2026-11-23",
+        "end_date": "2026-11-29",
+        "rounds": ["天使轮", "Pre-A轮", "A轮", "A+轮"],
+        "regions": ["上海市", "北京市"],
+    }
+    norm = wb.process_financing(rows, scope)
+    ev = norm["events"][0]
+    assert ev["industry_node"] == "光伏组件"
+    assert ev["industry_chain"] == "新能源"
+    assert "xh_" not in ev["industry_node"]
+
+    selected = wb.rank_candidate_pool(norm["events"], norm["rankings"], norm["raw_events"], Decimal(10000))[:1]
+    artifacts = wb.build_report_artifacts(
+        normalized=norm,
+        selected_projects=selected,
+        project_limit=5,
+        company_bundles={},
+        fund_bundles=[],
+        failed_calls=[],
+        substituted_notes=[],
+        mode="quick",
+    )
+    stats = tmp_path / "statistics"
+    stats.mkdir()
+    (stats / "report-data.json").write_text(json.dumps(artifacts["report_data"], ensure_ascii=False), encoding="utf8")
+    out_html = tmp_path / "multi-region.html"
+    receipt = rw.render(stats, out_html, receipt_dir=tmp_path / "rcache")
+    assert receipt["status"] == "ready"
+    html = out_html.read_text(encoding="utf8")
+    assert "上海市、北京市" in html
+    assert "xh_010007" not in html

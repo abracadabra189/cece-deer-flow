@@ -150,6 +150,13 @@ class SkillToolPolicyMiddleware(AgentMiddleware):
         name = request.tool_call["name"]
         if name in allowed and required <= {tool.name for tool in request.runtime.tools} & allowed:
             return None
+        if not allowed:
+            return ToolMessage(
+                content="No tools are permitted during a failed or cancelled background task notification. Do not call any more tools; reply directly to the user explaining the task error.",
+                name=name,
+                tool_call_id=request.tool_call["id"],
+                status="error",
+            )
         return ToolMessage(content="This tool is unavailable under the selected skill's tool policy.", name=name, tool_call_id=request.tool_call["id"], status="error")
 
     def wrap_tool_call(self, request, handler):

@@ -9,6 +9,7 @@ from http.client import HTTPConnection, HTTPException, HTTPSConnection
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 from time import monotonic, sleep
 from typing import Any
@@ -435,24 +436,42 @@ def _format_region_result(keyword: str, candidates: list[dict[str, Any]]) -> dic
     }
 
 
+def _split_region_inputs(region: str | None, regions: list[str] | None) -> list[str]:
+    raw_items: list[str] = []
+    if regions:
+        raw_items.extend(str(r) for r in regions)
+    if region:
+        raw_items.append(str(region))
+    out: list[str] = []
+    for item in raw_items:
+        for part in re.split(r"[、,，/]+", item):
+            cleaned = part.strip()
+            if cleaned and cleaned not in out:
+                out.append(cleaned)
+    return out
+
+
 def resolve_scope(
     industry: str | None = None,
     region: str | None = None,
+    regions: list[str] | None = None,
     industry_type: str = "SELECTED",
 ) -> dict[str, Any]:
-    """Resolve industry and/or region before submitting weekly collection.
+    """Resolve industry and/or one or multiple regions before submitting weekly collection.
 
     Always call this before weekly_submit_collection when the user specifies a concrete
-    single industry or a non-nationwide region. For broad tech requests (硬科技/科技赛道),
-    returns tech_14_chains indicating tech_only=True without industry_code.
+    single industry or one/multiple non-nationwide regions (e.g. regions=["上海市", "北京市"]).
+    For broad tech requests (硬科技/科技赛道), returns tech_14_chains indicating tech_only=True.
     """
     ind_kw = (industry or "").strip()
-    reg_kw = (region or "").strip()
+    reg_list = _split_region_inputs(region, regions)
     industry_type = (industry_type or "SELECTED").strip().upper()
-    if not ind_kw and not reg_kw:
-        raise ValueError("请至少填写 industry 或 region 之一")
+    if not ind_kw and not reg_list:
+        raise ValueError("请至少填写 industry、region 或 regions 之一")
     if industry_type not in INDUSTRY_SYSTEMS:
         raise ValueError("请使用支持的产业体系（SELECTED/CSF/NSEI/GB/DE）")
+    if len(reg_list) > 10:
+        raise ValueError("单次最多支持 10 个地区")
 
     ind_result: dict[str, Any] | None = None
     reg_result: dict[str, Any] | None = None
@@ -464,15 +483,17 @@ def resolve_scope(
             "tech_only": True,
             "scope": "按原版周报 14 类科技产业链口径取数：省略 industry_code，提交时传 tech_only=True。",
         }
-    if reg_kw == "全国":
+    if reg_list == ["全国"]:
         reg_result = {
             "status": "all_regions",
-            "keyword": reg_kw,
-            "scope": "全国范围，提交时省略 region 参数。",
+            "keyword": "全国",
+            "scope": "全国范围，提交时省略 region/regions 参数。",
         }
+    else:
+        reg_list = [r for r in reg_list if r != "全国"]
 
     need_ind = bool(ind_kw) and ind_result is None
-    need_reg = bool(reg_kw) and reg_result is None
+    need_reg = bool(reg_list) and reg_result is None
     if need_ind or need_reg:
         client = WeeklyUpstreams()
         try:
@@ -488,10 +509,40 @@ def resolve_scope(
                     ind_kw, industry_candidates(unwrap_envelope(raw), ind_kw, industry_type)
                 )
             if need_reg:
-                raw_reg = client.call(request("entity_resolve_search_region_by_name", keyword=reg_kw))
-                reg_result = _format_region_result(
-                    reg_kw, region_candidates(unwrap_envelope(raw_reg), reg_kw)
-                )
+                if len(reg_list) == 1:
+                    rkw = reg_list[0]
+                    raw_reg = client.call(request("entity_resolve_search_region_by_name", keyword=rkw))
+                    reg_result = _format_region_result(
+                        rkw, region_candidates(unwrap_envelope(raw_reg), rkw)
+                    )
+                else:
+                    per_region = []
+                    resolved_names = []
+                    for rkw in reg_list:
+                        raw_reg = client.call(request("entity_resolve_search_region_by_name", keyword=rkw))
+                        item_res = _format_region_result(
+                            rkw, region_candidates(unwrap_envelope(raw_reg), rkw)
+                        )
+                        per_region.append(item_res)
+                        if item_res["status"] == "resolved":
+                            resolved_names.append(item_res["name"])
+                    sub_statuses = {item["status"] for item in per_region}
+                    if "not_found" in sub_statuses:
+                        multi_status = "not_found"
+                    elif "needs_confirmation" in sub_statuses:
+                        multi_status = "needs_confirmation"
+                    else:
+                        multi_status = "resolved"
+                    reg_result = {
+                        "status": multi_status,
+                        "regions": per_region,
+                        "resolved_regions": list(dict.fromkeys(resolved_names)),
+                        "hint": (
+                            "全部地区已唯一匹配，请将 resolved_regions 传入 weekly_submit_collection(regions=...)。"
+                            if multi_status == "resolved"
+                            else "部分地区需要确认或未命中，请查看 regions 明细并用 ask_clarification 向用户确认。"
+                        ),
+                    }
         finally:
             client.close()
 
@@ -575,36 +626,34 @@ def _resolve_in_worker(
     return choices[0]["name"], str(choices[0]["code"])
 
 
-def _fetch_financing_pages(
-    work: Path, scope: dict[str, Any], client: WeeklyUpstreams, check_cancel
+def _fetch_single_region_pages(
+    pages_dir: Path,
+    base_args: dict[str, Any],
+    client: WeeklyUpstreams,
+    check_cancel,
+    *,
+    prefix: str = "",
 ) -> list[dict[str, Any]]:
-    pages_dir = work / "pages"
-    pages_dir.mkdir(parents=True, exist_ok=True)
-    base_args = {
-        "start_date": scope["start_date"],
-        "end_date": scope["end_date"],
-        "finance_rounds": scope["rounds"],
-        "page_size": PAGE_SIZE,
-        **{k: scope[k] for k in ("region", "industry_code", "industry_type") if scope.get(k)},
-    }
     raw_rows: list[dict[str, Any]] = []
     seen_page_hashes: set[str] = set()
     page = 1
     while True:
         check_cancel()
-        page_path = pages_dir / f"{page}.json"
+        page_path = pages_dir / f"{prefix}{page}.json"
         if page_path.is_file():
             response = _read_json(page_path)
         else:
             last_exc: Exception | None = None
             response = None
-            for _ in range(2):
+            for attempt in range(4):
                 check_cancel()
                 try:
                     response = client.call(request("pevc_search_financing_companies", **base_args, page=page))
                     break
                 except (OSError, HTTPException, ValueError) as exc:
                     last_exc = exc
+                    if attempt < 3:
+                        sleep(float(2**attempt))
             if response is None:
                 raise ValueError(f"PEVC page {page} unavailable: {last_exc}")
             _write_json(page_path, response)
@@ -619,6 +668,37 @@ def _fetch_financing_pages(
         raw_rows.extend(rows)
         page += 1
     return raw_rows
+
+
+def _fetch_financing_pages(
+    work: Path, scope: dict[str, Any], client: WeeklyUpstreams, check_cancel
+) -> list[dict[str, Any]]:
+    pages_dir = work / "pages"
+    pages_dir.mkdir(parents=True, exist_ok=True)
+    common_args = {
+        "start_date": scope["start_date"],
+        "end_date": scope["end_date"],
+        "finance_rounds": scope["rounds"],
+        "page_size": PAGE_SIZE,
+        **{k: scope[k] for k in ("industry_code", "industry_type") if scope.get(k)},
+    }
+    multi_regions = scope.get("regions")
+    if isinstance(multi_regions, list) and multi_regions:
+        combined: list[dict[str, Any]] = []
+        for rname in multi_regions:
+            rhash = _sha(rname)[:8]
+            combined.extend(
+                _fetch_single_region_pages(
+                    pages_dir,
+                    {**common_args, "region": rname},
+                    client,
+                    check_cancel,
+                    prefix=f"{rhash}_p",
+                )
+            )
+        return combined
+    single_args = {**common_args, **({"region": scope["region"]} if scope.get("region") else {})}
+    return _fetch_single_region_pages(pages_dir, single_args, client, check_cancel)
 
 
 def _extract_controller_targets(graph: Any, details: Any) -> tuple[list[tuple[str, str]], list[str]]:
@@ -781,11 +861,22 @@ def run_collection(work: Path, params: dict[str, Any], check_cancel) -> dict[str
     cache_dir.mkdir(parents=True, exist_ok=True)
     client = WeeklyUpstreams()
     try:
-        if params.get("region") and params["region"] != "全国":
-            scope["region"], _ = _resolve_in_worker(cache_dir, "region", params["region"], None, client, check_cancel)
+        raw_regions = _split_region_inputs(params.get("region"), params.get("regions"))
+        raw_regions = [r for r in raw_regions if r != "全国"]
+        if len(raw_regions) == 1:
+            scope["region"], _ = _resolve_in_worker(cache_dir, "region", raw_regions[0], None, client, check_cancel)
+        elif len(raw_regions) > 1:
+            resolved_regions = []
+            for rkw in raw_regions:
+                rname, _ = _resolve_in_worker(cache_dir, "region", rkw, None, client, check_cancel)
+                if rname not in resolved_regions:
+                    resolved_regions.append(rname)
+            scope["regions"] = resolved_regions
         if params.get("industry_code"):
             scope["industry_code"] = params["industry_code"]
             scope["industry_type"] = params.get("industry_type") or "SELECTED"
+            if params.get("industry") and params["industry"] not in TECH_SCOPE_LABELS:
+                scope["industry"] = params["industry"]
         elif params.get("industry") in TECH_SCOPE_LABELS:
             scope["tech_only"] = True
         elif params.get("industry"):

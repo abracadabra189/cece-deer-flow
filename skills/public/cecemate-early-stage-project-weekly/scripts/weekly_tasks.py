@@ -156,6 +156,7 @@ def submit_collection(
     end_date: str,
     rounds: list[str] | None = None,
     region: str | None = None,
+    regions: list[str] | None = None,
     industry: str | None = None,
     industry_code: str | None = None,
     industry_type: str | None = None,
@@ -170,7 +171,8 @@ def submit_collection(
     """Collect weekly financing and company evidence. Use inclusive ISO dates.
 
     You MUST call weekly_resolve_scope first whenever the user specifies a concrete
-    single industry (without a verified industry_code) or a non-nationwide region.
+    single industry (without a verified industry_code) or one/multiple non-nationwide
+    regions (pass regions=["上海市", "北京市"] for multi-region requests).
     For broad tech requests (硬科技/科技赛道/科技领域), omit industry/industry_code
     and set tech_only=True to filter locally to the 14 tech chains.
     Set refresh and a new stable request_id only for a fresh collection.
@@ -200,8 +202,27 @@ def submit_collection(
     }
     if tech_only:
         params["tech_only"] = True
+    region_list: list[str] = []
+    if regions is not None:
+        if not isinstance(regions, list):
+            raise ValueError("regions must be a list of non-empty strings")
+        for item in regions:
+            for part in re.split(r"[、,，/]+", _text(item, "region")):
+                cleaned = part.strip()
+                if cleaned and cleaned != "全国" and cleaned not in region_list:
+                    region_list.append(cleaned)
+    if region is not None:
+        for part in re.split(r"[、,，/]+", _text(region, "region")):
+            cleaned = part.strip()
+            if cleaned and cleaned != "全国" and cleaned not in region_list:
+                region_list.append(cleaned)
+    if len(region_list) > 10:
+        raise ValueError("at most 10 regions are supported per collection")
+    if len(region_list) == 1:
+        params["region"] = region_list[0]
+    elif len(region_list) > 1:
+        params["regions"] = region_list
     for field, value in (
-        ("region", region),
         ("industry", industry),
         ("industry_code", industry_code),
         ("industry_type", industry_type),
