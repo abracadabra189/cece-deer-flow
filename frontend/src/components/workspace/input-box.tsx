@@ -277,15 +277,20 @@ function focusContentEditableEnd(element: HTMLElement | null) {
     return;
   }
 
-  element.focus();
+  element.focus({ preventScroll: true });
   const selection = window.getSelection();
   if (!selection) {
     return;
   }
 
   const range = document.createRange();
-  range.selectNodeContents(element);
-  range.collapse(false);
+  const trailingNode = element.lastChild;
+  if (trailingNode?.nodeType === Node.TEXT_NODE) {
+    range.setStart(trailingNode, trailingNode.textContent?.length ?? 0);
+  } else {
+    range.setStart(element, element.childNodes.length);
+  }
+  range.collapse(true);
   selection.removeAllRanges();
   selection.addRange(range);
 }
@@ -628,6 +633,7 @@ export function InputBox({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const inlineSkillTextRef = useRef<HTMLSpanElement | null>(null);
   const inlineSkillComposingRef = useRef(false);
+  const focusAfterDraftHydrationRef = useRef(false);
   const composerCaretRef = useRef(0);
   const inlineRefs = useMemo(
     () => inlineReferences(textInput.value),
@@ -1366,14 +1372,17 @@ export function InputBox({
           (item) => item.kind === "conversation" && item.id === ref.threadId,
         ),
     );
-    setTextInput(
+    const hydratedText =
       legacyReferences
         .map(
           (ref) =>
             referenceToken("conversation", ref.threadId, ref.title) + " ",
         )
-        .join("") + restoredText,
+        .join("") + restoredText;
+    focusAfterDraftHydrationRef.current = inlineReferences(hydratedText).some(
+      (reference) => reference.kind === "skill",
     );
+    setTextInput(hydratedText);
     setHydratedDraftKey(draftKey);
   }, [
     draftKey,
@@ -3126,13 +3135,36 @@ export function InputBox({
   useLayoutEffect(() => {
     if (hasInlineReferences) setInlineEditorActive(true);
     const element = inlineSkillTextRef.current;
-    if (element && !inlineSkillComposingRef.current)
+    let focusFrame: number | null = null;
+    if (element && !inlineSkillComposingRef.current) {
       renderReferenceEditor(
         element,
         textInput.value,
         resolveInlineReferenceImagePreview,
       );
+      if (focusAfterDraftHydrationRef.current) {
+        if (autoFocus && !composerLocked) {
+          focusFrame = window.requestAnimationFrame(() => {
+            if (
+              focusAfterDraftHydrationRef.current &&
+              inlineSkillTextRef.current === element &&
+              element.isConnected
+            ) {
+              focusAfterDraftHydrationRef.current = false;
+              focusContentEditableEnd(element);
+            }
+          });
+        } else {
+          focusAfterDraftHydrationRef.current = false;
+        }
+      }
+    }
+    return () => {
+      if (focusFrame !== null) window.cancelAnimationFrame(focusFrame);
+    };
   }, [
+    autoFocus,
+    composerLocked,
     hasInlineReferences,
     resolveInlineReferenceImagePreview,
     textInput.value,

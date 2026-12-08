@@ -355,7 +355,11 @@ function CeceMateSkillsPageContent() {
         threadId: "new",
       }),
       {
-        text: referenceToken("skill", skill.name, skillDisplayName(skill)),
+        text: `${referenceToken(
+          "skill",
+          skill.name,
+          skillDisplayName(skill),
+        )} `,
         skillName: null,
         artifactReferences: [],
       },

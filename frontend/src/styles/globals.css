@@ -1209,6 +1209,9 @@ body:has(.cecemate-theme) {
   opacity: 0;
   pointer-events: none;
 }
+.cecemate-avatar-small .cecemate-avatar-animation {
+  object-fit: contain;
+}
 .cecemate-avatar-animation[data-visible="true"] {
   opacity: 1;
 }
@@ -2620,6 +2623,8 @@ body:has(.cecemate-theme) {
   top: calc(-70px + 48px);
 }
 .cecemate-chat-followups {
+  position: relative;
+  z-index: 20;
   display: grid;
   width: 100%;
   min-width: 0;
@@ -2655,6 +2660,7 @@ body:has(.cecemate-theme) {
 }
 .cecemate-chat-followups-list {
   width: max-content;
+  padding-block: 2px;
   flex-wrap: nowrap;
 }
 .cecemate-chat-followups-list > span {
