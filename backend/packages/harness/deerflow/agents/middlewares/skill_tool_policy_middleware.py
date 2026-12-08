@@ -47,10 +47,13 @@ class SkillToolPolicyMiddleware(AgentMiddleware):
         # remove its HumanMessage or the ToolMessage that loaded a SKILL.md.
         previous = state.get("skill_tool_policy")
         current = previous if isinstance(previous, dict) else {}
+        messages = list(state.get("messages") or ())
         names = set()
         target = None
+        target_index = -1
         phase = "initial"
-        for message in reversed(state.get("messages") or ()):
+        for idx in range(len(messages) - 1, -1, -1):
+            message = messages[idx]
             if isinstance(message, ToolMessage):
                 entry = read_skill_entry_metadata(message.additional_kwargs)
                 if entry and message.status != "error":
@@ -60,6 +63,7 @@ class SkillToolPolicyMiddleware(AgentMiddleware):
                 if marker is None and not is_real_user_message(message):
                     continue
                 target = message
+                target_index = idx
                 if marker is not None:
                     phase = "completed" if marker == "completed" else "status"
                 refs = target.additional_kwargs.get("skill_references")
@@ -80,6 +84,10 @@ class SkillToolPolicyMiddleware(AgentMiddleware):
         else:
             if isinstance(cur_turn_id, str) and cur_turn_id:
                 prior_ids.add(cur_turn_id)
+            if target_index > 0:
+                for earlier in messages[:target_index]:
+                    if isinstance(earlier, HumanMessage) and isinstance(earlier.id, str) and earlier.id:
+                        prior_ids.add(earlier.id)
             effective_turn_id = target.id
         # A durable notification carries its original rule names. If an
         # operator removed a rule while the job ran, deliver it without tools.

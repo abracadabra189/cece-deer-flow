@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any
 
 from report_data import QUALIFICATION_ORDER, write_json
+
+MAX_EDITORIAL_INPUT_BYTES = 12 * 1024
 
 
 def _to_float(val: Any) -> float | None:
@@ -96,8 +99,11 @@ def _select_granularity_layer(nodes: list[dict[str, Any]]) -> tuple[int, list[di
         chosen = sorted(l2, key=lambda x: x.get("企业数量") or 0, reverse=True)
         return 3, chosen, f"L2（共 {len(l2)} 个）"
 
-    chosen = sorted(l1, key=lambda x: x.get("企业数量") or 0, reverse=True)
-    return 2, chosen, f"L1（共 {len(l1)} 个）"
+    if l1:
+        chosen = sorted(l1, key=lambda x: x.get("企业数量") or 0, reverse=True)
+        return 2, chosen, f"L1（共 {len(l1)} 个）"
+
+    return 1, [], "所选节点为平台末级，无下级环节"
 
 
 def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, Any]) -> dict[str, Any]:
@@ -324,6 +330,158 @@ def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, An
     }
     write_json(work_dir / "brief.json", brief)
 
+    # Compact single-file editorial input (hard-capped <= 12KB) so the second turn needs
+    # only 2 read_file calls (editorial_input.json + editorial.template.json) and avoids summarization.
+    editorial_input: dict[str, Any] = {
+        "scope": {
+            "region_name": scope.get("region_name"),
+            "region_level": scope.get("region_level"),
+            "industry_name": scope.get("industry_name"),
+            "as_of": scope.get("as_of"),
+            "is_custom_chain": bool(scope.get("is_custom_chain")),
+            "drilldown_level": scope.get("drilldown_level"),
+        },
+        "coords": ch01["basic_coords"],
+        "deleted_sections": checks["deleted_sections"],
+        "missing_modules": [
+            {"module": m.get("module"), "reason": m.get("reason")}
+            for m in (checks.get("missing_modules") or [])
+        ],
+        "ch1": {
+            "definition_brief": str(ch01["definition_brief"])[:220],
+            "l1_segments": [
+                {"name": s["name"], "local": s["local_count"], "score": s["score"]}
+                for s in l1_summary[:6]
+            ],
+            "top_districts": [
+                {
+                    "name": r.get("区域名称") or r.get("区域"),
+                    "count": r.get("企业数量") or r.get("企业数"),
+                    "ratio": r.get("企业数量比例") or r.get("占比"),
+                }
+                for r in (ch01["region_distribution"] or [])[:6]
+            ],
+            "top_parks": [
+                {
+                    "name": p.get("园区名称") or p.get("park_name"),
+                    "level": p.get("园区级别") or p.get("park_class"),
+                    "count": p.get("本产业企业数") or p.get("company_count") or p.get("企业数量"),
+                    "ratio": p.get("产业密度") or p.get("ratio"),
+                }
+                for p in (ch01["park_distribution"] or [])[:5]
+            ],
+        },
+        "ch2": {
+            "granularity": layer_note,
+            "top_segments": [
+                {
+                    "name": s["name"],
+                    "local": s["local_count"],
+                    "nat": s["national_count"],
+                    "share": s["share_pct"],
+                    "score": s["score"],
+                    "rank": s["national_rank"],
+                }
+                for s in segment_rows[:8]
+            ],
+            "quality_entities": qual_table,
+            "companies_sort_note": ch02["companies_sort_note"],
+            "top_companies": [
+                {
+                    "name": c.get("name"),
+                    "district": c.get("district"),
+                    "cap": c.get("registered_capital"),
+                    "year": c.get("established_year"),
+                    "quals": (c.get("qualifications") or [])[:2],
+                }
+                for c in companies[:8]
+            ],
+            "capital_top": [
+                {"name": x.get("名称"), "count": x.get("数量")}
+                for x in (ch02["capital_distribution"] or [])[:4]
+            ],
+            "age_top": [
+                {"name": x.get("名称"), "count": x.get("数量")}
+                for x in (ch02["age_distribution"] or [])[:4]
+            ],
+            "innovation": {
+                "year": innov_local.get("年份"),
+                "patent": innov_local.get("专利总量"),
+                "software": innov_local.get("软件著作权总量"),
+                "trademark": innov_local.get("商标总量"),
+            },
+            "financial_recent": ch02["listed_financial_trend"][-4:],
+            "financing": {
+                "year": fin_overview.get("年份"),
+                "events": fin_overview.get("事件数"),
+                "dominant_type": fin_overview.get("第一大融资类型"),
+                "top_types": [
+                    {"type": x.get("融资类型"), "count": x.get("事件数"), "pct": x.get("占比")}
+                    for x in (fin_overview.get("融资类型分布") or [])[:4]
+                ],
+                "trend_summary": fin_trend.get("趋势摘要"),
+                "top_investors": [
+                    {"name": x.get("投资方名称"), "amt": x.get("投资金额"), "events": x.get("事件数")}
+                    for x in (investors.get("投资方") or [])[:5]
+                ],
+            },
+        },
+        "ch3": {
+            "contrast": f"{ch03.get('contrast_type') or ''}/{ch03.get('contrast_range') or ''}/{ch03.get('total_matched') or ''}",
+            "top_ranking": [
+                {
+                    "rank": r.get("全国排名"),
+                    "name": r.get("区域名称"),
+                    "score": r.get("产业综合得分"),
+                    "grade": r.get("产业等级"),
+                }
+                for r in contrast_rows[:6]
+            ],
+            "six_dims": [
+                {"dim": x.get("维度"), "score": x.get("评分"), "grade": x.get("等级"), "rank": x.get("全国排名")}
+                for x in six_dims
+            ],
+            "strengths": [x.get("指标") for x in (evaluation.get("优势指标") or [])[:3]],
+            "weaknesses": [x.get("指标") for x in (evaluation.get("短板指标") or [])[:3]],
+            "peers": bench_peers[:4],
+        },
+        "ch4_policies": [
+            {
+                "id": p.get("policy_id"),
+                "group": p.get("group"),
+                "title": str(p.get("title") or "")[:60],
+                "date": p.get("date"),
+                "issuer": str(p.get("issuer") or "")[:30],
+            }
+            for p in policies[:12]
+        ],
+        "ch5_opinions": [
+            {
+                "company": str(o.get("company") or "")[:24],
+                "title": str(o.get("title") or "")[:50],
+                "date": o.get("date"),
+                "emotion": o.get("emotion"),
+                "source": str(o.get("source") or "")[:20],
+            }
+            for o in opinions[:12]
+        ],
+    }
+
+    # Enforce <= 12KB hard cap deterministically
+    def _encoded_size(obj: Any) -> int:
+        return len(json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+    if _encoded_size(editorial_input) > MAX_EDITORIAL_INPUT_BYTES:
+        editorial_input["ch2"]["top_companies"] = editorial_input["ch2"]["top_companies"][:5]
+        editorial_input["ch2"]["top_segments"] = editorial_input["ch2"]["top_segments"][:5]
+        editorial_input["ch4_policies"] = editorial_input["ch4_policies"][:8]
+        editorial_input["ch5_opinions"] = editorial_input["ch5_opinions"][:8]
+    if _encoded_size(editorial_input) > MAX_EDITORIAL_INPUT_BYTES:
+        editorial_input["ch2"]["financial_recent"] = editorial_input["ch2"]["financial_recent"][-2:]
+        editorial_input["ch3"]["peers"] = editorial_input["ch3"]["peers"][:2]
+
+    write_json(work_dir / "editorial_input.json", editorial_input)
+
     # Editorial template: LLM fills narrative/judgment slots only; renderer merges with numbers & SVGs
     editorial_template = {
         "ch1_lead": "（80-120字产业基本盘：企业总数、占全国比重、综合评分与等级、全国位次含分母、一句结构特征）",
@@ -374,6 +532,7 @@ def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, An
     write_json(work_dir / "editorial.template.json", editorial_template)
 
     return {
+        "editorial_input": "editorial_input.json",
         "brief": "brief.json",
         "missing": "缺项.json",
         "editorial_template": "editorial.template.json",

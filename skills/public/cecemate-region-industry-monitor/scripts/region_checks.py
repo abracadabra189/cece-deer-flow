@@ -109,6 +109,16 @@ def run_checks(bundle: dict[str, Any]) -> dict[str, Any]:
             )
 
     # 5. Check optional sections for automatic whole-section deletion
+    if len(nodes) <= 1:
+        deleted_sections.append("ch2_segments")
+        missing_modules.append(
+            {
+                "module": "产业环节活跃度",
+                "section": "ch2_segments",
+                "reason": "所选节点为平台末级，无下级环节",
+            }
+        )
+
     if not (local_portrait.get("region_distribution") or []):
         deleted_sections.append("ch1_region_dist")
         missing_modules.append({"module": "区域产业分布", "section": "ch1_region_dist", "reason": "平台未返回下级区域分布"})

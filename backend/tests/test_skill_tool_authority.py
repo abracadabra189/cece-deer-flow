@@ -430,3 +430,28 @@ def test_completed_phase_survives_summarization_removing_notification_message():
     state["messages"] = [h1, summary, h3]
     state.update(mw.before_model(state, None) or {})
     assert state["skill_tool_policy"] is None
+
+    # Turn 4 (1fe2be3f regression): completed notification arrives after a plain user turn (no @skill),
+    # then summarization drops h4 exposing h3 AND model reads SKILL.md -> must stay completed, never demote to initial.
+    h4 = HumanMessage(
+        id="turn-4-notify",
+        content="completed",
+        additional_kwargs={SKILL_TASK_NOTIFICATION: "completed", "skill_references": ["region-skill"]},
+    )
+    state["messages"] = [h1, summary, h3, h4]
+    state.update(mw.before_model(state, None) or {})
+    assert state["skill_tool_policy"]["phase"] == "completed"
+    assert "turn-3" in state["skill_tool_policy"]["prior_turn_ids"]
+
+    summary2 = HumanMessage(id="sum-2", name="summary", content="## SESSION INTENT ...")
+    skill_read = ToolMessage(
+        content="skill text",
+        name="read_file",
+        tool_call_id="tc-skill",
+        additional_kwargs={"deerflow_skill_entry": {"path": "/mnt/skills/public/region-skill/SKILL.md"}},
+    )
+    state["messages"] = [h3, summary2, skill_read]
+    state.update(mw.before_model(state, None) or {})
+    assert state["skill_tool_policy"]["phase"] == "completed"
+    _, allowed_final = resolve_skill_tool_limits(state, mw.policies)
+    assert "present_files" in allowed_final and "bash" in allowed_final

@@ -217,6 +217,17 @@
               "股权关系网络"
             ]
           }
+        },
+        "get_enterprise_opinion": {
+          "routing": {
+            "mode": "prefer",
+            "priority": 100,
+            "keywords": [
+              "单企业舆情",
+              "指定企业舆情",
+              "企业历史舆情事件"
+            ]
+          }
         }
       }
     },
@@ -281,6 +292,52 @@
               "枚举解释"
             ]
           }
+        },
+        "search_person_by_name": {
+          "routing": {
+            "mode": "prefer",
+            "priority": 100,
+            "keywords": [
+              "人物名称解析",
+              "人物编号查询"
+            ]
+          }
+        },
+        "search_fund_by_name": {
+          "routing": {
+            "mode": "prefer",
+            "priority": 100,
+            "keywords": [
+              "基金名称解析",
+              "基金ID查询"
+            ]
+          }
+        },
+        "search_park_by_name": {
+          "routing": {
+            "mode": "prefer",
+            "priority": 100,
+            "keywords": [
+              "园区名称解析",
+              "园区ID查询"
+            ]
+          }
+        },
+        "search_group_by_name": {
+          "routing": {
+            "mode": "prefer",
+            "priority": 100,
+            "keywords": [
+              "集团名称解析",
+              "集团ID查询",
+              "按成员企业识别集团"
+            ]
+          }
+        },
+        "search_organization_by_name": {
+          "routing": {
+            "mode": "off"
+          }
         }
       }
     },
@@ -290,7 +347,7 @@
       "url": "http://172.25.18.172:18908/cece-mcp-servers/industry/stream",
       "tool_name_prefix": true,
       "session_init_timeout": 60,
-      "description": "按产业节点和区域查询产业评估、企业分布、产业链、创新知产、融资及关联研报、政策、基金。适合产业整体与区域对比；单企业详情使用企业服务。",
+      "description": "按产业节点和区域查询产业评估与规模评分、企业画像、产业链、创新与知识产权、上市企业财务、产业融资，以及产业关联的研报、政策和基金。产业规模评分是相对评价，实际产值与市场规模需查权威统计来源。",
       "routing": {
         "mode": "prefer",
         "priority": 90,
@@ -298,7 +355,7 @@
           "产业画像",
           "产业评估",
           "产业链结构",
-          "产业规模",
+          "产业规模评分",
           "产业创新",
           "区域产业对比",
           "产业融资",
@@ -342,7 +399,81 @@
             "priority": 100,
             "keywords": [
               "产业融资事件",
-              "产业融资明细"
+              "产业融资明细",
+              "按日期查产业融资事件"
+            ]
+          }
+        },
+        "get_industry_chain_tree": {
+          "routing": {
+            "mode": "prefer",
+            "priority": 100,
+            "keywords": [
+              "产业链结构",
+              "产业链树",
+              "产业子节点"
+            ]
+          }
+        },
+        "get_industry_score_node_contrast": {
+          "routing": {
+            "mode": "prefer",
+            "priority": 100,
+            "keywords": [
+              "产业环节对标",
+              "产业节点评分对比"
+            ]
+          }
+        },
+        "get_industry_innovation": {
+          "routing": {
+            "mode": "prefer",
+            "priority": 100,
+            "keywords": [
+              "产业创新指标",
+              "产业专利统计",
+              "产业软著统计"
+            ]
+          }
+        },
+        "get_industry_listed_financial": {
+          "routing": {
+            "mode": "prefer",
+            "priority": 100,
+            "keywords": [
+              "产业上市企业财务",
+              "产业上市公司财务趋势"
+            ]
+          }
+        },
+        "get_industry_policy_list": {
+          "routing": {
+            "mode": "prefer",
+            "priority": 100,
+            "keywords": [
+              "产业政策清单",
+              "按产业编码查政策"
+            ]
+          }
+        },
+        "get_industry_financing_overview": {
+          "routing": {
+            "mode": "prefer",
+            "priority": 100,
+            "keywords": [
+              "产业年度融资总览",
+              "产业融资金额分布",
+              "产业融资类型分布"
+            ]
+          }
+        },
+        "get_industry_financing_trend": {
+          "routing": {
+            "mode": "prefer",
+            "priority": 100,
+            "keywords": [
+              "产业历年融资趋势",
+              "产业年度融资变化"
             ]
           }
         }
@@ -409,6 +540,26 @@
               "基金投资事件"
             ]
           }
+        },
+        "get_fund_detail_investor_list": {
+          "routing": {
+            "mode": "prefer",
+            "priority": 100,
+            "keywords": [
+              "基金出资人",
+              "基金实缴出资人"
+            ]
+          }
+        },
+        "get_fund_detail_exit_list": {
+          "routing": {
+            "mode": "prefer",
+            "priority": 100,
+            "keywords": [
+              "基金退出明细",
+              "指定基金退出事件"
+            ]
+          }
         }
       }
     },
@@ -418,7 +569,7 @@
       "url": "http://172.25.18.172:18914/cece-mcp-servers/knowledge/stream",
       "tool_name_prefix": true,
       "session_init_timeout": 60,
-      "description": "研报、政策和资讯舆情查询。",
+      "description": "检索研报并查询摘要、PDF 链接和图表，筛选通用政策并查询政策正文与附件，检索舆情事件并按主体集合统计情绪和趋势。",
       "routing": {
         "mode": "prefer",
         "priority": 90,
@@ -505,6 +656,17 @@
               "舆情时间趋势"
             ]
           }
+        },
+        "get_report_detail": {
+          "routing": {
+            "mode": "prefer",
+            "priority": 100,
+            "keywords": [
+              "研报详情",
+              "研报PDF链接",
+              "研报原文链接"
+            ]
+          }
         }
       }
     },
@@ -514,7 +676,7 @@
       "url": "http://172.25.18.172:18909/cece-mcp-servers/entity/stream",
       "tool_name_prefix": true,
       "session_init_timeout": 60,
-      "description": "园区、科技人才和工商人物查询。",
+      "description": "检索园区和开发区，查询园区详情、区域园区概览、园区企业画像与产业分布，以及科技人才和工商人物关系。",
       "routing": {
         "mode": "prefer",
         "priority": 90,
@@ -619,6 +781,26 @@
             "keywords": [
               "人物关联企业",
               "人物任职持股"
+            ]
+          }
+        },
+        "get_park_detail": {
+          "routing": {
+            "mode": "prefer",
+            "priority": 100,
+            "keywords": [
+              "园区详情",
+              "子园区查询"
+            ]
+          }
+        },
+        "get_park_region_overview": {
+          "routing": {
+            "mode": "prefer",
+            "priority": 100,
+            "keywords": [
+              "区域园区概览",
+              "区域园区格局"
             ]
           }
         }

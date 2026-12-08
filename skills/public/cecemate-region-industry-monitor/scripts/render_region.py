@@ -457,7 +457,7 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
 
     # 2(1) Segment activity
     segs = ch02.get("segments") or []
-    if segs:
+    if "ch2_segments" not in deleted and segs:
         c2_parts.append(f"<h3>{_cn_sub(c2_sub)}产业环节活跃度</h3>")
         c2_sub += 1
         _, ftitle = figs.next(f"{region_name}{industry_name}主要产业环节企业规模对比（{ch02.get('granularity_note') or 'L3'}）")
@@ -918,13 +918,20 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(full_html, encoding="utf-8")
 
-    return {
-        "status": "ready" if not violations else "violations",
+    status = "ready" if not violations else "violations"
+    receipt = {
+        "status": status,
         "output": str(output_path),
         "figure_count": figs.n,
         "deleted_sections": sorted(deleted),
         "violations": violations,
     }
+    if status == "ready":
+        receipt["next_action"] = (
+            f"已通过全部合规自检并生成最终 HTML，请立即调用 present_files(filepaths=['{output_path}']) 交付，"
+            "禁止运行任何额外的 bash 文件检查命令。"
+        )
+    return receipt
 
 
 def main() -> None:

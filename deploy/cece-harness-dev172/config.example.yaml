@@ -247,10 +247,10 @@ summarization:
   model_name: qwen3.8-flash
   trigger:
     - type: tokens
-      value: 60000
+      value: 100000
   keep:
     type: tokens
-    value: 20000
+    value: 40000
   trim_tokens_to_summarize: 12000
 
 input_polish:

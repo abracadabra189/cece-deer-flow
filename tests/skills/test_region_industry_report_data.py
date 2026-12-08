@@ -435,10 +435,14 @@ def test_full_collection_render_and_compliance_gate(tmp_path):
     all_pols = ch04["national_policies"] + ch04["local_policies"]
     assert all("申报通知" not in (p.get("title") or "") for p in all_pols)
 
-    # Render clean HTML -> ready
+    # Render clean HTML -> ready with next_action guidance
+    assert (work / "editorial_input.json").is_file()
+    ei_bytes = (work / "editorial_input.json").stat().st_size
+    assert ei_bytes <= region_brief.MAX_EDITORIAL_INPUT_BYTES
     out_html = tmp_path / "上海市集成电路产业发展监测报告.html"
     res = render_region.render_html(work, {"ch1_park_judgment": "张江科学城集聚度居全市首位。"}, out_html)
     assert res["status"] == "ready", res["violations"]
+    assert "present_files" in res.get("next_action", "")
     assert res["figure_count"] >= 10
     html_text = out_html.read_text("utf-8")
     assert "张江科学城" in html_text
@@ -497,3 +501,22 @@ def test_inspect_scope_four_tier_funnel_supersedes_child_nodes():
     res_none = region_collection.inspect_scope(disp, "上海市", "旅游产业")
     assert res_none["status"] == "not_found"
     assert res_none["industry"]["candidates"] == []
+
+
+def test_leaf_node_gracefully_deletes_segments_section():
+    leaf_only = [{"path_length": 1, "节点名称": "光模块", "企业数量": 62}]
+    plen, rows, note = region_brief._select_granularity_layer(leaf_only)
+    assert plen == 1
+    assert rows == []
+    assert "末级" in note
+
+    checks = region_checks.run_checks(
+        {
+            "scope": {"drilldown_level": None},
+            "portrait_local": {"company_total": 62},
+            "portrait_national": {"company_total": 1492},
+            "tree_local": {"nodes": leaf_only},
+        }
+    )
+    assert "ch2_segments" in checks["deleted_sections"]
+    assert any(m["section"] == "ch2_segments" for m in checks["missing_modules"])

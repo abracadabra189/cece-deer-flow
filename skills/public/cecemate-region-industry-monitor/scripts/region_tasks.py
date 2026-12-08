@@ -148,7 +148,11 @@ def submit_collection(
     refresh: bool = False,
     request_id: str | None = None,
 ) -> dict[str, Any]:
-    """Submit a durable background data collection task for a region-industry monitoring report."""
+    """Submit a durable background data collection task for a region-industry monitoring report.
+
+    IMPORTANT: Unless the user already provided verified region_code and industry_code, you MUST call
+    region_resolve_scope(region, industry) FIRST to obtain verified codes before calling this tool.
+    """
     resolved_as_of = as_of or date.today().isoformat()
     if date.fromisoformat(resolved_as_of).isoformat() != resolved_as_of:
         raise ValueError("as_of must use YYYY-MM-DD")
