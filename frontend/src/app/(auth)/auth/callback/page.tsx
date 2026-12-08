@@ -41,7 +41,7 @@ export default function AuthCallbackPage() {
   }, [doAuthCheck]);
 
   return (
-    <div className="bg-background relative flex min-h-screen items-center justify-center">
+    <div className="relative flex min-h-screen items-center justify-center bg-white">
       <div className="text-center">
         {status === "loading" && (
           <>
