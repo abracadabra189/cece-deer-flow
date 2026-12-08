@@ -1,15 +1,15 @@
 ---
 name: cecemate-region-industry-monitor
 display_name: 区域产业发展监测报告
-display_description: 围绕指定区域与产业，分析产业结构、活跃度、区域对标及政策动态，生成监测报告。
+display_description: 对指定区域、指定产业生成产业发展监测报告，覆盖产业政策、优质主体、重点环节与区域对标等分析内容，支持 HTML、Word 等多类交付物。
 catalog_category: business_scenario
 icon_path: /images/skills/region-industry-monitor.svg
 example_queries:
-  - 请生成上海市集成电路产业发展监测报告。
-  - 请生成浦东新区生物医药产业发展监测报告，并与同层级地区对比。
-  - 请生成仁怀市白酒产业发展监测报告。
+  - 帮我生成一份广东省智能网联汽车产业发展监测报告，看看产业链关键环节的布局情况
+  - 上海市集成电路产业，出一份产业发展监测报告，和全国主要城市对标，看在全国的位置
+  - 请生成一份北京市大兴区生物医药产业的发展监测报告，重点关注产业政策与企业动向
 reference_cases: []
-starter_prompt: 请为指定区域和产业生成产业发展监测报告，涵盖产业结构、活跃度、同层级区域对标、产业政策与重点企业动向，输出离线品牌 HTML 报告。
+starter_prompt: 生成一份[区域]的[产业]产业发展监测报告，重点关注产业政策、优质主体、重点环节与区域对标，输出 HTML 报告
 starter_references: []
 description: 撰写区域产业发展监测报告时使用。面向省、市、区县或园区，围绕单一产业，程序化采集平台数据并输出可直接报送的离线 HTML 报告。不适用于单家企业尽调与风险排查，不适用于纯政策查询或纯资讯检索。
 version: 8.0.0
