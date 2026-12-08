@@ -299,15 +299,12 @@ export default function ChatPage() {
       const runModelContext: Record<string, unknown> = {};
       if (choice?.model_name) {
         if (choice.scope === "task") {
-          if (settings.context.mode !== "ultra") {
-            toast.error(
-              locale.startsWith("zh")
-                ? "当前未启用子任务，请先启用 Ultra 模式。"
-                : "Subtasks are disabled. Enable Ultra mode first.",
-            );
-            throw new Error("subtasks-disabled");
-          }
-          runModelContext.subagent_model_name = choice.model_name;
+          toast.error(
+            locale.startsWith("zh")
+              ? "当前页面不支持为子任务指定模型。"
+              : "This page does not support choosing a model for subtasks.",
+          );
+          throw new Error("subtasks-disabled");
         } else {
           runModelContext.model_name = choice.model_name;
           runModelContext.model_selection_requested = choice.model_name;
@@ -419,7 +416,6 @@ export default function ChatPage() {
       threadId,
       ensureProjectThread,
       prepareModelControl,
-      settings.context.mode,
       locale,
       isNewThread,
       projectParam,
@@ -502,8 +498,7 @@ export default function ChatPage() {
       void handleSubmit(
         { text: question, files: [] },
         {
-          onSent: () =>
-            respond("cecemate:ask:submitted", requestId),
+          onSent: () => respond("cecemate:ask:submitted", requestId),
         },
       ).catch(() => {
         respond("cecemate:ask:failed", requestId);
@@ -622,15 +617,12 @@ export default function ChatPage() {
     id: number;
     text: string;
   } | null>(null);
-  const handleWelcomeTask = useCallback(
-    (prompt: string) => {
-      setHomeSkillDraftRequest({
-        id: ++homeSkillDraftSequence.current,
-        text: prompt.trim(),
-      });
-    },
-    [],
-  );
+  const handleWelcomeTask = useCallback((prompt: string) => {
+    setHomeSkillDraftRequest({
+      id: ++homeSkillDraftSequence.current,
+      text: prompt.trim(),
+    });
+  }, []);
   const skillWelcome = searchParams.get("mode") === "skill";
   const showHome = isWelcomeMode && !hasGoal && !hasTodos && !skillWelcome;
   const affiliatedProjectId =

@@ -267,12 +267,6 @@ const CECE_MATE_MODE_OPTIONS: ReadonlyArray<{
     description: "适合需要多步推理的复杂任务",
     icon: "mode-research.svg" as const,
   },
-  {
-    value: "ultra",
-    label: "Ultra",
-    description: "开启子 Agent 协作，适合复杂的多步骤任务",
-    icon: "mode-research.svg",
-  },
 ];
 
 /** A `/goal` request either saved, failed (toast shown), or went stale. */

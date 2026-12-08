@@ -393,8 +393,9 @@ export function buildRunContext({
   extraContext?: Record<string, unknown>;
   conversationReferences?: string[];
 }): Record<string, unknown> {
+  const mode = settings.mode === "ultra" ? "pro" : settings.mode;
   const ownedSettings = Object.fromEntries(
-    Object.entries(settings).filter(
+    Object.entries({ ...settings, mode }).filter(
       ([key]) => key !== "conversation_references",
     ),
   );
@@ -422,19 +423,13 @@ export function buildRunContext({
       ? { conversation_references: [...conversationReferences] }
       : {}),
     mode_default_fields: modeDefaultFields,
-    thinking_enabled: explicitThinking ?? settings.mode !== "flash",
-    is_plan_mode: settings.mode === "pro" || settings.mode === "ultra",
-    subagent_enabled: settings.mode === "ultra",
+    thinking_enabled: explicitThinking ?? mode !== "flash",
+    is_plan_mode: mode === "pro",
+    subagent_enabled: false,
     reasoning_effort:
       explicitEffort ??
       settings.reasoning_effort ??
-      (settings.mode === "ultra"
-        ? "high"
-        : settings.mode === "pro"
-          ? "medium"
-          : settings.mode === "thinking"
-            ? "low"
-            : undefined),
+      (mode === "pro" ? "medium" : mode === "thinking" ? "low" : undefined),
     thread_id: threadId,
     ...(locale ? { locale } : {}),
     ...clientTimezoneContext(),

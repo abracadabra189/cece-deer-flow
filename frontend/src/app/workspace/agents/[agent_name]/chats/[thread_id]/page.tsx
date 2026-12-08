@@ -301,15 +301,12 @@ export default function AgentChatPage() {
       }
       if (choice?.model_name) {
         if (choice.scope === "task") {
-          if (settings.context.mode !== "ultra") {
-            toast.error(
-              locale.startsWith("zh")
-                ? "当前未启用子任务，请先启用 Ultra 模式。"
-                : "Subtasks are disabled. Enable Ultra mode first.",
-            );
-            throw new Error("subtasks-disabled");
-          }
-          runContext.subagent_model_name = choice.model_name;
+          toast.error(
+            locale.startsWith("zh")
+              ? "当前页面不支持为子任务指定模型。"
+              : "This page does not support choosing a model for subtasks.",
+          );
+          throw new Error("subtasks-disabled");
         } else {
           runContext.model_name = choice.model_name;
           runContext.model_selection_requested = choice.model_name;
@@ -393,7 +390,6 @@ export default function AgentChatPage() {
       threadId,
       agent_name,
       prepareModelControl,
-      settings.context.mode,
       locale,
       isNewThread,
       setThreadId,

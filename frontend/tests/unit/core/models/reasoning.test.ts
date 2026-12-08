@@ -131,16 +131,16 @@ describe("getResolvedMode", () => {
     expect(getResolvedMode(undefined, legacyPlain)).toBe("flash");
   });
 
-  it("preserves explicit ultra mode on models with optional thinking", () => {
+  it("maps a saved ultra mode to pro on models with optional thinking", () => {
     expect(getResolvedMode("flash", legacyThinking)).toBe("flash");
-    expect(getResolvedMode("ultra", legacyThinking)).toBe("ultra");
+    expect(getResolvedMode("ultra", legacyThinking)).toBe("pro");
     expect(getResolvedMode(undefined, legacyThinking)).toBe("flash");
   });
 
   it("never yields flash on a required-thinking model", () => {
     expect(getResolvedMode("flash", glm)).toBe("thinking");
     expect(getResolvedMode(undefined, glm)).toBe("pro");
-    expect(getResolvedMode("ultra", glm)).toBe("ultra");
+    expect(getResolvedMode("ultra", glm)).toBe("pro");
   });
 });
 

@@ -116,17 +116,18 @@ export function getResolvedMode(
   mode: InputMode | undefined,
   model: Model | null | undefined,
 ): InputMode {
+  const visibleMode = mode === "ultra" ? "pro" : mode;
   const { thinking } = getReasoningCapabilities(model);
   if (thinking === "unsupported") {
     return "flash";
   }
   if (thinking === "required") {
-    if (mode === "flash") {
+    if (visibleMode === "flash") {
       return "thinking";
     }
-    return mode ?? "pro";
+    return visibleMode ?? "pro";
   }
-  return mode ?? "flash";
+  return visibleMode ?? "flash";
 }
 
 /** The effort a mode preset implies, mapped onto the model's contract. */
