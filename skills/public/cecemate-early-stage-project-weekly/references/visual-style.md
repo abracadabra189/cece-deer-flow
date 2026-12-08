@@ -4,7 +4,7 @@
 
 ## 渲染与文案输入
 
-快速速览由分页入口自动调用渲染器。标准看板与完整周报使用 --editorial 渲染六块项目卡。render_weekly.py 统一装配模板和素材，发布前校验左上 Logo、封面蓝色渐变和点阵。多标签有歧义时，对入选企业复用本轮证据集中选定一个原始标签。通过 editorial.json 的 node_choices 写入，键为该事件的 input_index（字符串），值含 company_name、node 和 evidence（来源和具体依据）。同一选择用于明细、前三、排名和项目卡。证据不足保留待核。完整周报通过 UTF-8 JSON 提供本期核实后的项目与观察，缺项说明待核范围。每条洞察写清现象、解读与线索，checks 依次对应其依据。
+快速速览用发布的统计目录直接调用渲染器。标准看板与完整周报使用 --editorial 渲染六块项目卡。render_weekly.py 统一装配模板和素材，发布前校验左上 Logo、封面蓝色渐变和点阵。多标签有歧义时，对入选企业复用本轮证据集中选定一个原始标签。通过 editorial.json 的 node_choices 写入，键为该事件的 input_index（字符串），值含 company_name、node 和 evidence（来源和具体依据）。同一选择用于明细、前三、排名和项目卡。证据不足保留待核。完整周报通过 UTF-8 JSON 提供本期核实后的项目与观察，缺项说明待核范围。每条洞察写清现象、解读与线索，checks 依次对应其依据。
 
 ## 正文结构
 
@@ -14,8 +14,8 @@
 |---|---|
 | 轮次数量 | `section.sec.rounds-sec`、`.rounds` 内的 `.round`，按实际轮次输出 |
 | 金额前三和产业排行 | `section.sec.top3-sec` 和 `section.sec.top10-sec`，表格使用 `.tbl.top3` 和 `.tbl.top10` |
-| 融资明细 | `section.sec.weekly-sec`，每组用 `.group` 包住 `.g-head` 和 `.tbl-wrap`，内表用 `.tbl.wk`，含实控人的固定八列，序号跨组连续 |
-| 重点项目 | `section.sec.project-sec`，每家用 `.company`，卡内沿用 `.co-head`、`.co-amount`、`.block-h`、`.kv2`、`.reason` 和 `.cmp` 排列六块 |
+| 融资明细 | `section.sec.weekly-sec`，每组用 `.group` 展示蓝色图标和产业标题，后接 `.tbl-wrap`，内表用 `.tbl.wk`，含实控人的固定八列，序号跨组连续 |
+| 重点项目 | `section.sec.project-sec`，每家用 `.project-entry` 组合企业抬头 `.company` 与正文，沿用 `.co-head`、`.co-amount`、`.block-h`、`.kv2`、`.reason` 和 `.cmp` 排列六块 |
 | 赛道信号 | 独立 `section.sec.insight-sec`，`.insight-h` 下用 `.tag` 标示信号产业 |
 | 核心洞察 | 另一独立 `section.sec.insight-sec`，用 `.insight` 与 `.kv` 排列现象、解读与线索 |
 | 数据说明 | `.note`，只填写本期口径、缺失和排除情况 |

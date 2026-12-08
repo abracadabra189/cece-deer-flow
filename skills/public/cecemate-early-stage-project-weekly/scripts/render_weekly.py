@@ -67,7 +67,7 @@ def node_ranking(groups):
             + f"</tr></thead><tbody>{body}</tbody></table></div>")
 
 
-def editorial_lines(items, facts, structured):
+def editorial_lines(items, facts, structured, *, as_insights=False):
     def resolve(match):
         if match[1] not in facts:
             raise ValueError(f"文案统计引用不存在：{match[1]}")
@@ -90,7 +90,7 @@ def editorial_lines(items, facts, structured):
                 if [d.replace("天", "日") for d in week.groups()] != expected:
                     raise ValueError("报告周期与星期不一致，请引用 {{metric:period}}")
         lines.append(re.sub(r"\{\{metric:([^{}]+)\}\}", resolve, item))
-    return paragraphs(lines)
+    return insight_cards(lines) if as_insights else paragraphs(lines)
 
 
 def investors(row):
@@ -129,7 +129,7 @@ def event_tables(events):
                 )
             )
         groups.append(
-            f'<div class="group"><div class="g-head"><span class="g-ic" aria-hidden="true">●</span><b>{h(chain)}</b></div>'
+            f'<div class="group"><span class="g-ic" aria-hidden="true"></span><b>{h(chain)}</b></div>'
             + table(
                 "wk",
                 [
@@ -144,7 +144,6 @@ def event_tables(events):
                 ],
                 rows,
             )
-            + "</div>"
         )
     return "".join(groups)
 
@@ -161,6 +160,28 @@ def card(row, reason):
 
 def paragraphs(items):
     return "".join(f"<p>{h(item)}</p>" for item in items)
+
+
+def key_values(rows, classes=""):
+    body = "".join(f'<tr><td class="lb">{h(label)}</td><td>{h(value)}</td></tr>' for label, value in rows)
+    return f'<table class="kv {classes}"><tbody>{body}</tbody></table>'
+
+
+def badge(number):
+    return f'<span class="bn"><span class="bn-e" aria-hidden="true"></span><span class="bn-num">{number:02}</span></span>'
+
+
+def insight_cards(lines):
+    cards = []
+    for i, line in enumerate(lines, 1):
+        parts = re.split(r"(现象|解读|线索)[：:]", line)
+        title = parts[0].strip(" \n：:；;")
+        rows = [(label, value.strip(" \n；;")) for label, value in zip(parts[1::2], parts[2::2])]
+        if not rows:
+            title, rows = "", [("现象", line)]
+        heading = f"<h3>{h(title)}</h3>" if title else ""
+        cards.append(f'<div class="insight"><div class="insight-h">{badge(i)}{heading}</div>{key_values(rows, "insight-kv")}</div>')
+    return "".join(cards)
 
 
 def dashboard_sections(s, ranks):
@@ -190,7 +211,7 @@ def dashboard_sections(s, ranks):
         "".join(card(row, "位列本期披露金额前三" if row in ranks["top_projects"] else
                      "本期大天使轮样本" if row["angel_size"] == "large" else "按产业覆盖和披露金额选取的样本") for row in projects),
         paragraphs(signals or ["本期已归属节点中，未观察到三起及以上的集中信号。"]),
-        paragraphs(insights),
+        insight_cards(insights),
     )
 
 
@@ -305,17 +326,21 @@ def render_page(statistics, output, editorial):
         count = len(names)
         for r in ranks["featured_projects"] + events:
             representatives.setdefault(r["company_name"], r)
-        projects = "".join(project_card(p, representatives[p["company_name"]]) for p in notes["projects"])
+        cards = []
+        for project in notes["projects"]:
+            event = representatives[project["company_name"]]
+            cards.append(project_card(project, event, source["events"][event["input_index"]]))
+        projects = "".join(cards)
         if notes.get("project_gap"):
             projects += paragraphs([notes["project_gap"]])
         facts = metric_facts(events, s)
         signals += editorial_lines(notes["signals"], facts, brief is not None)
-        insights = editorial_lines(notes["insights"], facts, brief is not None)
+        insights = editorial_lines(notes["insights"], facts, brief is not None, as_insights=True)
         checks = editorial_lines(notes["checks"], facts, brief is not None)
     rounds = (
         '<div class="rounds">'
         + "".join(
-            f'<div class="round">{h(k)}轮 <b>{v}</b> 起</div>'
+            f'<div class="round">{h(k.removesuffix("轮"))}轮 <b>{v}</b> 起<span class="ring" aria-hidden="true"></span></div>'
             for k, v in s["round_counts"].items()
         )
         + "</div>"
@@ -375,6 +400,11 @@ def render_page(statistics, output, editorial):
             path.read_bytes()
         ).decode("ascii")
 
+    round_overview = "、".join(f"{k.removesuffix('轮')}轮 {v} 起" for k, v in s["round_counts"].items())
+    overview = f"本期收录早期融资事件 {n} 起"
+    if round_overview:
+        overview += f"，其中{round_overview}"
+    overview += f"。{s['disclosed_count']} 起披露金额，合计 {amount(s['disclosed_amount_wan'])}。"
     slots = dict(
         document_title="早期科技项目融资周报",
         common_css=(VISUALS / "common.css")
@@ -389,7 +419,7 @@ def render_page(statistics, output, editorial):
         amount_unit=money[1] if len(money) > 1 else "",
         industry_count=len(chains),
         project_count=count,
-        overview_text=f"本期共 {n} 起融资，{s['disclosed_count']} 起披露金额，选列 {count} 家项目。",
+        overview_text=h(overview),
         report_sections="".join(sections),
         logo_src=uri(BRAND / "assets/logo.png", "png"),
         footer_note="数据截至 " + s["end_date"],
@@ -428,31 +458,48 @@ def render_page(statistics, output, editorial):
     }, digest
 
 
-def project_card(p, event):
+def project_card(project, event, raw):
     def heading(number, title):
-        return f'<div class="block-h"><span class="bn">{number:02}</span><h3>{title}</h3></div>'
+        style = "block-h block-h-first" if number == 1 else "block-h"
+        return f'<div class="{style}">{badge(number)}<h3>{title}</h3></div>'
 
-    fields = (("融资轮次", event["finance_round"]), ("融资日期", event["event_date"]),
-              ("本轮金额", event["amount_display"]), ("投资方", investors(event)))
-    cells = "".join(f'<span class="cell"><span class="k">{label}</span><span class="v">{h(value)}</span></span>'
-                    for label, value in fields)
+    def cell(label, value):
+        return f'<span class="cell"><span class="k">{label}：</span><span class="v">{h(value)}</span></span>'
+
+    fields = (
+        ("融资轮次", event["finance_round"]),
+        ("融资金额", event["amount_display"]),
+        ("融资时间", event["event_date"]),
+    )
+    cells = "".join(cell(label, value) for label, value in fields)
+    meta = [("成立日期", raw.get("established_date")), ("注册资本", raw.get("registered_capital"))]
+    metadata = "".join(f"<span>{label}：{h(value)}</span>" for label, value in meta if value)
+    profile = raw.get("company_profile")
+    profile_html = f'<p class="co-intro"><b>简介：</b>{h(profile)}</p>' if profile else ""
+    tags = "".join(f'<span class="tag">{h(tag)}</span>' for tag in (event["industry_chain"], event["industry_node"] or "待核"))
+    team = key_values([("实控人与团队", project["team"])])
+    relations = key_values([(key, project["relations"].get(key)) for key in RELATIONS], "kv2")
+    peers = table(
+        "cmp",
+        ["公司", "轮次", "金额", "差异点"],
+        [(row["name"], row.get("round"), row.get("amount"), row["comparison"]) for row in project["peers"]],
+    )
     return "".join((
-        '<article class="company"><div class="co-head">',
-        f'<h3>{h(p["company_name"])}</h3><span class="co-amount">{h(event["amount_display"])}</span></div>',
+        '<article class="project-entry"><div class="company"><div class="co-head">',
+        f'<h3>{h(project["company_name"])}</h3><span class="co-amount">{h(event["amount_display"])}</span></div>',
+        f'<div class="co-meta">{metadata}</div>' if metadata else "",
+        profile_html, "</div>",
         heading(1, "融资信息"), f'<div class="panel fin"><div class="row">{cells}</div>',
-        paragraphs([p["financing"]]), "</div>",
-        heading(2, "产业标签"), '<div class="panel tags">',
-        "".join(f'<span class="tag">{h(t)}</span>' for t in (event["industry_chain"], event["industry_node"] or "待核")),
-        '</div>', heading(3, "实控人与核心团队"), '<div class="panel">',
-        paragraphs([p["team"]]), "</div>", heading(4, "关系网络表"),
-        table("kv2", ["关系", "核查结果"], [(key, p["relations"].get(key)) for key in RELATIONS]),
-        heading(5, "同业对比"),
-        table("cmp", ["公司", "对比依据"], [(r["name"], r["comparison"]) for r in p["peers"]]),
-        paragraphs([p["peer_gap"]]) if p.get("peer_gap") else "",
-        '<div class="reason"><h4>投资理由</h4>',
-        paragraphs(["事实：" + p["facts"], "观察：" + p["observation"]]), "</div></article>",
+        f'<div class="row">{cell("本轮投资方", investors(event))}</div>',
+        paragraphs([project["financing"]]), "</div>",
+        heading(2, "产业标签"), f'<div class="panel tags">{tags}</div>',
+        heading(3, "实控人与核心团队"), team,
+        heading(4, "关系网络表"), relations,
+        heading(5, "同业对比"), peers,
+        paragraphs([project["peer_gap"]]) if project.get("peer_gap") else "",
+        '<div class="reason"><h4><span class="reason-ic" aria-hidden="true"></span>投资理由</h4>',
+        paragraphs(["事实：" + project["facts"], "观察：" + project["observation"]]), "</div></article>",
     ))
-
 
 
 if __name__ == "__main__":
