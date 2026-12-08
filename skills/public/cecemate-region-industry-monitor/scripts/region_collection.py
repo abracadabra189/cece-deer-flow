@@ -19,10 +19,12 @@ from report_data import (
     extract_policies,
     extract_portrait,
     extract_tree,
+    format_region_fullname,
     module_for,
     query_hash,
     read_json,
     rebuild,
+    select_core_segment_rows,
     unwrap,
     write_json,
 )
@@ -391,6 +393,11 @@ def inspect_scope(dispatcher: Any, region: str, industry: str) -> dict[str, Any]
     return out
 
 
+def _province_code_of(region_code: str) -> str:
+    rc = str(region_code or "").strip()
+    return rc[:2] + "0000" if len(rc) == 6 and rc.isdigit() else ""
+
+
 def resolve_scope(dispatcher: Any, params: dict[str, Any]) -> dict[str, Any]:
     """Narrow auto-pass disambiguation for region and industry."""
     as_of = params.get("as_of") or date.today().isoformat()
@@ -404,7 +411,9 @@ def resolve_scope(dispatcher: Any, params: dict[str, Any]) -> dict[str, Any]:
         region_level = _region_level_from_code(region_code, params.get("region_level"))
         return {
             "region_name": region_kw,
+            "full_region_name": format_region_fullname(region_kw, params.get("full_region_name"), region_code),
             "region_code": region_code,
+            "province_code": _province_code_of(region_code),
             "region_level": region_level,
             "park_name": None,
             "industry_name": industry_kw,
@@ -457,7 +466,9 @@ def resolve_scope(dispatcher: Any, params: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "region_name": region_name,
+        "full_region_name": format_region_fullname(region_name, None, region_code),
         "region_code": region_code,
+        "province_code": _province_code_of(region_code),
         "region_level": region_level,
         "park_name": park_name,
         "industry_name": industry_name,
@@ -514,25 +525,36 @@ def _pick_opinion_companies(companies: list[dict[str, Any]], limit: int = 6) -> 
     return ranked[:limit]
 
 
-def _dedup_opinions(items: list[dict[str, Any]], limit: int = 12) -> list[dict[str, Any]]:
-    """Keep earliest source per title, sort by date descending, cap at 12."""
+def _dedup_opinions(items: list[dict[str, Any]], limit: int = 10, max_per_company: int = 2) -> list[dict[str, Any]]:
+    """Mod 22: Deduplicate by title, sort by publish date descending (priority tie-break), max 2 per company, cap 8-10."""
     by_title: dict[str, dict[str, Any]] = {}
     for item in items:
         key = str(item.get("title") or "").strip()
         if not key:
             continue
         prev = by_title.get(key)
-        if prev is None or str(item.get("date") or "") < str(prev.get("date") or ""):
+        if prev is None or str(item.get("date") or "") > str(prev.get("date") or ""):
             by_title[key] = item
     ordered = sorted(
         by_title.values(),
         key=lambda x: (
-            1 if "负" in str(x.get("emotion") or "") else 0,
             str(x.get("date") or ""),
+            int(x.get("priority_score") or 0),
         ),
         reverse=True,
     )
-    return ordered[:limit]
+    selected: list[dict[str, Any]] = []
+    company_counts: dict[str, int] = {}
+    for item in ordered:
+        comp = str(item.get("company") or "").strip()
+        if comp:
+            if company_counts.get(comp, 0) >= max_per_company:
+                continue
+            company_counts[comp] = company_counts.get(comp, 0) + 1
+        selected.append(item)
+        if len(selected) >= limit:
+            break
+    return selected
 
 
 def run_collection(
@@ -556,7 +578,8 @@ def run_collection(
     one_year_ago = (as_of_date - timedelta(days=365)).isoformat()
     two_years_ago = (as_of_date - timedelta(days=730)).isoformat()
     cur_year = str(as_of_date.year)
-    start_trend_year = str(max(2016, as_of_date.year - 6))
+    start_trend_year = str(max(2016, as_of_date.year - 4))
+    prov_code = scope.get("province_code") or _province_code_of(rc)
 
     # Stage 1 & 2: Basic + Chain Tree (parallel)
     stage1_tasks: dict[str, tuple[str, dict[str, Any], str]] = {
@@ -571,6 +594,18 @@ def run_collection(
         "tree_nat": ("get_industry_chain_tree", {"root_code": ic, "industry_type": it, "depth": 4}, "chain"),
         "node_contrast": ("get_industry_score_node_contrast", {"industry_code": ic, "industry_type": it, "region_code": rc, "contrast_range": "TREE", "top_n": 20}, "chain"),
     }
+    # G4: Fetch provincial baseline when local region is sub-provincial (city / district)
+    if prov_code and prov_code != rc:
+        stage1_tasks["portrait_prov"] = (
+            "get_industry_company_portrait",
+            {"industry_code": ic, "industry_type": it, "region_code": prov_code, "park_top_n": 10, "scale_years": 12},
+            "basic",
+        )
+        stage1_tasks["tree_prov"] = (
+            "get_industry_chain_tree",
+            {"root_code": ic, "industry_type": it, "region_code": prov_code, "depth": 4},
+            "chain",
+        )
 
     # Stage 3, 4, 5, 6 independent calls can also run concurrently
     ctype, crange = contrast_params_for(rc, scope["region_level"])
@@ -599,6 +634,7 @@ def run_collection(
                 "industry_type": it,
                 "region_code": rc,
                 "year_range": {"start_year": start_trend_year, "end_year": cur_year},
+                "financing_type": "创投融资",
             },
             "financing",
         )
@@ -669,9 +705,19 @@ def run_collection(
         return d if isinstance(d, dict) else {}
 
     portrait_local = extract_portrait(data_of("portrait_local")) if data_of("portrait_local") else {}
+    portrait_prov = (
+        extract_portrait(data_of("portrait_prov"))
+        if data_of("portrait_prov")
+        else portrait_local
+    )
     portrait_nat = extract_portrait(data_of("portrait_nat")) if data_of("portrait_nat") else {}
     evaluation = data_of("eval")
     tree_local = extract_tree(data_of("tree_local")) if data_of("tree_local").get("产业树") else {}
+    tree_prov = (
+        extract_tree(data_of("tree_prov"))
+        if data_of("tree_prov").get("产业树")
+        else tree_local
+    )
     tree_nat = extract_tree(data_of("tree_nat")) if data_of("tree_nat").get("产业树") else {}
 
     # Root empty -> automatic drilldown up to L2 (path_length 2 -> 3), never sum parallel nodes
@@ -709,18 +755,88 @@ def run_collection(
                 f"产业「{scope['industry_name']}」在「{scope['region_name']}」根节点及下钻至 L2 均无有效数据"
             )
 
-    # Stage 7: Benchmark peer absolute-metric reruns (same industry_code, swap region_code only)
+    # Stage 7: Benchmark peer absolute-metric reruns + Mod 6 sub-region grades + Mod 20 5-region node contrast
     region_contrast = data_of("region_contrast")
     ranking_rows = region_contrast.get("对比结果") or []
+    # Refine scope full_region_name from contrast results if present (G3)
+    for row in ranking_rows:
+        if str(row.get("区域代码") or "") == rc and row.get("地区全称"):
+            scope["full_region_name"] = format_region_fullname(
+                scope["region_name"], row.get("地区全称"), rc
+            )
+            break
+
     comp_dim = next((d for d in (evaluation.get("评分维度明细") or []) if d.get("维度") == "综合"), {})
     local_score = comp_dim.get("评分")
     selected_peers = _select_benchmark_peers(
         ranking_rows, rc, local_score, params.get("benchmark_regions"), max_peers=4
     )
 
+    # Pre-compute G5 core segment & subnode codes for Mod 20 5-region node contrast
+    core_segment_rows = select_core_segment_rows(tree_local.get("tree"), max_rows=20)
+    core_node_codes: list[str] = []
+    for row in core_segment_rows:
+        ncode = str(row.get("node_code") or "")
+        if ncode and ncode not in core_node_codes:
+            core_node_codes.append(ncode)
+
+    # Mod 6: Sub-region codes (top 10) for fetching exact grade & 3-level fullname
+    sub_reg_codes = [
+        str(r.get("行政区划代码") or "")
+        for r in (portrait_local.get("region_distribution") or [])[:10]
+        if isinstance(r, dict) and r.get("行政区划代码")
+    ]
+    sub_ctype = "城市级" if scope.get("region_level") == "省级" else "区县级"
+
+    sub_region_contrast: list[dict[str, Any]] = []
+    node_scores_by_region: dict[str, dict[str, dict[str, Any]]] = {}
     benchmark_peers: list[dict[str, Any]] = []
-    if selected_peers and params.get("mode", "full") != "quick":
+
+    if params.get("mode", "full") != "quick":
         peer_jobs: list[tuple[str, str, str, dict[str, Any], str]] = []
+        if sub_reg_codes:
+            peer_jobs.append(
+                (
+                    "_sub_regions",
+                    "sub_contrast",
+                    "get_industry_score_region_contrast",
+                    {
+                        "industry_code": ic,
+                        "industry_type": it,
+                        "contrast_type": sub_ctype,
+                        "contrast_range": "全国",
+                        "focus_region_codes": sub_reg_codes[:10],
+                        "top_n": 10,
+                    },
+                    "comparison",
+                )
+            )
+
+        # Mod 20: Local + 4 peer regions node contrast in batches of 10 focus_industry_codes
+        all_node_target_codes = [rc] + [
+            str(p.get("区域代码") or "") for p in selected_peers if p.get("区域代码")
+        ]
+        if core_node_codes:
+            for target_rc in all_node_target_codes:
+                for b_idx in range(0, len(core_node_codes), 10):
+                    batch = core_node_codes[b_idx : b_idx + 10]
+                    peer_jobs.append(
+                        (
+                            target_rc,
+                            f"node_batch_{b_idx}",
+                            "get_industry_score_node_contrast",
+                            {
+                                "industry_code": ic,
+                                "industry_type": it,
+                                "region_code": target_rc,
+                                "contrast_range": "TREE",
+                                "focus_industry_codes": batch,
+                                "top_n": 10,
+                            },
+                            "comparison",
+                        )
+                    )
+
         for p in selected_peers:
             pcode = str(p.get("区域代码") or "")
             if not pcode:
@@ -730,16 +846,32 @@ def run_collection(
             peer_jobs.append((pcode, "policy", "get_industry_policy_list", {"industry_code": ic, "industry_type": it, "region_code": pcode, "date_range": {"startDate": two_years_ago, "endDate": scope["as_of"]}, "page_size": 20}, "comparison"))
 
         peer_raw: dict[str, dict[str, Any]] = {}
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            fmap = {
-                pool.submit(runner.call, alias, args, module=mod): (pcode, kind)
-                for pcode, kind, alias, args, mod in peer_jobs
-            }
-            for fut in as_completed(fmap):
-                check_cancel()
-                pcode, kind = fmap[fut]
-                resp, _ = fut.result()
-                peer_raw.setdefault(pcode, {})[kind] = (resp or {}).get("数据") if isinstance(resp, dict) else {}
+        if peer_jobs:
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                fmap = {
+                    pool.submit(runner.call, alias, args, module=mod): (pcode, kind)
+                    for pcode, kind, alias, args, mod in peer_jobs
+                }
+                for fut in as_completed(fmap):
+                    check_cancel()
+                    pcode, kind = fmap[fut]
+                    resp, _ = fut.result()
+                    rdata = (resp or {}).get("数据") if isinstance(resp, dict) else {}
+                    if kind == "sub_contrast" and isinstance(rdata, dict):
+                        sub_region_contrast = rdata.get("对比结果") or []
+                    elif kind.startswith("node_batch_") and isinstance(rdata, dict):
+                        rmap = node_scores_by_region.setdefault(pcode, {})
+                        for nrow in rdata.get("对比结果") or []:
+                            if not isinstance(nrow, dict):
+                                continue
+                            nc = str(nrow.get("产业编码") or "")
+                            if nc:
+                                rmap[nc] = {
+                                    "score": nrow.get("产业综合得分"),
+                                    "grade": nrow.get("产业等级"),
+                                }
+                    else:
+                        peer_raw.setdefault(pcode, {})[kind] = rdata
 
         for p in selected_peers:
             pcode = str(p.get("区域代码") or "")
@@ -752,7 +884,8 @@ def run_collection(
             benchmark_peers.append(
                 {
                     "region_code": pcode,
-                    "region_name": p.get("区域名称") or p.get("地区全称"),
+                    "region_name": format_region_fullname(p.get("区域名称"), p.get("地区全称"), pcode),
+                    "short_name": p.get("区域名称") or p.get("地区全称"),
                     "score": p.get("产业综合得分"),
                     "grade": p.get("产业等级"),
                     "national_rank": p.get("全国排名"),
@@ -765,23 +898,32 @@ def run_collection(
                 }
             )
 
-    # Stage 8: Policies (filter notices, keep >=3 national, <=12 total)
+        benchmark_peers.sort(
+            key=lambda x: float(x.get("score")) if isinstance(x.get("score"), (int, float)) else -1.0,
+            reverse=True,
+        )
+
+    # Stage 8: Policies (Mod 21: filter notices, 5 national + 5 local, sorted by publish date desc within group)
     policies: list[dict[str, Any]] = []
     if data_of("policy_nat").get("政策列表"):
         nat_pols = extract_policies(data_of("policy_nat"), filter_notices=True)["policies"]
-        for p in nat_pols[:6]:
+        nat_pols.sort(key=lambda x: str(x.get("date") or ""), reverse=True)
+        for p in nat_pols[:5]:
             policies.append({**p, "group": "national"})
     if data_of("policy_local").get("政策列表"):
         loc_pols = extract_policies(data_of("policy_local"), filter_notices=True)["policies"]
+        loc_pols.sort(key=lambda x: str(x.get("date") or ""), reverse=True)
         seen_titles = {p.get("title") for p in policies}
+        loc_added = 0
         for p in loc_pols:
             if p.get("title") not in seen_titles:
                 policies.append({**p, "group": "local"})
                 seen_titles.add(p.get("title"))
-            if len(policies) >= 12:
+                loc_added += 1
+            if loc_added >= 5:
                 break
 
-    # Stage 9: Companies & Opinions
+    # Stage 9: Companies & Opinions (Mod 22: positive operating-related events only)
     companies_extracted = (
         extract_companies(data_of("companies"))
         if data_of("companies").get("列表")
@@ -793,7 +935,7 @@ def run_collection(
 
     opinions: list[dict[str, Any]] = []
     if companies and params.get("mode", "full") != "quick":
-        targets = _pick_opinion_companies(companies, limit=6)
+        targets = _pick_opinion_companies(companies, limit=8)
         raw_ops: list[dict[str, Any]] = []
         with ThreadPoolExecutor(max_workers=3) as pool:
             fmap = {
@@ -804,6 +946,8 @@ def run_collection(
                         "company_name": c["name"],
                         "start_date": one_year_ago,
                         "end_date": scope["as_of"],
+                        "event_type": ["公司经营"],
+                        "emotion_direction": ["正面", "中性"],
                         "page_size": 20,
                     },
                     module="news",
@@ -817,26 +961,30 @@ def run_collection(
                 resp, _ = fut.result()
                 if isinstance(resp, dict):
                     raw_ops.extend(extract_opinions(resp, company_name=cname))
-        opinions = _dedup_opinions(raw_ops, limit=12)
+        opinions = _dedup_opinions(raw_ops, limit=10, max_per_company=2)
 
     bundle = {
         "scope": scope,
         "detail": data_of("detail"),
         "evaluation": evaluation,
         "portrait_local": portrait_local,
+        "portrait_provincial": portrait_prov,
         "portrait_national": portrait_nat,
         "innovation_local": data_of("innov_local"),
         "innovation_national": data_of("innov_nat"),
         "listed_financial": data_of("listed_fin"),
         "tree_local": tree_local,
+        "tree_provincial": tree_prov,
         "tree_national": tree_nat,
         "node_contrast": data_of("node_contrast"),
+        "node_scores_by_region": node_scores_by_region,
         "region_contrast": region_contrast,
+        "sub_region_contrast": sub_region_contrast,
         "benchmark_peers": benchmark_peers,
         "financing_overview": data_of("fin_overview"),
         "financing_trend": data_of("fin_trend"),
         "investors": data_of("investors"),
-        "policies": policies[:12],
+        "policies": policies[:10],
         "companies": companies[:20],
         "companies_meta": {"total": companies_extracted.get("total")},
         "companies_sort_note": sort_note,

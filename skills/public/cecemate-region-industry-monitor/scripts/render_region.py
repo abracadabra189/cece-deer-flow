@@ -1,13 +1,13 @@
-"""Fixed offline brand HTML + inline SVG renderer with built-in editorial compliance checks."""
+"""Deterministic offline HTML renderer with inline SVG charts and automated compliance gate."""
 
 from __future__ import annotations
 
 import argparse
-from datetime import date
 import html
 import json
-from pathlib import Path
 import re
+from datetime import date
+from pathlib import Path
 from typing import Any
 
 from report_data import read_json, write_json
@@ -15,39 +15,49 @@ from report_data import read_json, write_json
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 CSS_PATH = SKILL_ROOT / "assets" / "visuals" / "report.css"
 
-CN_NUMS = ("一", "二", "三", "四", "五", "六", "七", "八", "九", "十")
+# G2 + Mod 2 + Mod 7 + AI/meta compliance gate
 FORBIDDEN_WORDS = (
+    "MCP",
+    "API",
+    "endpoint",
+    "工具调用",
+    "子代理",
+    "AI",
+    "大模型",
+    "本报告由",
+    "数据缺失",
+    "接口未返回",
+    "暂无数据",
+    "无法获取",
+    "有待补充",
+    # Advisory / meta forbidden words
     "建议",
     "应当",
     "应加快",
     "举措",
     "抓手",
-    "本报告期",
-    "报告期",
-    "暂无数据",
+    # G2: banned negative qualitative words
+    "偏弱",
+    "薄弱",
+    "最薄",
+    "偏薄",
+    "塔身薄",
+    "短板",
+    "是明显短板",
+    "存在显著不足",
+    "单极",
+    "独大",
+    "依赖型结构",
+    "量质错位",
+    "错位",
+    # Mod 2 & Mod 7: banned legacy taxonomy/internal terms
+    "一级分段",
+    "新华特色产业链",
+    "SELECTED",
+    "平台产业链库",
 )
-# Exclude standard prose where "本期" might appear only inside appendix quotes; disallow in main body
-FORBIDDEN_PERIOD_WORDS = ("本期", "上期", "环比上期")
-
-
-def _esc(val: Any) -> str:
-    if val is None or val == "":
-        return "—"
-    return html.escape(str(val))
-
-
-def _fmt_num(val: Any, *, digits: int = 0) -> str:
-    if not isinstance(val, (int, float)):
-        return "—"
-    if digits == 0:
-        return f"{int(round(val)):,}"
-    return f"{val:,.{digits}f}"
-
-
-def _fmt_pct(val: Any) -> str:
-    if not isinstance(val, (int, float)):
-        return "—"
-    return f"{val:.1f}%"
+FORBIDDEN_PERIOD_WORDS = ("本期", "本季度", "本月", "截至发稿")
+CN_NUMS = ("一", "二", "三", "四", "五", "六", "七", "八", "九", "十")
 
 
 class FigCounter:
@@ -58,83 +68,212 @@ class FigCounter:
     def next(self, title: str, source: str = "中经社行业洞察系统") -> tuple[int, str]:
         self.n += 1
         self.records.append((self.n, title, source))
-        return self.n, f"<i>图表 {self.n}</i>{_esc(title)}"
+        return self.n, f"<i>图表 {self.n}</i>{html.escape(title)}"
+
+
+def _esc(val: Any) -> str:
+    return html.escape(str(val)) if val is not None else "—"
+
+
+def _fmt_num(val: Any, *, digits: int = 0) -> str:
+    if not isinstance(val, (int, float)):
+        return "—"
+    if digits == 0:
+        return f"{int(round(val)):,}"
+    return f"{val:,.{digits}f}"
+
+
+def _fmt_pct(val: Any, *, digits: int = 1) -> str:
+    if not isinstance(val, (int, float)):
+        return "—"
+    return f"{val:.{digits}f}%"
+
+
+def _fmt_score_grade(score: Any, grade: Any = None) -> str:
+    """Mod 6 & Mod 20: Format as 90.21(A), 2 decimals, no space before paren; score-only if no grade."""
+    if not isinstance(score, (int, float)):
+        return "—"
+    s = f"{score:.2f}"
+    g = str(grade or "").strip()
+    return f"{s}({g})" if g else s
+
+
+def _fmt_tags(tags: list[Any] | None) -> str:
+    """Mod 11: Join with '、'; truncate >3 tags to '前 3 个 + 等'."""
+    cleaned = [str(t).strip() for t in (tags or []) if str(t).strip()]
+    if not cleaned:
+        return "—"
+    if len(cleaned) > 3:
+        return "、".join(cleaned[:3]) + "等"
+    return "、".join(cleaned)
 
 
 def _bar_rows(items: list[tuple[str, float, str]], *, bar_class: str = "p") -> str:
     if not items:
         return ""
-    max_v = max((v for _, v, _ in items if isinstance(v, (int, float)) and v > 0), default=1.0)
-    out = []
+    vmax = max((v for _, v, _ in items), default=0.0) or 1.0
+    parts = []
     for label, val, disp in items:
-        pct = min(100.0, max(1.0, (val / max_v) * 100.0)) if val > 0 else 0.0
-        out.append(
+        pct = max(2.0, min(100.0, (val / vmax) * 100.0)) if val > 0 else 0.0
+        parts.append(
             f'<div class="bar-row">'
             f'<div class="lb">{_esc(label)}</div>'
             f'<div class="tr"><i class="{bar_class}" style="width:{pct:.1f}%"></i></div>'
             f'<div class="vl">{disp}</div>'
             f"</div>"
         )
-    return "\n".join(out)
+    return "".join(parts)
 
 
-def _svg_bar_chart(points: list[tuple[str, float]], *, unit: str = "", color: str = "#1f3a5f") -> str:
+def _svg_bar_chart(
+    points: list[tuple[str, float]],
+    *,
+    unit: str = "",
+    color: str = "#1f3a5f",
+    w: int = 500,
+    h: int = 210,
+) -> str:
     if not points:
         return ""
-    w, h = 460, 185
-    pad_l, pad_r, pad_t, pad_b = 44, 16, 20, 32
+    pad_l, pad_r, pad_t, pad_b = 54, 16, 26, 36
     cw = w - pad_l - pad_r
     ch = h - pad_t - pad_b
-    max_v = max((v for _, v in points if isinstance(v, (int, float))), default=1.0) or 1.0
+    vmax = max((v for _, v in points), default=0.0) or 1.0
     step = cw / max(1, len(points))
-    bw = min(30.0, step * 0.56)
-    bars = []
-    for i, (lbl, val) in enumerate(points):
-        bh = max(2.0, (max(0.0, val) / max_v) * ch)
-        x = pad_l + i * step + (step - bw) / 2
-        y = pad_t + ch - bh
-        bars.append(
-            f'<rect x="{x:.1f}" y="{y:.1f}" width="{bw:.1f}" height="{bh:.1f}" rx="2" fill="{color}"/>'
-            f'<text x="{x + bw/2:.1f}" y="{y - 4:.1f}" text-anchor="middle" font-size="9" fill="#465061">{val:,.1f}</text>'
-            f'<text x="{x + bw/2:.1f}" y="{h - 10}" text-anchor="middle" font-size="9" fill="#8b94a3">{_esc(lbl)}</text>'
+    bw = min(38.0, step * 0.56)
+
+    parts = [
+        f'<line x1="{pad_l}" y1="{pad_t + ch}" x2="{w - pad_r}" y2="{pad_t + ch}" stroke="#cfd6e0" stroke-width="1"/>',
+    ]
+    for i in range(5):
+        gy = pad_t + ch * i / 4
+        gv = vmax * (4 - i) / 4
+        parts.append(f'<line x1="{pad_l}" y1="{gy:.1f}" x2="{w - pad_r}" y2="{gy:.1f}" stroke="#eef1f5" stroke-width="1"/>')
+        parts.append(
+            f'<text x="{pad_l - 6}" y="{gy + 3:.1f}" text-anchor="end" font-size="10" fill="#8b94a3">{gv:,.1f}</text>'
         )
-    axis = f'<line x1="{pad_l}" y1="{pad_t+ch}" x2="{w-pad_r}" y2="{pad_t+ch}" stroke="#e8ebef"/>'
-    unit_lbl = f'<text x="{pad_l}" y="12" font-size="9" fill="#8b94a3">{_esc(unit)}</text>' if unit else ""
-    return f'<svg viewBox="0 0 {w} {h}" width="100%" style="display:block">{unit_lbl}{axis}{"".join(bars)}</svg>'
+    if unit:
+        parts.append(f'<text x="{pad_l}" y="14" font-size="10" fill="#8b94a3">单位：{html.escape(unit)}</text>')
+    for idx, (lbl, val) in enumerate(points):
+        bh = (val / vmax) * ch if val > 0 else 0.0
+        x = pad_l + idx * step + (step - bw) / 2
+        y = pad_t + ch - bh
+        parts.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{bw:.1f}" height="{bh:.1f}" rx="2" fill="{color}"/>')
+        parts.append(
+            f'<text x="{x + bw / 2:.1f}" y="{max(pad_t + 10, y - 4):.1f}" text-anchor="middle" font-size="9.5" fill="#1a2230">{val:,.1f}</text>'
+        )
+        parts.append(
+            f'<text x="{x + bw / 2:.1f}" y="{pad_t + ch + 16}" text-anchor="middle" font-size="10" fill="#465061">{html.escape(lbl)}</text>'
+        )
+    return f'<svg viewBox="0 0 {w} {h}" width="100%" style="display:block">{"".join(parts)}</svg>'
+
+
+def _svg_combo_bar_line_chart(
+    points: list[tuple[str, float, int]],
+    *,
+    bar_label: str = "融资金额（亿元）",
+    line_label: str = "融资事件数（次）",
+    bar_color: str = "#2e7d6b",
+    line_color: str = "#1f3a5f",
+    w: int = 620,
+    h: int = 235,
+) -> str:
+    """Mod 13 & 14: Dual-axis 5-year VC financing trend (bar=amount 亿元 1-dec + line=events 次, unit in Y-axis title)."""
+    if not points:
+        return ""
+    pad_l, pad_r, pad_t, pad_b = 64, 62, 34, 38
+    cw = w - pad_l - pad_r
+    ch = h - pad_t - pad_b
+    max_amt = max((amt for _, amt, _ in points), default=0.0) or 1.0
+    max_cnt = max((cnt for _, _, cnt in points), default=0) or 1
+    step = cw / max(1, len(points))
+    bw = min(44.0, step * 0.46)
+
+    parts = [
+        # Legend & Y-axis titles (no floating top-left '亿元' alone)
+        f'<rect x="{pad_l}" y="9" width="10" height="10" rx="2" fill="{bar_color}"/>',
+        f'<text x="{pad_l + 15}" y="18" font-size="10.5" fill="#465061">{html.escape(bar_label)}</text>',
+        f'<line x1="{w - pad_r - 125}" y1="14" x2="{w - pad_r - 109}" y2="14" stroke="{line_color}" stroke-width="2"/>',
+        f'<circle cx="{w - pad_r - 117}" cy="14" r="3" fill="{line_color}"/>',
+        f'<text x="{w - pad_r - 103}" y="18" font-size="10.5" fill="#465061">{html.escape(line_label)}</text>',
+        f'<line x1="{pad_l}" y1="{pad_t + ch}" x2="{w - pad_r}" y2="{pad_t + ch}" stroke="#cfd6e0" stroke-width="1"/>',
+    ]
+    for i in range(5):
+        gy = pad_t + ch * i / 4
+        gv_amt = max_amt * (4 - i) / 4
+        gv_cnt = int(round(max_cnt * (4 - i) / 4))
+        parts.append(f'<line x1="{pad_l}" y1="{gy:.1f}" x2="{w - pad_r}" y2="{gy:.1f}" stroke="#eef1f5" stroke-width="1"/>')
+        parts.append(f'<text x="{pad_l - 8}" y="{gy + 3.5:.1f}" text-anchor="end" font-size="10" fill="#8b94a3">{gv_amt:,.1f}</text>')
+        parts.append(f'<text x="{w - pad_r + 8}" y="{gy + 3.5:.1f}" text-anchor="start" font-size="10" fill="#8b94a3">{gv_cnt:,}</text>')
+
+    line_coords: list[tuple[float, float, int]] = []
+    for idx, (yr, amt, cnt) in enumerate(points):
+        cx = pad_l + idx * step + step / 2
+        bh = (amt / max_amt) * ch if amt > 0 else 0.0
+        bx = cx - bw / 2
+        by = pad_t + ch - bh
+        parts.append(f'<rect x="{bx:.1f}" y="{by:.1f}" width="{bw:.1f}" height="{bh:.1f}" rx="2" fill="{bar_color}" opacity="0.88"/>')
+        parts.append(
+            f'<text x="{cx:.1f}" y="{max(pad_t + 10, by - 5):.1f}" text-anchor="middle" font-size="9.5" fill="#1a2230">{amt:,.1f}</text>'
+        )
+        parts.append(
+            f'<text x="{cx:.1f}" y="{pad_t + ch + 18}" text-anchor="middle" font-size="10.5" fill="#465061">{html.escape(yr)}</text>'
+        )
+        ly = pad_t + ch - ((cnt / max_cnt) * ch if cnt > 0 else 0.0)
+        line_coords.append((cx, ly, cnt))
+
+    if len(line_coords) >= 2:
+        d_path = " ".join(f"{'M' if i == 0 else 'L'}{x:.1f},{y:.1f}" for i, (x, y, _) in enumerate(line_coords))
+        parts.append(f'<path d="{d_path}" fill="none" stroke="{line_color}" stroke-width="2.2"/>')
+    for x, y, cnt in line_coords:
+        parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.4" fill="#fff" stroke="{line_color}" stroke-width="2"/>')
+        parts.append(
+            f'<text x="{x:.1f}" y="{max(pad_t + 10, y - 8):.1f}" text-anchor="middle" font-size="9.5" font-weight="600" fill="{line_color}">{cnt}次</text>'
+        )
+    return f'<svg viewBox="0 0 {w} {h}" width="100%" style="display:block">{"".join(parts)}</svg>'
 
 
 def _svg_line_chart(
     labels: list[str],
     series: list[tuple[str, list[float | None], str]],
     *,
-    unit: str = "%",
+    unit: str = "",
+    w: int = 500,
+    h: int = 210,
 ) -> str:
     if not labels or not series:
         return ""
-    w, h = 460, 185
-    pad_l, pad_r, pad_t, pad_b = 44, 16, 22, 32
-    cw = w - pad_l - pad_r
-    ch = h - pad_t - pad_b
     vals = [v for _, pts, _ in series for v in pts if isinstance(v, (int, float))]
     if not vals:
         return ""
     vmin = min(0.0, min(vals))
-    vmax = max(vals)
+    vmax = max(vals) or 1.0
     span = (vmax - vmin) or 1.0
+    pad_l, pad_r, pad_t, pad_b = 50, 16, 26, 36
+    cw = w - pad_l - pad_r
+    ch = h - pad_t - pad_b
     n = max(1, len(labels) - 1)
-    parts = [
-        f'<line x1="{pad_l}" y1="{pad_t+ch}" x2="{w-pad_r}" y2="{pad_t+ch}" stroke="#e8ebef"/>',
-        f'<text x="{pad_l}" y="12" font-size="9" fill="#8b94a3">{_esc(unit)}</text>',
-    ]
-    # Legend
-    lx = w - pad_r - 10
-    for name, _, col in reversed(series):
-        parts.append(f'<text x="{lx}" y="12" text-anchor="end" font-size="9" fill="{col}">● {_esc(name)}</text>')
-        lx -= max(58, len(name) * 11 + 16)
+
+    parts = [f'<line x1="{pad_l}" y1="{pad_t + ch}" x2="{w - pad_r}" y2="{pad_t + ch}" stroke="#cfd6e0" stroke-width="1"/>']
+    for i in range(5):
+        gy = pad_t + ch * i / 4
+        gv = vmax - span * i / 4
+        parts.append(f'<line x1="{pad_l}" y1="{gy:.1f}" x2="{w - pad_r}" y2="{gy:.1f}" stroke="#eef1f5" stroke-width="1"/>')
+        parts.append(f'<text x="{pad_l - 6}" y="{gy + 3:.1f}" text-anchor="end" font-size="10" fill="#8b94a3">{gv:.1f}</text>')
+
+    lx = pad_l
+    for name, _, col in series:
+        parts.append(f'<rect x="{lx}" y="8" width="9" height="9" rx="2" fill="{col}"/>')
+        parts.append(f'<text x="{lx + 13}" y="16" font-size="10" fill="#465061">{html.escape(name)}</text>')
+        lx += 14 + len(name) * 11 + 12
+    if unit:
+        parts.append(f'<text x="{w - pad_r}" y="16" text-anchor="end" font-size="10" fill="#8b94a3">单位：{html.escape(unit)}</text>')
+
     for i, lbl in enumerate(labels):
+        x = pad_l + (i / n) * cw if len(labels) > 1 else pad_l + cw / 2
         if len(labels) <= 8 or i % 2 == 0 or i == len(labels) - 1:
-            x = pad_l + (i / n) * cw if len(labels) > 1 else pad_l + cw / 2
-            parts.append(f'<text x="{x:.1f}" y="{h-10}" text-anchor="middle" font-size="9" fill="#8b94a3">{_esc(lbl)}</text>')
+            parts.append(f'<text x="{x:.1f}" y="{pad_t + ch + 16}" text-anchor="middle" font-size="9.5" fill="#465061">{html.escape(lbl)}</text>')
+
     for _, pts, col in series:
         coords = []
         for i, v in enumerate(pts):
@@ -155,7 +294,6 @@ def _render_ptree(tree: dict[str, Any]) -> str:
     l1_list = tree.get("下级节点") or []
     if not l1_list:
         return ""
-    # Cap at 6 columns per zip spec
     shown_l1 = l1_list[:6]
     cols_html = []
     for l1 in shown_l1:
@@ -239,10 +377,10 @@ def _check_compliance(
     editorial: dict[str, Any] | None = None,
 ) -> list[dict[str, str]]:
     violations: list[dict[str, str]] = []
-    # Strip style block and exclude appendix section before scanning main body prose
     body_only = re.sub(r"<style>.*?</style>", "", html_text, flags=re.S)
-    main_html = body_only.split('<section class="chapter" id="sa">')[0]
-    main_plain = re.sub(r"<[^>]+>", " ", main_html)
+    # Exclude fixed platform grade definition table (.def) from G2 negative-word scanning
+    scan_html = re.sub(r'<div class="def">.*?</table></div>', "", body_only, flags=re.S)
+    main_plain = re.sub(r"<[^>]+>", " ", scan_html)
 
     for w in FORBIDDEN_WORDS + FORBIDDEN_PERIOD_WORDS:
         if w in main_plain:
@@ -266,20 +404,30 @@ def _check_compliance(
     return violations
 
 
+def _pick_ed(editorial: dict[str, Any], *keys: str, default: str = "") -> str:
+    for k in keys:
+        val = editorial.get(k)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return default
+
+
 def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) -> dict[str, Any]:
     ch01 = read_json(data_dir / "分章材料" / "ch01.json")
     ch02 = read_json(data_dir / "分章材料" / "ch02.json")
     ch03 = read_json(data_dir / "分章材料" / "ch03.json")
     ch04 = read_json(data_dir / "分章材料" / "ch04.json")
     ch05 = read_json(data_dir / "分章材料" / "ch05.json")
-    appendix = read_json(data_dir / "分章材料" / "appendix.json")
+    meta_path = data_dir / "分章材料" / "meta.json"
+    meta = read_json(meta_path) if meta_path.is_file() else read_json(data_dir / "分章材料" / "appendix.json")
     checks = read_json(data_dir / "缺项.json")
     tree = read_json(data_dir / "chart_data" / "chain_tree.json")
 
-    scope = appendix["scope"]
+    scope = meta["scope"]
     deleted = set(checks.get("deleted_sections") or [])
     coords = ch01["basic_coords"]
     region_name = scope["region_name"]
+    full_region_name = scope.get("full_region_name") or region_name
     industry_name = scope["industry_name"]
     as_of_str = scope["as_of"]
     d = date.fromisoformat(as_of_str)
@@ -299,24 +447,39 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
         "</header>"
     )
 
-    # Determine visible chapters
-    has_ch3 = "ch3_benchmark" not in deleted and bool(ch03.get("ranking_rows"))
-    has_ch4 = "ch4_policy" not in deleted and bool(
-        ch04.get("national_policies") or ch04.get("local_policies")
+    # Visible chapters under new 5-chapter structure (Mod 23: NO Appendix)
+    has_ch2 = "ch4_policy" not in deleted and bool(
+        ch02.get("national_policies") or ch02.get("local_policies")
     )
+    has_ch4 = "ch3_benchmark" not in deleted and bool(ch04.get("ranking_rows"))
     has_ch5 = "ch5_company_news" not in deleted and bool(ch05.get("company_opinions"))
 
-    toc_entries = [
+    toc_entries: list[tuple[str, str, str, str]] = [
         ("s1", "01", "一、区域产业概况", "定义分类、产业链结构与空间承载格局"),
-        ("s2", "02", "二、产业活跃度监测", "环节分布、主体资质、上市财务与资金动态"),
     ]
-    if has_ch3:
-        toc_entries.append(("s3", "03", "三、区域对标分析", "综合评分、六维差距、重点指标与环节位次"))
+    ch_seq = 2
+    ch2_num = ch3_num = ch4_num = ch5_num = ""
+    if has_ch2:
+        ch2_num = f"{ch_seq:02d}"
+        toc_entries.append(("s2", ch2_num, f"{CN_NUMS[ch_seq - 1]}、产业政策", "国家与地方层面宏观及产业指导政策"))
+        ch_seq += 1
+    ch3_num = f"{ch_seq:02d}"
+    ch3_cn = CN_NUMS[ch_seq - 1]
+    toc_entries.append(("s3", ch3_num, f"{ch3_cn}、产业活跃度监测", "核心环节、主体资质、上市财务与资金动态"))
+    ch_seq += 1
     if has_ch4:
-        toc_entries.append(("s4", "04", "四、产业政策", "国家与地方层面宏观及产业指导政策"))
+        ch4_num = f"{ch_seq:02d}"
+        ch4_cn = CN_NUMS[ch_seq - 1]
+        toc_entries.append(("s4", ch4_num, f"{ch4_cn}、区域对标分析", "产业评分及分维度、重点指标与重点环节对标"))
+        ch_seq += 1
+    else:
+        ch4_cn = ""
     if has_ch5:
-        toc_entries.append(("s5", "05", "五、重点企业动向", "代表企业近一年经营与舆情动态"))
-    toc_entries.append(("sa", "附录", "附录", "数据引用说明、缺失记录、产业结构树与名词解释"))
+        ch5_num = f"{ch_seq:02d}"
+        ch5_cn = CN_NUMS[ch_seq - 1]
+        toc_entries.append(("s5", ch5_num, f"{ch5_cn}、重点企业动向", "代表企业近一年经营拓展动态"))
+    else:
+        ch5_cn = ""
 
     toc_page = (
         '<section class="tocpage">'
@@ -337,19 +500,24 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
         + "</nav>"
     )
 
-    # ---------------- Chapter 1 ----------------
+    # ---------------- Chapter 1: 区域产业概况 ----------------
     c1_sub = 0
     c1_parts = [
         '<section class="chapter" id="s1">',
         '<div class="ch-head"><div class="num">01</div><h2>一、区域产业概况</h2><div class="en">OVERVIEW</div></div>',
     ]
-    lead_text = editorial.get("ch1_lead") or (
-        f"截至 {as_of_cn}，{region_name}{industry_name}产业集聚企业 {_fmt_num(coords.get('local_total'))} 家，"
-        f"占全国比重 {_fmt_pct(coords.get('national_share_pct'))}；产业综合评分 {_fmt_num(coords.get('score'), digits=2)} 分"
-        f"（{coords.get('grade') or '—'} 级），在全国 {coords.get('national_denom') or '—'} 个同层级地区中居第 "
-        f"{coords.get('national_rank') or '—'} 位。"
+    lead_text = _pick_ed(
+        editorial,
+        "ch1_lead",
+        default=(
+            f"截至 {as_of_cn}，{full_region_name}{industry_name}产业集聚企业 {_fmt_num(coords.get('local_total'))} 家，"
+            f"占全国比重 {_fmt_pct(coords.get('national_share_pct'))}；行业洞察平台产业综合评分 "
+            f"{_fmt_num(coords.get('score'), digits=2)} 分（{coords.get('grade') or '—'} 级），在全国 "
+            f"{coords.get('national_denom') or '—'} 个同层级地区中居第 {coords.get('national_rank') or '—'} 位。"
+        ),
     )
     c1_parts.append(f'<p class="lead">{_esc(lead_text)}</p>')
+    # Mod 3: Strictly 3 equal-width KPI cards (deleted 4th 产业链一级分段 card)
     c1_parts.append(
         '<div class="kpis">'
         f'<div class="kpi"><div class="k">本地产业企业数</div><div class="v">{_fmt_num(coords.get("local_total"))}<small>家</small></div>'
@@ -358,154 +526,292 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
         f'<div class="s">评价年份 {_esc(coords.get("eval_year"))}</div></div>'
         f'<div class="kpi"><div class="k">全国同层级位次</div><div class="v">第 {_esc(coords.get("national_rank"))}<small>/ {_esc(coords.get("national_denom"))}</small></div>'
         f'<div class="s">同层级对标</div></div>'
-        f'<div class="kpi"><div class="k">产业链一级分段</div><div class="v">{len(ch01.get("l1_segments") or [])}<small>段</small></div>'
-        f'<div class="s">数据截至 {_esc(as_of_str)}</div></div>'
         "</div>"
     )
 
-    # 1(1) Definition & Classification
+    # 1(1) 定义及分类 (Mod 2 & Mod 7)
     c1_parts.append(f"<h3>{_cn_sub(c1_sub)}定义及分类</h3>")
     c1_sub += 1
     if ch01.get("definition_brief"):
         c1_parts.append(f"<p>{_esc(ch01['definition_brief'])}</p>")
-    if editorial.get("ch1_definition_comment"):
-        c1_parts.append(f"<p>{_esc(editorial['ch1_definition_comment'])}</p>")
+    def_comment = _pick_ed(editorial, "ch1_definition_comment")
+    if def_comment:
+        c1_parts.append(f"<p>{_esc(def_comment)}</p>")
     l1_segs = ch01.get("l1_segments") or []
     if l1_segs:
         max_l1 = max((s.get("local_count") or 0 for s in l1_segs), default=0)
-        _, ftitle = figs.next(f"{region_name}{industry_name}产业链一级分段结构")
+        _, ftitle = figs.next(f"{region_name}{industry_name}产业链一级结构", "中经社行业洞察系统（行业洞察新华产业链）")
         cards = "".join(
             f'<div class="{"on" if (s.get("local_count") or 0) == max_l1 and max_l1 > 0 else ""}">'
             f'<h5>{_esc(s.get("name"))}</h5>'
-            f'<p>本地 {_fmt_num(s.get("local_count"))} 家 · 评分 {_fmt_num(s.get("score"), digits=2)}</p></div>'
+            f'<p>本地 {_fmt_num(s.get("local_count"))} 家 · 占比 {_fmt_pct(s.get("local_share_pct"))}</p></div>'
             for s in l1_segs
         )
         c1_parts.append(
             f'<div class="fig"><div class="fig-title">{ftitle}</div>'
             f'<div class="chain">{cards}</div>'
-            '<div class="fig-src">资料来源：中经社行业洞察系统</div></div>'
+            '<div class="fig-src">资料来源：中经社行业洞察系统（行业洞察新华产业链）</div></div>'
         )
 
-    # 1(2) Chain structure
+    # 1(2) 产业链结构 (Mod 4: counts & shares only, NO scores/ranks)
     c1_parts.append(f"<h3>{_cn_sub(c1_sub)}产业链结构</h3>")
     c1_sub += 1
-    if editorial.get("ch1_structure_narrative"):
-        c1_parts.append(f"<p>{_esc(editorial['ch1_structure_narrative'])}</p>")
+    struct_narr = _pick_ed(editorial, "ch1_structure_narrative")
+    if struct_narr:
+        c1_parts.append(f"<p>{_esc(struct_narr)}</p>")
     if tree:
         _, ftitle = figs.next(f"{region_name}{industry_name}产业链层级结构树")
         c1_parts.append(
             f'<div class="fig"><div class="fig-title">{ftitle}</div>'
             f"{_render_ptree(tree)}"
-            '<div class="fig-src">资料来源：中经社行业洞察系统（各一级分段企业数因多标签可大于根节点总数，不配平）</div></div>'
+            '<div class="fig-src">资料来源：中经社行业洞察系统（各一级结构企业数因多标签可大于根节点总数，不配平）</div></div>'
         )
 
-    # 1(3) Region distribution (if present)
+    # 1(3) 区域产业分布 (G1: text above chart; Mod 6: 4 columns with 占比 & 产业评分(评级))
     reg_dist = ch01.get("region_distribution") or []
     if "ch1_region_dist" not in deleted and reg_dist:
         c1_parts.append(f"<h3>{_cn_sub(c1_sub)}区域产业分布</h3>")
         c1_sub += 1
-        bar_items = []
-        for r in reg_dist[:16]:
-            nm = r.get("区域名称") or r.get("区域") or ""
-            cnt = float(r.get("企业数量") or r.get("企业数") or 0)
-            ratio = r.get("企业数量比例") or r.get("占比")
-            disp = f"<b>{_fmt_num(cnt)}</b> 家" + (f" · {ratio}" if ratio is not None else "")
-            bar_items.append((nm, cnt, disp))
-        _, ftitle = figs.next(f"{region_name}{industry_name}下辖区域企业分布")
+        top_reg = reg_dist[0]
+        reg_lead = _pick_ed(
+            editorial,
+            "ch1_region_lead",
+            "ch1_region_judgment",
+            default=(
+                f"从区域分布来看，{top_reg.get('name')}集聚企业 {_fmt_num(top_reg.get('count'))} 家、"
+                f"占本地比重 {_fmt_pct(top_reg.get('ratio_pct'))}，居各下辖区域首位。"
+            ),
+        )
+        c1_parts.append(f"<p>{_esc(reg_lead)}</p>")
+        max_rcnt = max((int(r.get("count") or 0) for r in reg_dist if not r.get("is_other")), default=1) or 1
+        _, ftitle = figs.next(f"{region_name}{industry_name}区域产业分布")
+        r_rows_html = []
+        for r in reg_dist:
+            cnt = int(r.get("count") or 0)
+            bar_w = max(2.0, min(100.0, cnt / max_rcnt * 100.0)) if cnt > 0 and not r.get("is_other") else 0.0
+            sg = "—" if r.get("is_other") else _fmt_score_grade(r.get("score"), r.get("grade"))
+            ratio_cell = (
+                f'<div class="mini-bar">'
+                f'{(f"<span class=\'mb-tr\'><i style=\'width:{bar_w:.1f}%\'></i></span>") if not r.get("is_other") else ""}'
+                f'<span>{_fmt_pct(r.get("ratio_pct"))}</span></div>'
+            )
+            r_rows_html.append(
+                f'<tr class="{"grp" if r.get("is_other") else ""}">'
+                f"<td>{_esc(r.get('name'))}</td>"
+                f'<td class="n">{_fmt_num(cnt)}</td>'
+                f'<td class="n">{ratio_cell}</td>'
+                f'<td class="n">{_esc(sg)}</td>'
+                "</tr>"
+            )
         c1_parts.append(
             f'<div class="fig"><div class="fig-title">{ftitle}</div>'
-            f'{_bar_rows(bar_items, bar_class="p")}'
-            '<div class="fig-src">资料来源：中经社行业洞察系统</div></div>'
+            '<div class="tbl-wrap"><table><thead><tr>'
+            '<th>区域</th><th class="n">企业数</th><th class="n">占比</th><th class="n">产业评分(评级)</th>'
+            f'</tr></thead><tbody>{"".join(r_rows_html)}</tbody></table></div>'
+            '<div class="fig-src">资料来源：中经社行业洞察系统（按企业数降序展示前 10 位，占比＝区县企业数 ÷ 本地合计；产业评分与评级同源地区对比接口）</div></div>'
         )
-        if editorial.get("ch1_region_judgment"):
-            c1_parts.append(f"<p>{_esc(editorial['ch1_region_judgment'])}</p>")
 
-    # 1(4) Park distribution (kept when data exists!)
+    # 1(4) 园区分布 (G1: text above chart; Mod 8: 产业密度 -> 占比)
     park_dist = ch01.get("park_distribution") or []
+    hide_park_ratio = bool(ch01.get("hide_park_ratio"))
     if "ch1_park_dist" not in deleted and park_dist:
         c1_parts.append(f"<h3>{_cn_sub(c1_sub)}园区分布</h3>")
         c1_sub += 1
+        top_pk = park_dist[0]
+        park_lead = _pick_ed(
+            editorial,
+            "ch1_park_lead",
+            "ch1_park_judgment",
+            default=(
+                f"园区载体方面，{top_pk.get('name')}承载本产业企业 {_fmt_num(top_pk.get('count'))} 家，"
+                f"居本地重点园区前列。"
+            ),
+        )
+        c1_parts.append(f"<p>{_esc(park_lead)}</p>")
         _, ftitle = figs.next(f"{region_name}{industry_name}重点园区承载分布")
-        rows_html = "".join(
-            "<tr>"
-            f"<td>{_esc(p.get('园区名称') or p.get('park_name'))}</td>"
-            f"<td>{_esc(p.get('园区级别') or p.get('park_class'))}</td>"
-            f'<td class="n">{_fmt_num(p.get("本产业企业数") or p.get("company_count") or p.get("企业数量"))}</td>'
-            f'<td class="n">{_fmt_num(p.get("园区企业总数") or p.get("park_total_company_count"))}</td>'
-            f'<td class="n">{_esc(p.get("产业密度") or p.get("ratio"))}</td>'
-            "</tr>"
-            for p in park_dist[:10]
+        rows_html = []
+        for p in park_dist[:10]:
+            ratio_td = "" if hide_park_ratio else f'<td class="n">{_fmt_pct(p.get("ratio_pct"))}</td>'
+            rows_html.append(
+                "<tr>"
+                f"<td>{_esc(p.get('name'))}</td>"
+                f"<td>{_esc(p.get('level'))}</td>"
+                f'<td class="n">{_fmt_num(p.get("count"))}</td>'
+                f'<td class="n">{_fmt_num(p.get("park_total"))}</td>'
+                f"{ratio_td}"
+                "</tr>"
+            )
+        ratio_th = "" if hide_park_ratio else '<th class="n">占比</th>'
+        pk_src = (
+            "资料来源：中经社行业洞察系统（各园区企业总数暂未公开，不展示占比列）"
+            if hide_park_ratio
+            else "资料来源：中经社行业洞察系统（占比＝本产业企业数 ÷ 园区企业总数，按本产业企业数降序）"
         )
         c1_parts.append(
             f'<div class="fig"><div class="fig-title">{ftitle}</div>'
             '<div class="tbl-wrap"><table><thead><tr>'
-            '<th>园区名称</th><th>园区级别</th><th class="n">本产业企业数</th><th class="n">园区企业总数</th><th class="n">产业密度</th>'
-            f"</tr></thead><tbody>{rows_html}</tbody></table></div>"
-            '<div class="fig-src">资料来源：中经社行业洞察系统</div></div>'
+            f'<th>园区名称</th><th>园区级别</th><th class="n">本产业企业数</th><th class="n">园区企业总数</th>{ratio_th}'
+            f'</tr></thead><tbody>{"".join(rows_html)}</tbody></table></div>'
+            f'<div class="fig-src">{pk_src}</div></div>'
         )
-        if editorial.get("ch1_park_judgment"):
-            c1_parts.append(f"<p>{_esc(editorial['ch1_park_judgment'])}</p>")
 
     c1_parts.append("</section>")
 
-    # ---------------- Chapter 2 ----------------
-    c2_sub = 0
-    c2_parts = [
-        '<section class="chapter" id="s2">',
-        '<div class="ch-head"><div class="num">02</div><h2>二、产业活跃度监测</h2><div class="en">ACTIVITY</div></div>',
+    # ---------------- Chapter 2: 产业政策 (Mod 23 moved to Ch2; Mod 21 5 columns) ----------------
+    c2_parts: list[str] = []
+    if has_ch2:
+        c2_parts.extend([
+            '<section class="chapter" id="s2">',
+            f'<div class="ch-head"><div class="num">{ch2_num}</div><h2>{CN_NUMS[int(ch2_num) - 1]}、产业政策</h2><div class="en">POLICY</div></div>',
+        ])
+        pol_narr = _pick_ed(editorial, "ch2_policy_narrative", "ch4_policy_narrative")
+        if pol_narr:
+            c2_parts.append(f"<p>{_esc(pol_narr)}</p>")
+        sel_pols = editorial.get("ch2_selected_policies") or editorial.get("ch4_selected_policies") or (
+            ch02.get("national_policies", []) + ch02.get("local_policies", [])
+        )
+        nat_pols = sorted(
+            [p for p in sel_pols if p.get("group") == "national"],
+            key=lambda x: str(x.get("date") or ""),
+            reverse=True,
+        )[:5]
+        loc_pols = sorted(
+            [p for p in sel_pols if p.get("group") != "national"],
+            key=lambda x: str(x.get("date") or ""),
+            reverse=True,
+        )[:5]
+        _, ft_pol = figs.next(f"{region_name}{industry_name}近两年重点产业政策清单", "中经社行业洞察系统政策库")
+        idx = 1
+        p_rows: list[str] = []
+        if nat_pols:
+            p_rows.append('<tr class="grp"><td colspan="5">国家层面</td></tr>')
+            for p in nat_pols:
+                core = p.get("core_summary") or f"{p.get('issuer') or ''}印发《{p.get('title') or ''}》，明确产业发展支持方向。"
+                p_rows.append(
+                    f'<tr><td class="n">{idx}</td><td>{_esc(p.get("title"))}</td>'
+                    f'<td class="nw">{_esc(p.get("date") or "—")}</td>'
+                    f'<td>{_esc(p.get("issuer") or "—")}</td>'
+                    f'<td>{_esc(core)}</td></tr>'
+                )
+                idx += 1
+        if loc_pols:
+            p_rows.append('<tr class="grp"><td colspan="5">地方层面</td></tr>')
+            for p in loc_pols:
+                core = p.get("core_summary") or f"{p.get('issuer') or ''}印发《{p.get('title') or ''}》，推进本地产业链协同发展。"
+                p_rows.append(
+                    f'<tr><td class="n">{idx}</td><td>{_esc(p.get("title"))}</td>'
+                    f'<td class="nw">{_esc(p.get("date") or "—")}</td>'
+                    f'<td>{_esc(p.get("issuer") or "—")}</td>'
+                    f'<td>{_esc(core)}</td></tr>'
+                )
+                idx += 1
+        pol_note = "（部分政策仅公开至月份）" if ch02.get("has_month_only_date") else ""
+        c2_parts.append(
+            f'<div class="fig"><div class="fig-title">{ft_pol}</div>'
+            '<div class="tbl-wrap"><table><thead><tr>'
+            '<th class="n">序号</th><th>政策标题</th><th class="nw">发布日期</th><th>发布机构</th><th>核心内容</th>'
+            f'</tr></thead><tbody>{"".join(p_rows)}</tbody></table></div>'
+            f'<div class="fig-src">资料来源：中经社行业洞察系统政策库{pol_note}</div></div>'
+            "</section>"
+        )
+
+    # ---------------- Chapter 3: 产业活跃度监测 (Mod 23 moved to Ch3) ----------------
+    c3_sub = 0
+    c3_parts = [
+        '<section class="chapter" id="s3">',
+        f'<div class="ch-head"><div class="num">{ch3_num}</div><h2>{ch3_cn}、产业活跃度监测</h2><div class="en">ACTIVITY</div></div>',
     ]
 
-    # 2(1) Segment activity
-    segs = ch02.get("segments") or []
-    if "ch2_segments" not in deleted and segs:
-        c2_parts.append(f"<h3>{_cn_sub(c2_sub)}产业环节活跃度</h3>")
-        c2_sub += 1
-        _, ftitle = figs.next(f"{region_name}{industry_name}主要产业环节企业规模对比（{ch02.get('granularity_note') or 'L3'}）")
-        rows_html = "".join(
-            "<tr>"
-            f"<td>{_esc(s.get('name'))}</td>"
-            f'<td class="n">{_fmt_num(s.get("local_count"))}</td>'
-            f'<td class="n">{_fmt_num(s.get("national_count"))}</td>'
-            f'<td class="n">{_fmt_pct(s.get("share_pct"))}</td>'
-            "</tr>"
-            for s in segs[:20]
+    # 3(1) 产业环节活跃度 (G1 + G4 + G5 + Mod 9)
+    core_segs = ch03.get("core_segments") or []
+    if "ch2_segments" not in deleted and core_segs:
+        c3_parts.append(f"<h3>{_cn_sub(c3_sub)}产业环节活跃度</h3>")
+        c3_sub += 1
+        top_seg = max(core_segs, key=lambda x: int(x.get("local_count") or 0))
+        seg_lead = _pick_ed(
+            editorial,
+            "ch3_segment_lead",
+            "ch2_segment_judgment",
+            default=(
+                f"核心环节分布方面，{full_region_name}{industry_name}产业在上游与中游核心环节集聚明显，"
+                f"其中「{top_seg.get('core_name')}」下「{top_seg.get('sub_name')}」本地企业达 "
+                f"{_fmt_num(top_seg.get('local_count'))} 家，占全国比重 {_fmt_pct(top_seg.get('national_share_pct'))}。"
+            ),
         )
-        c2_parts.append(
+        c3_parts.append(f"<p>{_esc(seg_lead)}</p>")
+        _, ftitle = figs.next(f"{region_name}{industry_name}核心环节与主要细分节点企业分布（最多 20 个节点）")
+        seg_rows_html: list[str] = []
+        for s in core_segs[:20]:
+            rspan = int(s.get("rowspan") or 0)
+            cg = int(s.get("group_idx") or 0) % 4
+            core_td = (
+                f'<td class="core-cell cg-{cg}" rowspan="{rspan}">{_esc(s.get("core_name"))}</td>'
+                if rspan > 0
+                else ""
+            )
+            seg_rows_html.append(
+                "<tr>"
+                f"{core_td}"
+                f"<td>{_esc(s.get('sub_name'))}</td>"
+                f'<td class="n">{_fmt_num(s.get("local_count"))}</td>'
+                f'<td class="n">{_fmt_num(s.get("prov_count"))}</td>'
+                f'<td class="n">{_fmt_pct(s.get("prov_share_pct"))}</td>'
+                f'<td class="n">{_fmt_num(s.get("national_count"))}</td>'
+                f'<td class="n">{_fmt_pct(s.get("national_share_pct"))}</td>'
+                "</tr>"
+            )
+        c3_parts.append(
             f'<div class="fig"><div class="fig-title">{ftitle}</div>'
             '<div class="tbl-wrap"><table><thead><tr>'
-            '<th>产业环节</th><th class="n">本地企业数</th><th class="n">全国企业数</th><th class="n">本地占全国</th>'
-            f"</tr></thead><tbody>{rows_html}</tbody></table></div>"
-            '<div class="fig-src">资料来源：中经社行业洞察系统（按本地企业数降序排列）</div></div>'
+            '<th>核心环节</th><th>主要细分节点</th><th class="n">本地企业数</th><th class="n">本省企业数</th>'
+            '<th class="n">占本省比例</th><th class="n">全国企业数</th><th class="n">占全国比例</th>'
+            f'</tr></thead><tbody>{"".join(seg_rows_html)}</tbody></table></div>'
+            '<div class="fig-src">资料来源：中经社行业洞察系统（聚焦上游与中游核心环节及主要细分节点，同一核心环节内按本地企业数降序）</div></div>'
         )
-        if editorial.get("ch2_segment_judgment"):
-            c2_parts.append(f"<p>{_esc(editorial['ch2_segment_judgment'])}</p>")
 
-    # 2(2) Subject activity (11 quality entities + key companies + structure + innovation)
-    c2_parts.append(f"<h3>{_cn_sub(c2_sub)}主体活跃度</h3>")
-    c2_sub += 1
-    qrows = ch02.get("quality_entities") or []
+    # 3(2) 主体活跃度 (G1: overview -> Chart 6 -> lead -> Chart 7 -> lead -> Chart 8 -> innovation)
+    c3_parts.append(f"<h3>{_cn_sub(c3_sub)}主体活跃度</h3>")
+    c3_sub += 1
+    qrows = ch03.get("quality_entities") or []
+    subj_overview = _pick_ed(
+        editorial,
+        "ch3_subject_overview",
+        "ch2_quality_judgment",
+        default=(
+            f"以本地企业总数占全国 {_fmt_pct(coords.get('national_share_pct'))} 为基准，"
+            f"{full_region_name}在十一类优质市场主体培育方面呈现多层次梯队格局。"
+        ),
+    )
+    c3_parts.append(f"<p>{_esc(subj_overview)}</p>")
+
+    # Mod 10 (G4): 6-column quality entities table
     _, ftitle = figs.next(f"{region_name}{industry_name}十一类优质主体分布")
     q_html = "".join(
         "<tr>"
         f"<td>{_esc(q.get('name'))}</td>"
         f'<td class="n">{_fmt_num(q.get("local"))}</td>'
+        f'<td class="n">{_fmt_num(q.get("prov"))}</td>'
+        f'<td class="n">{_fmt_pct(q.get("prov_share_pct"))}</td>'
         f'<td class="n">{_fmt_num(q.get("national"))}</td>'
         f'<td class="n">{_fmt_pct(q.get("share_pct"))}</td>'
         "</tr>"
         for q in qrows
     )
-    c2_parts.append(
+    c3_parts.append(
         f'<div class="fig"><div class="fig-title">{ftitle}</div>'
         '<div class="tbl-wrap"><table><thead><tr>'
-        '<th>主体类型</th><th class="n">本地企业数</th><th class="n">全国企业数</th><th class="n">本地占全国</th>'
+        '<th>主体类型</th><th class="n">本地企业数</th><th class="n">本省企业数</th>'
+        '<th class="n">占本省比例</th><th class="n">全国企业数</th><th class="n">占全国比例</th>'
         f"</tr></thead><tbody>{q_html}</tbody></table></div>"
-        '<div class="fig-src">资料来源：中经社行业洞察系统（科技资质均为有效口径，各类互不排斥，不设合计行）</div></div>'
+        '<div class="fig-src">资料来源：中经社行业洞察系统（科技资质均为有效口径，按本地企业数降序，各类互不排斥、不设合计行）</div></div>'
     )
-    if editorial.get("ch2_quality_judgment"):
-        c2_parts.append(f"<p>{_esc(editorial['ch2_quality_judgment'])}</p>")
 
-    companies = ch02.get("companies") or []
+    # Mod 11 (partial): Rename 主要资质 -> 优质标签, truncate >3 tags to 前3个+等; keep existing sort
+    companies = ch03.get("companies") or []
     if companies:
+        comp_lead = _pick_ed(editorial, "ch3_company_lead", "ch2_company_judgment")
+        if comp_lead:
+            c3_parts.append(f"<p>{_esc(comp_lead)}</p>")
         _, ftitle = figs.next(f"{region_name}{industry_name}重点企业清单")
         comp_rows = "".join(
             "<tr>"
@@ -514,24 +820,25 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
             f"<td>{_esc(c.get('district'))}</td>"
             f'<td class="n">{_esc(c.get("registered_capital"))}</td>'
             f'<td class="n">{_esc(c.get("established_year"))}</td>'
-            f'<td>{_esc("、".join((c.get("qualifications") or [])[:4]))}</td>'
+            f"<td>{_esc(_fmt_tags(c.get('qualifications')))}</td>"
             "</tr>"
             for idx, c in enumerate(companies[:20], 1)
         )
-        c2_parts.append(
+        c3_parts.append(
             f'<div class="fig"><div class="fig-title">{ftitle}</div>'
             '<div class="tbl-wrap"><table><thead><tr>'
-            '<th class="n">序号</th><th>企业名称</th><th>所在区</th><th class="n">注册资本</th><th class="n">成立年份</th><th>主要资质</th>'
+            '<th class="n">序号</th><th>企业名称</th><th>所在区</th><th class="n">注册资本</th><th class="n">成立年份</th><th>优质标签</th>'
             f"</tr></thead><tbody>{comp_rows}</tbody></table></div>"
-            f'<div class="fig-src">资料来源：中经社行业洞察系统（{_esc(ch02.get("companies_sort_note"))}）</div></div>'
+            '<div class="fig-src">资料来源：中经社行业洞察系统（优质标签超过 3 项时展示前 3 项）</div></div>'
         )
-        if editorial.get("ch2_company_judgment"):
-            c2_parts.append(f"<p>{_esc(editorial['ch2_company_judgment'])}</p>")
 
     # Structure (capital & age side-by-side)
-    cap_dist = ch02.get("capital_distribution") or []
-    age_dist = ch02.get("age_distribution") or []
+    cap_dist = ch03.get("capital_distribution") or []
+    age_dist = ch03.get("age_distribution") or []
     if cap_dist or age_dist:
+        struct_lead = _pick_ed(editorial, "ch3_structure_lead", "ch2_structure_judgment")
+        if struct_lead:
+            c3_parts.append(f"<p>{_esc(struct_lead)}</p>")
         _, ftitle = figs.next(f"{region_name}{industry_name}企业注册资本与经营年限分布")
         cap_bars = _bar_rows(
             [(str(x.get("名称") or ""), float(x.get("数量") or 0), f"<b>{_fmt_num(x.get('数量'))}</b>") for x in cap_dist],
@@ -541,7 +848,7 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
             [(str(x.get("名称") or ""), float(x.get("数量") or 0), f"<b>{_fmt_num(x.get('数量'))}</b>") for x in age_dist],
             bar_class="a",
         )
-        c2_parts.append(
+        c3_parts.append(
             f'<div class="fig"><div class="fig-title">{ftitle}</div>'
             '<div class="cols2">'
             f'<div><div class="ch">注册资本分布</div>{cap_bars}</div>'
@@ -549,25 +856,31 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
             "</div>"
             '<div class="fig-src">资料来源：中经社行业洞察系统</div></div>'
         )
-        if editorial.get("ch2_structure_judgment"):
-            c2_parts.append(f"<p>{_esc(editorial['ch2_structure_judgment'])}</p>")
 
-    # Innovation narrative (in-prose per zip spec)
-    innov = ch02.get("innovation_local") or {}
-    if editorial.get("ch2_innovation_narrative"):
-        c2_parts.append(f"<p>{_esc(editorial['ch2_innovation_narrative'])}</p>")
+    # Innovation narrative
+    innov = ch03.get("innovation_local") or {}
+    innov_narr = _pick_ed(editorial, "ch3_innovation_narrative", "ch2_innovation_narrative")
+    if innov_narr:
+        c3_parts.append(f"<p>{_esc(innov_narr)}</p>")
     elif innov:
-        c2_parts.append(
-            f"<p>创新产出方面，截至 {_esc(innov.get('年份') or d.year)} 年，{region_name}{industry_name}产业累计专利 "
+        c3_parts.append(
+            f"<p>创新产出方面，截至 {_esc(innov.get('年份') or d.year)} 年，{full_region_name}{industry_name}产业累计专利 "
             f"{_fmt_num(innov.get('专利总量'))} 件、软件著作权 {_fmt_num(innov.get('软件著作权总量'))} 件、"
             f"商标 {_fmt_num(innov.get('商标总量'))} 件。</p>"
         )
 
-    # 2(3) Listed Financial (2x2 grid)
-    fin_rows = ch02.get("listed_financial_trend") or []
+    # 3(3) 产业财务分析 (G1: text above 2x2 grid)
+    fin_rows = ch03.get("listed_financial_trend") or []
     if "ch2_financial" not in deleted and fin_rows:
-        c2_parts.append(f"<h3>{_cn_sub(c2_sub)}产业财务分析</h3>")
-        c2_sub += 1
+        c3_parts.append(f"<h3>{_cn_sub(c3_sub)}产业财务分析</h3>")
+        c3_sub += 1
+        fin_lead = _pick_ed(
+            editorial,
+            "ch3_financial_lead",
+            "ch2_financial_judgment",
+            default=f"上市企业财务指标反映{full_region_name}{industry_name}龙头主体的营收规模与盈利、营运、偿债综合表现。",
+        )
+        c3_parts.append(f"<p>{_esc(fin_lead)}</p>")
         recent = fin_rows[-8:]
         labels = [str(r.get("报告期") or r.get("年份") or r.get("日期") or "") for r in recent]
         rev_pts = [(lbl, float(r.get("营业总收入") or r.get("营收总额") or 0)) for lbl, r in zip(labels, recent)]
@@ -580,7 +893,7 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
         _, ft2 = figs.next(f"{region_name}{industry_name}上市企业盈利能力走势")
         _, ft3 = figs.next(f"{region_name}{industry_name}上市企业营运能力走势")
         _, ft4 = figs.next(f"{region_name}{industry_name}上市企业偿债能力走势")
-        c2_parts.append(
+        c3_parts.append(
             '<div class="figgrid">'
             f'<div class="fig"><div class="fig-title">{ft1}</div>{_svg_bar_chart(rev_pts, unit="亿元/万元")}<div class="fig-src">资料来源：中经社行业洞察系统（上市企业口径）</div></div>'
             f'<div class="fig"><div class="fig-title">{ft2}</div>{_svg_line_chart(labels, [("毛利率", gm_vals, "#1f3a5f"), ("净利率", nm_vals, "#2e7d6b")], unit="%")}<div class="fig-src">资料来源：中经社行业洞察系统（上市企业口径）</div></div>'
@@ -588,20 +901,42 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
             f'<div class="fig"><div class="fig-title">{ft4}</div>{_svg_line_chart(labels, [("资产负债率", dr_vals, "#b4553f")], unit="%")}<div class="fig-src">资料来源：中经社行业洞察系统（上市企业口径）</div></div>'
             "</div>"
         )
-        if editorial.get("ch2_financial_judgment"):
-            c2_parts.append(f"<p>{_esc(editorial['ch2_financial_judgment'])}</p>")
 
-    # 2(4) Financing Activity
-    fin_ov = ch02.get("financing_overview") or {}
-    fin_tr = ch02.get("financing_trend") or {}
-    inv = ch02.get("investors") or {}
+    # 3(4) 资金活跃度 (G1: text + Mod 12 callout -> Chart 13 -> Chart 14 dual-axis 5y VC -> Investors)
+    fin_ov = ch03.get("financing_overview") or {}
+    fin_tr = ch03.get("financing_trend") or {}
+    inv = ch03.get("investors") or {}
     if "ch2_financing" not in deleted and (fin_ov.get("事件数") or fin_tr.get("历年趋势")):
-        c2_parts.append(f"<h3>{_cn_sub(c2_sub)}资金活跃度</h3>")
-        c2_sub += 1
+        c3_parts.append(f"<h3>{_cn_sub(c3_sub)}资金活跃度</h3>")
+        c3_sub += 1
+        fin_year = str(fin_ov.get("年份") or d.year)
+        f_lead = _pick_ed(
+            editorial,
+            "ch3_financing_lead",
+            "ch2_financing_judgment",
+            default=(
+                f"{fin_year} 年（截至 {as_of_str}），{full_region_name}{industry_name}产业共披露融资事件 "
+                f"{_fmt_num(fin_ov.get('事件数'))} 笔，多元资本渠道持续赋能产业链主体发展。"
+            ),
+        )
+        c3_parts.append(f"<p>{_esc(f_lead)}</p>")
+        # Mod 12: Dedicated 口径说明 callout block
+        c3_parts.append(
+            '<div class="callout">'
+            '<div class="callout-hd">口径说明</div>'
+            "<ul>"
+            f"<li><strong>统计期间</strong>：{fin_year}-01-01 至 {as_of_str}（数据截至日）。</li>"
+            "<li><strong>事件口径</strong>：仅统计已公开披露的融资事件；未披露金额的事件计入事件数、不计入金额。</li>"
+            "<li><strong>金额口径</strong>：原始单位为万元，正文与趋势图折算为亿元，保留 1—2 位小数。</li>"
+            "<li><strong>类型口径</strong>：融资类型含创投、股票、债券、应收账款、租赁、信托、银行借款、其他；近 5 年趋势图仅统计创投类事件。</li>"
+            "<li><strong>主体口径</strong>：融资企业按注册地归属本地；活跃投资机构为已披露融资事件参与资方统计。</li>"
+            "<li><strong>交叉提示</strong>：同一事件可对应多个投资方，事件数与金额不按投资方拆分累加。</li>"
+            "</ul></div>"
+        )
         ftypes = fin_ov.get("融资类型分布") or []
         famt = fin_ov.get("金额区间分布") or []
         if ftypes or famt:
-            _, ft_fin = figs.next(f"{region_name}{industry_name}融资类型与金额区间分布（{_esc(fin_ov.get('年份') or d.year)} 年）")
+            _, ft_fin = figs.next(f"{region_name}{industry_name}融资类型与金额区间分布（{fin_year} 年）")
             t_bars = _bar_rows(
                 [(str(x.get("融资类型") or ""), float(x.get("事件数") or 0), f"<b>{_fmt_num(x.get('事件数'))}</b> 笔") for x in ftypes],
                 bar_class="p",
@@ -610,20 +945,27 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
                 [(str(x.get("区间标签") or ""), float(x.get("事件数") or 0), f"<b>{_fmt_num(x.get('事件数'))}</b> 笔") for x in famt],
                 bar_class="a",
             )
-            c2_parts.append(
+            c3_parts.append(
                 f'<div class="fig"><div class="fig-title">{ft_fin}</div>'
                 f'<div class="cols2"><div><div class="ch">融资类型分布（共 {_fmt_num(fin_ov.get("事件数"))} 笔）</div>{t_bars}</div>'
                 f'<div><div class="ch">金额区间分布</div>{a_bars}</div></div>'
-                '<div class="fig-src">资料来源：中经社行业洞察系统（披露制全口径）</div></div>'
+                '<div class="fig-src">资料来源：中经社行业洞察系统（已公开披露全口径）</div></div>'
             )
-        yearly = fin_tr.get("历年趋势") or []
+        yearly = (fin_tr.get("历年趋势") or [])[-5:]
         if yearly:
-            _, ft_tr = figs.next(f"{region_name}{industry_name}历年融资金额趋势")
-            pts = [(str(y.get("年份") or ""), float(y.get("金额") or 0) / 10000.0) for y in yearly]
-            c2_parts.append(
+            _, ft_tr = figs.next(f"{region_name}{industry_name}近 5 年创投融资趋势")
+            combo_pts = [
+                (
+                    str(y.get("年份") or ""),
+                    float(y.get("金额") or 0) / 10000.0,
+                    int(y.get("事件数") or 0),
+                )
+                for y in yearly
+            ]
+            c3_parts.append(
                 f'<div class="fig"><div class="fig-title">{ft_tr}</div>'
-                f'{_svg_bar_chart(pts, unit="亿元", color="#2e7d6b")}'
-                '<div class="fig-src">资料来源：中经社行业洞察系统（金额按折人民币汇总，单位亿元；未过完年度不计同比）</div></div>'
+                f"{_svg_combo_bar_line_chart(combo_pts)}"
+                '<div class="fig-src">资料来源：中经社行业洞察系统（仅统计创投类事件；金额按折人民币汇总，单位亿元；未过完年度不计同比）</div></div>'
             )
         inv_rows = inv.get("投资方") or []
         if inv_rows:
@@ -637,32 +979,30 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
                 "</tr>"
                 for x in inv_rows[:10]
             )
-            c2_parts.append(
+            c3_parts.append(
                 f'<div class="fig"><div class="fig-title">{ft_inv}</div>'
                 '<div class="tbl-wrap"><table><thead><tr>'
                 '<th>机构名称</th><th class="n">披露金额</th><th class="n">事件数</th><th>首次投资日期</th>'
                 f"</tr></thead><tbody>{i_html}</tbody></table></div>"
-                '<div class="fig-src">资料来源：中经社行业洞察系统（全口径披露，含商业银行及创投机构）</div></div>'
+                '<div class="fig-src">资料来源：中经社行业洞察系统</div></div>'
             )
-        if editorial.get("ch2_financing_judgment"):
-            c2_parts.append(f"<p>{_esc(editorial['ch2_financing_judgment'])}</p>")
 
-    c2_parts.append("</section>")
+    c3_parts.append("</section>")
 
-    # ---------------- Chapter 3 ----------------
-    c3_parts: list[str] = []
-    if has_ch3:
-        c3_sub = 0
-        c3_parts.extend([
-            '<section class="chapter" id="s3">',
-            '<div class="ch-head"><div class="num">03</div><h2>三、区域对标分析</h2><div class="en">BENCHMARK</div></div>',
+    # ---------------- Chapter 4: 区域对标分析 (Mod 17, 18, 19, 20) ----------------
+    c4_parts: list[str] = []
+    if has_ch4:
+        c4_sub = 0
+        c4_parts.extend([
+            '<section class="chapter" id="s4">',
+            f'<div class="ch-head"><div class="num">{ch4_num}</div><h2>{ch4_cn}、区域对标分析</h2><div class="en">BENCHMARK</div></div>',
         ])
-        # 3(1) Score & grade + explanatory table (not counted in figure numbers per zip spec)
-        c3_parts.append(f"<h3>{_cn_sub(c3_sub)}综合评分与等级</h3>")
-        c3_sub += 1
-        c3_parts.append(
-            "<p>产业链评价模型从产业规模、优质企业、创新能力、融资能力、产业效益、成长能力六大维度切入，"
-            "整合超 60 项细分指标，对区域产业链发展水平进行量化分析，输出 0—100 分的产业综合评分与各维度分项评分，"
+        # 4(1) 产业评分及分维度对标分析 (Mod 17: 10 full-name cols + G3 3-level names; Mod 18: delete old 4(2) & fold 6-dim <=3 sentences)
+        c4_parts.append(f"<h3>{_cn_sub(c4_sub)}产业评分及分维度对标分析</h3>")
+        c4_sub += 1
+        c4_parts.append(
+            "<p>行业洞察平台产业链评价模型从产业规模、优质企业、创新能力、融资能力、产业效益、成长能力六大维度切入，"
+            "整合超 60 项细分指标，对区域产业链发展水平进行量化分析，输出 0—100 分的产业评分与各维度分项评分，"
             "并据此划定 A、B、C、D、E 五个等级。</p>"
             '<div class="def"><div class="def-hd">产业链综合评价等级说明（说明性表格，不入图号）</div>'
             "<table><thead><tr><th>等级</th><th>分数区间</th><th>含义</th></tr></thead><tbody>"
@@ -673,12 +1013,16 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
             '<tr><td class="nw">E 薄弱</td><td>0—49 分</td><td>区域的该产业竞争力存在显著不足</td></tr>'
             "</tbody></table></div>"
         )
-        r_rows = ch03.get("ranking_rows") or []
-        _, ft_rank = figs.next(f"全国同层级{industry_name}综合评分对标（前 {min(15, len(r_rows))} 位）")
+        score_lead = _pick_ed(editorial, "ch4_score_lead", "ch3_score_judgment")
+        if score_lead:
+            c4_parts.append(f"<p>{_esc(score_lead)}</p>")
+
+        r_rows = ch04.get("ranking_rows") or []
+        _, ft_rank = figs.next(f"全国同层级{industry_name}产业评分及分维度对标（前 {min(15, len(r_rows))} 位）")
         rk_html = "".join(
             f'<tr class="{"hl" if str(r.get("区域代码") or "") == scope["region_code"] else ""}">'
             f'<td class="n">{_esc(r.get("全国排名"))}</td>'
-            f"<td>{_esc(r.get('区域名称'))}</td>"
+            f"<td>{_esc(r.get('full_name') or r.get('区域名称'))}</td>"
             f'<td class="n">{_fmt_num(r.get("产业综合得分"), digits=2)}</td>'
             f"<td>{_esc(r.get('产业等级'))}</td>"
             f'<td class="n">{_fmt_num(r.get("产业规模得分"), digits=2)}</td>'
@@ -690,210 +1034,135 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
             "</tr>"
             for r in r_rows[:15]
         )
-        c3_parts.append(
+        c4_parts.append(
             f'<div class="fig"><div class="fig-title">{ft_rank}</div>'
             '<div class="tbl-wrap"><table><thead><tr>'
-            '<th class="n">位次</th><th>地区</th><th class="n">综合</th><th>等级</th>'
-            '<th class="n">规模</th><th class="n">优质</th><th class="n">创新</th>'
-            '<th class="n">融资</th><th class="n">效益</th><th class="n">成长</th>'
+            '<th class="n">位次</th><th>地区</th><th class="n">产业评分</th><th>产业评级</th>'
+            '<th class="n">产业规模</th><th class="n">优质企业</th><th class="n">创新能力</th>'
+            '<th class="n">融资能力</th><th class="n">产业效益</th><th class="n">成长能力</th>'
             f"</tr></thead><tbody>{rk_html}</tbody></table></div>"
-            f'<div class="fig-src">资料来源：中经社行业洞察系统（同层级共 {_esc(ch03.get("total_matched"))} 个地区参评）</div></div>'
+            f'<div class="fig-src">资料来源：中经社行业洞察系统（同层级共 {_esc(ch04.get("total_matched"))} 个地区参评）</div></div>'
         )
-        if editorial.get("ch3_score_judgment"):
-            c3_parts.append(f"<p>{_esc(editorial['ch3_score_judgment'])}</p>")
+        # Mod 18: 6-dim conclusion folded here (<= 3 sentences)
+        six_post = _pick_ed(editorial, "ch4_score_post_six_dims", "ch3_dim_judgment")
+        if six_post:
+            c4_parts.append(f"<p>{_esc(six_post)}</p>")
 
-        # 3(2) Six-dimension comparison
-        six = (ch03.get("local_evaluation") or {}).get("six_dims") or []
-        if six:
-            c3_parts.append(f"<h3>{_cn_sub(c3_sub)}分维度对标</h3>")
-            c3_sub += 1
-            _, ft_six = figs.next(f"{region_name}{industry_name}六维评分明细与全国位次")
-            s_html = "".join(
-                "<tr>"
-                f"<td>{_esc(x.get('维度'))}</td>"
-                f'<td class="n">{_fmt_num(x.get("评分"), digits=2)}</td>'
-                f"<td>{_esc(x.get('等级'))}</td>"
-                f'<td class="n">{_esc(x.get("全国排名"))} / {_esc(x.get("全国同业数"))}</td>'
-                "</tr>"
-                for x in six
-            )
-            c3_parts.append(
-                f'<div class="fig"><div class="fig-title">{ft_six}</div>'
-                '<div class="tbl-wrap"><table><thead><tr>'
-                '<th>评价维度</th><th class="n">本区评分</th><th>等级</th><th class="n">全国位次</th>'
-                f"</tr></thead><tbody>{s_html}</tbody></table></div>"
-                '<div class="fig-src">资料来源：中经社行业洞察系统</div></div>'
-            )
-            if editorial.get("ch3_dim_judgment"):
-                c3_parts.append(f"<p>{_esc(editorial['ch3_dim_judgment'])}</p>")
-
-        # 3(3) Key absolute metrics comparison
-        peers = ch03.get("benchmark_peers") or []
+        # 4(2) 重点指标对标 (G1: text above table; Mod 19: DELETE 口径 col, self-explanatory metric names, G3 headers)
+        peers = ch04.get("benchmark_peers") or []
         if peers:
-            c3_parts.append(f"<h3>{_cn_sub(c3_sub)}重点指标对标</h3>")
-            c3_sub += 1
+            c4_parts.append(f"<h3>{_cn_sub(c4_sub)}重点指标对标</h3>")
+            c4_sub += 1
+            metric_lead = _pick_ed(
+                editorial,
+                "ch4_metric_lead",
+                "ch3_metric_judgment",
+                default=f"横向对比对标五地核心指标，{full_region_name}在{industry_name}产业主体规模与优质载体储备方面表现突出。",
+            )
+            c4_parts.append(f"<p>{_esc(metric_lead)}</p>")
             _, ft_met = figs.next(f"{region_name}与对标地区{industry_name}重点指标绝对值对比")
             qmap_local = {q["name"]: q.get("local") for q in qrows}
             p_cols = peers[:4]
             headers = "".join(f'<th class="n">{_esc(p.get("region_name"))}</th>' for p in p_cols)
             metric_defs = [
-                ("产业企业数", "工商登记，本产业打标", coords.get("local_total"), "company_total"),
-                ("高新技术企业", "有效资质", qmap_local.get("高新技术企业"), "high_tech"),
-                ("专精特新小巨人", "有效资质", qmap_local.get("专精特新小巨人"), "little_giant"),
-                ("A股上市企业", "主板/创业板/科创板/北交所", qmap_local.get("A股上市"), "a_share"),
-                ("发明及专利累计", "平台统计口径", (ch02.get("innovation_local") or {}).get("专利总量"), "patent_total"),
+                ("产业企业数", coords.get("local_total"), "company_total"),
+                ("高新技术企业", qmap_local.get("高新技术企业"), "high_tech"),
+                ("专精特新小巨人企业", qmap_local.get("专精特新小巨人"), "little_giant"),
+                ("A股上市企业", qmap_local.get("A股上市"), "a_share"),
+                ("国家级专利（累计）", (ch03.get("innovation_local") or {}).get("专利总量"), "patent_total"),
             ]
             m_html = "".join(
                 "<tr>"
-                f"<td>{mname}</td><td>{mcal}</td>"
-                f'<td class="n"><strong>{_fmt_num(lval)}</strong></td>'
+                f"<td>{mname}</td>"
+                f'<td class="n hl-col">{_fmt_num(lval)}</td>'
                 + "".join(f'<td class="n">{_fmt_num(p.get(pkey))}</td>' for p in p_cols)
                 + "</tr>"
-                for mname, mcal, lval, pkey in metric_defs
+                for mname, lval, pkey in metric_defs
             )
-            c3_parts.append(
+            c4_parts.append(
                 f'<div class="fig"><div class="fig-title">{ft_met}</div>'
                 '<div class="tbl-wrap"><table><thead><tr>'
-                f'<th>指标</th><th>口径</th><th class="n">{_esc(region_name)}</th>{headers}'
+                f'<th>指标</th><th class="n hl-col">{_esc(full_region_name)}</th>{headers}'
                 f"</tr></thead><tbody>{m_html}</tbody></table></div>"
-                '<div class="fig-src">资料来源：中经社行业洞察系统（同一时点、同一产业编码重跑）</div></div>'
+                '<div class="fig-src">资料来源：中经社行业洞察系统（同一时点、同一产业编码；科技资质为有效口径）</div></div>'
             )
-            if editorial.get("ch3_metric_judgment"):
-                c3_parts.append(f"<p>{_esc(editorial['ch3_metric_judgment'])}</p>")
 
-        # 3(4) Node contrast
-        if segs:
-            c3_parts.append(f"<h3>{_cn_sub(c3_sub)}重点环节对标</h3>")
-            c3_sub += 1
-            _, ft_nd = figs.next(f"{region_name}{industry_name}主要环节评分与全国位次")
-            nd_rows = "".join(
-                "<tr>"
-                f"<td>{_esc(s.get('name'))}</td>"
-                f'<td class="n">{_fmt_num(s.get("score"), digits=2)}</td>'
-                f'<td class="n">{_esc(s.get("national_rank"))}</td>'
-                f'<td class="n">{_fmt_num(s.get("local_count"))}</td>'
-                "</tr>"
-                for s in segs[:15]
+        # 4(3) 重点环节对标 (G1: text above table; Mod 20: G5 2-level grouped 5-region score(grade), NO 全国位次)
+        node_rows = ch04.get("core_node_contrast") or []
+        if node_rows:
+            c4_parts.append(f"<h3>{_cn_sub(c4_sub)}重点环节对标</h3>")
+            c4_sub += 1
+            node_lead = _pick_ed(
+                editorial,
+                "ch4_node_lead",
+                "ch3_node_judgment",
+                default=f"在{industry_name}核心环节横向评分对比中，{full_region_name}在多个上游及中游核心细分节点保持领先优势。",
             )
-            c3_parts.append(
+            c4_parts.append(f"<p>{_esc(node_lead)}</p>")
+            p_cols = peers[:4]
+            local_rc = str(scope["region_code"])
+            peer_headers = "".join(f'<th class="n">{_esc(p.get("region_name"))}</th>' for p in p_cols)
+            _, ft_nd = figs.next(f"{region_name}与对标地区核心环节评分对比")
+            nd_rows_html: list[str] = []
+            for nr in node_rows[:20]:
+                rspan = int(nr.get("rowspan") or 0)
+                cg = int(nr.get("group_idx") or 0) % 4
+                core_td = (
+                    f'<td class="core-cell cg-{cg}" rowspan="{rspan}">{_esc(nr.get("core_name"))}</td>'
+                    if rspan > 0
+                    else ""
+                )
+                rs_map = nr.get("region_scores") or {}
+                loc_e = rs_map.get(local_rc) or {}
+                peer_tds = "".join(
+                    f'<td class="n">{_esc(_fmt_score_grade((rs_map.get(str(p.get("region_code") or "")) or {}).get("score"), (rs_map.get(str(p.get("region_code") or "")) or {}).get("grade")))}</td>'
+                    for p in p_cols
+                )
+                nd_rows_html.append(
+                    "<tr>"
+                    f"{core_td}"
+                    f"<td>{_esc(nr.get('sub_name'))}</td>"
+                    f'<td class="n hl-col">{_esc(_fmt_score_grade(loc_e.get("score"), loc_e.get("grade")))}</td>'
+                    f"{peer_tds}"
+                    "</tr>"
+                )
+            c4_parts.append(
                 f'<div class="fig"><div class="fig-title">{ft_nd}</div>'
                 '<div class="tbl-wrap"><table><thead><tr>'
-                '<th>产业环节</th><th class="n">综合评分</th><th class="n">全国位次</th><th class="n">本地企业数</th>'
-                f"</tr></thead><tbody>{nd_rows}</tbody></table></div>"
-                '<div class="fig-src">资料来源：中经社行业洞察系统</div></div>'
+                f'<th>核心环节</th><th>主要细分节点</th><th class="n hl-col">{_esc(full_region_name)}</th>{peer_headers}'
+                f'</tr></thead><tbody>{"".join(nd_rows_html)}</tbody></table></div>'
+                '<div class="fig-src">资料来源：中经社行业洞察系统（单元格格式为「评分(评级)」，环节结构与核心环节企业分布表一致）</div></div>'
             )
-            if editorial.get("ch3_node_judgment"):
-                c3_parts.append(f"<p>{_esc(editorial['ch3_node_judgment'])}</p>")
-        c3_parts.append("</section>")
+        c4_parts.append("</section>")
 
-    # ---------------- Chapter 4 ----------------
-    c4_parts: list[str] = []
-    if has_ch4:
-        c4_parts.extend([
-            '<section class="chapter" id="s4">',
-            '<div class="ch-head"><div class="num">04</div><h2>四、产业政策</h2><div class="en">POLICY</div></div>',
-        ])
-        if editorial.get("ch4_policy_narrative"):
-            c4_parts.append(f"<p>{_esc(editorial['ch4_policy_narrative'])}</p>")
-        sel_pols = editorial.get("ch4_selected_policies") or (
-            ch04.get("national_policies", []) + ch04.get("local_policies", [])
-        )
-        nat_pols = [p for p in sel_pols if p.get("group") == "national"]
-        loc_pols = [p for p in sel_pols if p.get("group") != "national"]
-        _, ft_pol = figs.next(f"{region_name}{industry_name}近两年重点产业政策清单")
-        idx = 1
-        p_rows: list[str] = []
-        if nat_pols:
-            p_rows.append('<tr class="grp"><td colspan="3">国家层面</td></tr>')
-            for p in nat_pols:
-                core = p.get("core_summary") or f"{p.get('date') or ''}，{p.get('issuer') or ''}印发《{p.get('title') or ''}》。"
-                p_rows.append(
-                    f'<tr><td class="n">{idx}</td><td>{_esc(p.get("title"))}</td><td>{_esc(core)}</td></tr>'
-                )
-                idx += 1
-        if loc_pols:
-            p_rows.append('<tr class="grp"><td colspan="3">地方层面</td></tr>')
-            for p in loc_pols:
-                core = p.get("core_summary") or f"{p.get('date') or ''}，{p.get('issuer') or ''}印发《{p.get('title') or ''}》。"
-                p_rows.append(
-                    f'<tr><td class="n">{idx}</td><td>{_esc(p.get("title"))}</td><td>{_esc(core)}</td></tr>'
-                )
-                idx += 1
-        c4_parts.append(
-            f'<div class="fig"><div class="fig-title">{ft_pol}</div>'
-            '<div class="tbl-wrap"><table><thead><tr>'
-            '<th class="n">序号</th><th>政策标题</th><th>核心内容</th>'
-            f'</tr></thead><tbody>{"".join(p_rows)}</tbody></table></div>'
-            '<div class="fig-src">资料来源：中经社行业洞察系统政策库</div></div>'
-            "</section>"
-        )
-
-    # ---------------- Chapter 5 ----------------
+    # ---------------- Chapter 5: 重点企业动向 (Mod 22: 4 cols with 发布日期, positive operating only) ----------------
     c5_parts: list[str] = []
     if has_ch5:
         c5_parts.extend([
             '<section class="chapter" id="s5">',
-            '<div class="ch-head"><div class="num">05</div><h2>五、重点企业动向</h2><div class="en">DYNAMICS</div></div>',
+            f'<div class="ch-head"><div class="num">{ch5_num}</div><h2>{ch5_cn}、重点企业动向</h2><div class="en">DYNAMICS</div></div>',
         ])
-        if editorial.get("ch5_company_news_narrative"):
-            c5_parts.append(f"<p>{_esc(editorial['ch5_company_news_narrative'])}</p>")
+        op_narr = _pick_ed(editorial, "ch5_company_news_narrative")
+        if op_narr:
+            c5_parts.append(f"<p>{_esc(op_narr)}</p>")
         sel_ops = editorial.get("ch5_selected_opinions") or ch05.get("company_opinions") or []
+        sel_ops = sorted(sel_ops, key=lambda x: str(x.get("date") or ""), reverse=True)[:10]
         _, ft_op = figs.next(f"{region_name}{industry_name}重点企业近一年动态清单")
         op_rows = "".join(
-            f'<tr><td class="n">{i}</td><td>{_esc(o.get("title"))}</td>'
+            f'<tr><td class="n">{i}</td><td class="nw">{_esc(o.get("date") or "—")}</td>'
+            f"<td>{_esc(o.get('title'))}</td>"
             f'<td>{_esc(o.get("core_summary") or o.get("summary") or "")}'
             f'{("（" + _esc(o.get("source")) + "）") if o.get("source") and o.get("source") not in str(o.get("core_summary") or "") else ""}</td></tr>'
-            for i, o in enumerate(sel_ops[:12], 1)
+            for i, o in enumerate(sel_ops, 1)
         )
         c5_parts.append(
             f'<div class="fig"><div class="fig-title">{ft_op}</div>'
             '<div class="tbl-wrap"><table><thead><tr>'
-            '<th class="n">序号</th><th>动态标题</th><th>核心内容</th>'
+            '<th class="n">序号</th><th class="nw">发布日期</th><th>动态标题</th><th>核心内容</th>'
             f"</tr></thead><tbody>{op_rows}</tbody></table></div>"
-            '<div class="fig-src">资料来源：中经社行业洞察系统舆情库</div></div>'
+            '<div class="fig-src">资料来源：中经社行业洞察系统（精选近一年企业经营拓展正面动态，按发布日期降序）</div></div>'
             "</section>"
         )
-
-    # ---------------- Appendix ----------------
-    miss_rows = "".join(
-        f"<tr><td>{_esc(m.get('module'))}</td><td>{_esc(m.get('reason'))}</td></tr>"
-        for m in (checks.get("missing_modules") or [])
-    )
-    src_rows = "".join(
-        f'<tr><td class="n">图表 {num}</td><td>{_esc(title)}</td><td>{_esc(src)}</td></tr>'
-        for num, title, src in figs.records
-    )
-    glossary = editorial.get("appendix_glossary") or [
-        {"term": "新华特色产业链（SELECTED）", "desc": "中国经济信息社行业洞察系统构建的标准产业链分类体系。"}
-    ]
-    gloss_html = "".join(
-        f"<p><strong>{_esc(g.get('term'))}</strong>：{_esc(g.get('desc'))}</p>"
-        for g in glossary
-    )
-    chain_note = (
-        "定制化产业链（非新华特色产业链），不与新华链报告横向比较。"
-        if scope.get("is_custom_chain")
-        else "新华特色产业链（SELECTED）。"
-    )
-    cc = checks.get("cross_interface_counts") or {}
-    appendix_html = (
-        '<section class="chapter" id="sa">'
-        '<div class="ch-head"><div class="num">附录</div><h2>附录</h2><div class="en">APPENDIX</div></div>'
-        "<h3>（一）数据引用与口径说明</h3>"
-        f"<p>本报告数据均来自「行业洞察系统」（中国经济信息社自研产业大数据平台，https://sh.ceis.cn），"
-        f"数据截至 {as_of_cn}。所选产业节点：{ _esc(industry_name) }（编码 { _esc(scope.get('industry_code')) }，"
-        f"区域代码 { _esc(scope.get('region_code')) }），体系：{chain_note}"
-        f"主口径企业总数取自产业画像（{_fmt_num(cc.get('portrait'))} 家）；产业详情（{_fmt_num(cc.get('detail'))} 家）、"
-        f"产业树根节点（{_fmt_num(cc.get('tree_root'))} 家）与企业筛选列表（{_fmt_num(cc.get('find_companies'))} 家）因统计口径差异分列呈现，不强行配平。</p>"
-        '<div class="tbl-wrap"><table><thead><tr><th class="n">图表编号</th><th>图表标题</th><th>资料来源</th></tr></thead>'
-        f"<tbody>{src_rows}</tbody></table></div>"
-        "<h3>（二）缺失模块说明</h3>"
-        '<div class="tbl-wrap"><table><thead><tr><th>缺失模块</th><th>原因</th></tr></thead>'
-        f"<tbody>{miss_rows}</tbody></table></div>"
-        "<h3>（三）名词解释</h3>"
-        f"{gloss_html}"
-        "</section>"
-    )
 
     footer_html = (
         '<footer style="padding:24px 64px 12px;border-top:1px solid var(--line);font-size:11.5px;color:var(--ink3);display:flex;justify-content:space-between;">'
@@ -910,7 +1179,7 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
         f"<style>\n{css}\n</style>\n</head>\n<body>\n<div class=\"page\">\n"
         f"{cover_html}\n{toc_page}\n{sticky_nav}\n"
         f'{"".join(c1_parts)}\n{"".join(c2_parts)}\n{"".join(c3_parts)}\n'
-        f'{"".join(c4_parts)}\n{"".join(c5_parts)}\n{appendix_html}\n{footer_html}\n'
+        f'{"".join(c4_parts)}\n{"".join(c5_parts)}\n{footer_html}\n'
         "</div>\n</body>\n</html>\n"
     )
 

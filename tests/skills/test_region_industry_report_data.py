@@ -430,9 +430,9 @@ def test_full_collection_render_and_compliance_gate(tmp_path):
     assert receipt["summary"]["company_total"] == 22587
     assert (work / "brief.json").is_file()
     assert (work / "分章材料" / "ch01.json").is_file()
-    # Notice policy was filtered out
-    ch04 = report_data.read_json(work / "分章材料" / "ch04.json")
-    all_pols = ch04["national_policies"] + ch04["local_policies"]
+    # Notice policy was filtered out (Mod 23: Policy is now Ch2)
+    ch02 = report_data.read_json(work / "分章材料" / "ch02.json")
+    all_pols = ch02["national_policies"] + ch02["local_policies"]
     assert all("申报通知" not in (p.get("title") or "") for p in all_pols)
 
     # Render clean HTML -> ready with next_action guidance
@@ -440,18 +440,42 @@ def test_full_collection_render_and_compliance_gate(tmp_path):
     ei_bytes = (work / "editorial_input.json").stat().st_size
     assert ei_bytes <= region_brief.MAX_EDITORIAL_INPUT_BYTES
     out_html = tmp_path / "上海市集成电路产业发展监测报告.html"
-    res = render_region.render_html(work, {"ch1_park_judgment": "张江科学城集聚度居全市首位。"}, out_html)
+    res = render_region.render_html(work, {"ch1_park_lead": "张江科学城集聚度居全市首位。"}, out_html)
     assert res["status"] == "ready", res["violations"]
     assert "present_files" in res.get("next_action", "")
     assert res["figure_count"] >= 10
     html_text = out_html.read_text("utf-8")
     assert "张江科学城" in html_text
     assert "新华社中国经济信息社" in html_text
+    # Mod 23: 5-chapter order & NO appendix
+    assert html_text.index("一、区域产业概况") < html_text.index("二、产业政策") < html_text.index("三、产业活跃度监测") < html_text.index("四、区域对标分析") < html_text.index("五、重点企业动向")
+    assert 'id="sa"' not in html_text
+    assert "缺失模块说明" not in html_text
+    # Mod 3: 3 KPI cards only (no 产业链一级分段 card)
+    assert html_text.count('<div class="kpi">') == 3
+    # Mod 7 & 2: 产业链一级结构 & 行业洞察新华产业链
+    assert "产业链一级结构" in html_text
+    assert "行业洞察新华产业链" in html_text
+    # Mod 8: 占比 instead of 产业密度
+    assert "产业密度" not in html_text
+    # Mod 12: 口径说明 callout
+    assert '<div class="callout-hd">口径说明</div>' in html_text
+    # Mod 13: 5-year VC dual-axis trend
+    assert "近 5 年创投融资趋势" in html_text
+    # Mod 17 & 18: 10 full-name cols & deleted old 分维度对标 section
+    assert "产业评分及分维度对标分析" in html_text
+    assert "分维度对标</h3>" not in html_text
+    # Mod 19: no 口径 col in key metrics table
+    assert "<th>指标</th><th>口径</th>" not in html_text
+    # Mod 21 & 22: 发布日期 / 发布机构 columns
+    assert '<th class="nw">发布日期</th><th>发布机构</th>' in html_text
+    assert '<th class="nw">发布日期</th><th>动态标题</th>' in html_text
 
-    # Forbidden word triggers violations with exact field location
-    bad_res = render_region.render_html(work, {"ch1_lead": "建议加快推进集成电路发展。"}, tmp_path / "bad.html")
+    # G2: Forbidden negative/meta words trigger violations with exact field location
+    bad_res = render_region.render_html(work, {"ch1_lead": "上游偏弱且存在明显短板。"}, tmp_path / "bad.html")
     assert bad_res["status"] == "violations"
-    assert any(v["code"] == "forbidden_word" and "ch1_lead" in v["detail"] for v in bad_res["violations"])
+    assert any(v["code"] == "forbidden_word" and "偏弱" in v["detail"] and "ch1_lead" in v["detail"] for v in bad_res["violations"])
+    assert any(v["code"] == "forbidden_word" and "短板" in v["detail"] for v in bad_res["violations"])
 
 
 def test_inspect_scope_four_tier_funnel_supersedes_child_nodes():
@@ -520,3 +544,81 @@ def test_leaf_node_gracefully_deletes_segments_section():
     )
     assert "ch2_segments" in checks["deleted_sections"]
     assert any(m["section"] == "ch2_segments" for m in checks["missing_modules"])
+
+
+def test_v8_helpers_g3_g5_mod11_mod21_mod22():
+    # G3: 3-level region full names without 市辖区
+    assert report_data.format_region_fullname("浦东新区", "上海市/上海市/浦东新区") == "上海市浦东新区"
+    assert report_data.format_region_fullname("上海市", "上海市市辖区") == "上海市"
+    assert report_data.format_region_fullname("谯城区", "安徽省亳州市谯城区") == "安徽省亳州市谯城区"
+
+    # G5 (upstream/midstream priority, ignoring weight): excludes downstream, merges rowspan, handles degeneracy
+    tree_root = {
+        "产业编码": "XHICC005006",
+        "节点名称": "集成电路",
+        "下级节点": [
+            {
+                "产业编码": "l1_down",
+                "节点名称": "应用层",
+                "链段序号": "下游",
+                "下级节点": [{"产业编码": "l2_app", "节点名称": "消费电子", "企业数量": 9999, "下级节点": []}],
+            },
+            {
+                "产业编码": "l1_up",
+                "节点名称": "支撑层",
+                "链段序号": "上游",
+                "下级节点": [
+                    {
+                        "产业编码": "l2_eda",
+                        "节点名称": "EDA工具与IP核",
+                        "企业数量": 56,
+                        "下级节点": [
+                            {"产业编码": "l3_ip", "节点名称": "IP核", "企业数量": 20},
+                            {"产业编码": "l3_eda", "节点名称": "EDA软件", "企业数量": 36},
+                        ],
+                    }
+                ],
+            },
+            {
+                "产业编码": "l1_mid",
+                "节点名称": "核心层",
+                "链段序号": "中游",
+                "下级节点": [
+                    {"产业编码": "l2_fab", "节点名称": "晶圆制造", "企业数量": 18, "下级节点": []}
+                ],
+            },
+        ],
+    }
+    rows = report_data.select_core_segment_rows(tree_root, max_rows=20)
+    assert len(rows) == 3
+    assert all(r["core_name"] != "消费电子" for r in rows)
+    # Upstream before midstream; within EDA group sorted by local_count desc
+    assert rows[0]["core_name"] == "EDA工具与IP核" and rows[0]["sub_name"] == "EDA软件" and rows[0]["rowspan"] == 2
+    assert rows[1]["core_name"] == "EDA工具与IP核" and rows[1]["sub_name"] == "IP核" and rows[1]["rowspan"] == 0
+    # Degenerate core segment with no L3 children -> sub_name == "—"
+    assert rows[2]["core_name"] == "晶圆制造" and rows[2]["sub_name"] == "—" and rows[2]["rowspan"] == 1
+
+    # Mod 11: tag truncation > 3
+    assert render_region._fmt_tags(["A股上市", "专精特新小巨人", "高新技术企业"]) == "A股上市、专精特新小巨人、高新技术企业"
+    assert render_region._fmt_tags(["A股上市", "专精特新小巨人", "高新技术企业", "企业技术中心"]) == "A股上市、专精特新小巨人、高新技术企业等"
+
+    # Mod 21: policy issuer & date normalization
+    assert report_data.clean_policy_issuer("国家药监局等三部门（来源：药监局网站）") == "国家药监局"
+    assert report_data.format_policy_date("2026年11月") == ("2026-11", True)
+    assert report_data.format_policy_date("2026-11-02") == ("2026-11-02", False)
+
+    # Mod 22: positive operating opinions only; exclude stock/e-互动/buyback/litigation
+    ops = report_data.extract_opinions(
+        {
+            "舆情列表": [
+                {"标题": "公司新产线正式投产", "摘要": "产能大幅提升", "发布时间": "2026-10-01", "事件类型": "公司经营", "情感倾向": "正面"},
+                {"标题": "股票交易异常波动公告", "摘要": "股价连续三日异动", "发布时间": "2026-10-02", "事件类型": "公司经营", "情感倾向": "正面"},
+                {"标题": "投资者在上证e互动质询", "摘要": "回应投资者提问", "发布时间": "2026-10-03", "事件类型": "公司经营", "情感倾向": "中性"},
+                {"标题": "收到监管问询函", "摘要": "监管部门问询", "发布时间": "2026-10-04", "事件类型": "违法违规", "情感倾向": "负面"},
+            ]
+        },
+        company_name="测试科技",
+    )
+    assert len(ops) == 1
+    assert ops[0]["title"] == "公司新产线正式投产"
+    assert ops[0]["date"] == "2026-10-01"

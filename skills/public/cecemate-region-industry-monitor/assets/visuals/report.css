@@ -66,8 +66,8 @@
   .bar-row .vl{font-size:12px;color:var(--ink2);text-align:right;white-space:nowrap;}
   .bar-row .vl b{color:var(--ink);font-weight:700;}
 
-  /* 关键数 */
-  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0 20px;}
+  /* 关键数（修改点 3：保留 3 张卡片三等分等宽） */
+  .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:16px 0 20px;}
   .kpi{background:var(--bg2);border-radius:4px;padding:14px 16px;}
   .kpi .k{font-size:11.5px;color:var(--ink3);white-space:nowrap;}
   .kpi .v{font-size:23px;font-weight:700;color:var(--pri);margin-top:3px;white-space:nowrap;}
@@ -82,9 +82,26 @@
   tr:last-child td{border-bottom:none;}
   td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;}
   tr.hl td{background:#f3f7f5;color:var(--ink);font-weight:700;}
+  td.hl-col,th.hl-col{background:#f3f7f5;color:var(--ink);font-weight:700;}
   .tbl-wrap{overflow-x:auto;}
   /* 清单表的分组行（国家层面／地方层面） */
   tr.grp td{background:#eef4f2;color:var(--pri);font-weight:700;font-size:11.5px;letter-spacing:.3px;}
+  /* G5 两级分组表：核心环节合并单元格 + 左侧装饰分组色条 */
+  td.core-cell{vertical-align:middle;font-weight:700;color:var(--ink);background:#fafbfc;border-left:3px solid var(--pri);}
+  td.core-cell.cg-0{border-left-color:#1f3a5f;}
+  td.core-cell.cg-1{border-left-color:#2e7d6b;}
+  td.core-cell.cg-2{border-left-color:#4e6e94;}
+  td.core-cell.cg-3{border-left-color:#5c8d89;}
+  /* 修改点 6：区域分布行内占比条 */
+  .mini-bar{display:inline-flex;align-items:center;gap:8px;justify-content:flex-end;width:100%;}
+  .mini-bar .mb-tr{width:72px;height:10px;background:var(--bg2);border-radius:2px;overflow:hidden;flex:none;}
+  .mini-bar .mb-tr i{display:block;height:100%;background:var(--pri);border-radius:2px;}
+  /* 修改点 12：资金活跃度口径说明块 */
+  .callout{margin:12px 0 18px;padding:12px 16px;background:#f7f9fb;border:1px solid var(--line);border-left:3px solid var(--pri);border-radius:4px;}
+  .callout-hd{font-size:12px;font-weight:700;color:var(--pri);margin-bottom:6px;letter-spacing:.3px;}
+  .callout ul{list-style:none;padding:0;margin:0;display:grid;gap:4px;}
+  .callout li{font-size:11.5px;color:var(--ink2);line-height:1.6;padding-left:12px;position:relative;}
+  .callout li::before{content:"·";position:absolute;left:2px;color:var(--acc);font-weight:700;}
 
   /* 口径说明表：等级划分、维度说明等，不进图表编号 */
   .def{margin:12px 0 20px;border:1px solid var(--line);border-radius:4px;overflow:hidden;}

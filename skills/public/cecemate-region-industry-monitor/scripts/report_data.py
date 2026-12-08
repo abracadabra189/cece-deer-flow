@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -83,6 +84,222 @@ MODULES: dict[str, tuple[str, ...]] = {
 
 _EXCLUDED_POLICY_TYPES = {"申报通知", "公示公告"}
 _EXCLUDED_POLICY_TITLE_KEYWORDS = ("公示", "名单公布", "会议通知", "申报通知", "征集通知", "拟入选")
+
+# Mod 22: Positive operating-related opinion whitelist & strict exclusion blacklist
+_OPINION_POSITIVE_PRIORITY_KEYWORDS: tuple[str, ...] = (
+    "投产", "扩产", "扩建", "竣工", "开工", "产能", "产线", "基地",
+    "中标", "订单", "签约", "大单", "采购合同",
+    "新品", "新产品", "发布", "上市", "量产", "流片", "交付",
+    "融资", "增资", "领投", "战略投资", "获投",
+    "渠道", "门店", "出海", "海外", "拓展",
+    "预增", "扭亏", "增长", "营收", "净利润",
+    "战略合作", "合作协议", "联合",
+    "获批", "注册证", "临床", "专利", "突破", "首台", "首个", "认证",
+)
+_OPINION_EXCLUDE_KEYWORDS: tuple[str, ...] = (
+    "股价", "异常波动", "交易风险", "交易异动", "涨停", "跌停", "回落",
+    "e互动", "互动易", "投资者质询", "质询", "提问", "答复投资者", "投资者关系",
+    "回购", "护盘", "增持股份",
+    "减持", "质押", "解除质押", "冻结",
+    "诉讼", "仲裁", "处罚", "罚单", "立案", "监管问询", "问询函", "警示函", "监管函", "关注函",
+    "澄清公告", "澄清", "辟谣",
+    "会议通知", "股东大会", "董事会决议", "监事会", "召开", "停牌", "复牌",
+)
+
+_MUNICIPALITIES = ("北京市", "上海市", "天津市", "重庆市")
+_DOWNSTREAM_L1_KEYWORDS = ("下游", "应用", "流通", "销售", "终端", "渠道", "服务")
+
+
+def format_region_fullname(
+    name: str | None = None,
+    full_name: str | None = None,
+    region_code: str | None = None,
+) -> str:
+    """G3: Normalize region name to canonical 3-level full name without '市辖区'."""
+    raw = str(full_name or name or "").strip()
+    if not raw:
+        return ""
+    # Split slash/space separated components and deduplicate consecutive identical parts
+    parts = [p.strip() for p in re.split(r"[/\s]+", raw) if p.strip()]
+    cleaned: list[str] = []
+    for p in parts:
+        if p in ("市辖区", "县", "省直辖县级行政区划", "自治区直辖县级行政区划"):
+            continue
+        if cleaned and cleaned[-1] == p:
+            continue
+        cleaned.append(p)
+    joined = "".join(cleaned)
+    # Strip embedded 市辖区 or duplicated municipality prefix like 上海市上海市浦东新区
+    joined = joined.replace("市辖区", "")
+    for mun in _MUNICIPALITIES:
+        if joined.startswith(mun + mun):
+            joined = mun + joined[len(mun) * 2 :]
+    return joined or str(name or "").strip()
+
+
+def clean_policy_issuer(raw: Any) -> str:
+    """Mod 21: Official agency names joined by '、', without '等' or inline source tags."""
+    text = str(raw or "").strip()
+    if not text:
+        return "—"
+    # Remove trailing inline source tags like （来源：xxx网站）
+    text = re.sub(r"[（(]\s*来源[:：][^）)]*[）)]", "", text).strip()
+    # Replace comma / semicolon / space separators with '、'
+    parts = [p.strip() for p in re.split(r"[、,，;；]+", text) if p.strip()]
+    cleaned = [re.sub(r"等(?:[一二三四五六七八九十两多\d]+)?(?:部门|单位|机关|部委)?$", "", p).strip() for p in parts]
+    cleaned = [p for p in cleaned if p]
+    return "、".join(cleaned) if cleaned else "—"
+
+
+def format_policy_date(raw: Any) -> tuple[str, bool]:
+    """Mod 21: Normalize date to YYYY-MM-DD or YYYY-MM; returns (formatted, is_month_only)."""
+    text = str(raw or "").strip()
+    if not text:
+        return "—", False
+    m_full = re.search(r"(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})", text)
+    if m_full:
+        return f"{int(m_full.group(1)):04d}-{int(m_full.group(2)):02d}-{int(m_full.group(3)):02d}", False
+    m_ym = re.search(r"(\d{4})[-/.年](\d{1,2})", text)
+    if m_ym:
+        return f"{int(m_ym.group(1)):04d}-{int(m_ym.group(2)):02d}", True
+    return text[:10], False
+
+
+def select_core_segment_rows(
+    tree_root: dict[str, Any] | None,
+    *,
+    max_rows: int = 20,
+) -> list[dict[str, Any]]:
+    """G5 (upstream/midstream priority, ignoring weight): extract core segments (L2) and subnodes (L3).
+
+    Returns ordered rows (<= max_rows), guaranteeing >= 1 row per core segment,
+    with 'core_code', 'core_name', 'sub_code', 'sub_name', 'node_code' (effective code),
+    'l1_name', 'l1_order', 'local_count', 'rowspan' (first row of group >0, others 0),
+    'group_idx' (0-based core group index for left color bar).
+    """
+    if not isinstance(tree_root, dict):
+        return []
+    l1_list = [n for n in (tree_root.get("下级节点") or []) if isinstance(n, dict)]
+    if not l1_list:
+        return []
+
+    def _is_downstream(l1: dict[str, Any]) -> bool:
+        seg_ord = str(l1.get("链段序号") or "").strip()
+        if seg_ord:
+            return "下游" in seg_ord
+        nm = str(l1.get("节点名称") or "")
+        return any(kw in nm for kw in _DOWNSTREAM_L1_KEYWORDS)
+
+    def _l1_rank(l1: dict[str, Any], orig_idx: int) -> tuple[int, int]:
+        seg_ord = str(l1.get("链段序号") or "").strip()
+        if "上游" in seg_ord:
+            return (0, orig_idx)
+        if "中游" in seg_ord:
+            return (1, orig_idx)
+        return (2, orig_idx)
+
+    # Filter to upstream & midstream L1 segments; fallback to non-downstream or first 2 L1s
+    eligible_l1 = [
+        (idx, l1) for idx, l1 in enumerate(l1_list) if not _is_downstream(l1)
+    ]
+    if not eligible_l1:
+        eligible_l1 = list(enumerate(l1_list[:2]))
+    eligible_l1.sort(key=lambda pair: _l1_rank(pair[1], pair[0]))
+
+    # Collect core segments (L2 children of eligible L1) and their subnodes (L3 children)
+    groups: list[dict[str, Any]] = []
+    for _, l1 in eligible_l1:
+        l1_name = str(l1.get("节点名称") or "")
+        l1_ord = str(l1.get("链段序号") or "")
+        l2_kids = [n for n in (l1.get("下级节点") or []) if isinstance(n, dict)]
+        if not l2_kids:
+            # Degenerate L1 with no L2 children -> L1 itself becomes a core group
+            groups.append(
+                {
+                    "l1_name": l1_name,
+                    "l1_order": l1_ord,
+                    "core_code": str(l1.get("产业编码") or ""),
+                    "core_name": l1_name,
+                    "core_count": l1.get("企业数量"),
+                    "core_score": l1.get("综合评分"),
+                    "subnodes": [],
+                }
+            )
+            continue
+        for l2 in l2_kids:
+            l3_kids = [n for n in (l2.get("下级节点") or []) if isinstance(n, dict)]
+            # Sort subnodes within each core segment by local company count descending
+            l3_sorted = sorted(
+                l3_kids,
+                key=lambda x: int(x.get("企业数量") or 0),
+                reverse=True,
+            )
+            groups.append(
+                {
+                    "l1_name": l1_name,
+                    "l1_order": l1_ord,
+                    "core_code": str(l2.get("产业编码") or ""),
+                    "core_name": str(l2.get("节点名称") or ""),
+                    "core_count": l2.get("企业数量"),
+                    "core_score": l2.get("综合评分"),
+                    "subnodes": l3_sorted,
+                }
+            )
+
+    if not groups:
+        return []
+
+    # Cap total rows <= max_rows while ensuring >= 1 row per core segment (up to max_rows groups)
+    groups = groups[:max_rows]
+    # Allocate at least 1 slot per group, then distribute remaining slots in group order
+    alloc = [1] * len(groups)
+    remaining = max_rows - len(groups)
+    for idx, g in enumerate(groups):
+        if remaining <= 0:
+            break
+        want_extra = max(0, len(g["subnodes"]) - 1)
+        take = min(want_extra, remaining)
+        alloc[idx] += take
+        remaining -= take
+
+    rows: list[dict[str, Any]] = []
+    for g_idx, (g, cap) in enumerate(zip(groups, alloc)):
+        subs = g["subnodes"][:cap]
+        if not subs:
+            rows.append(
+                {
+                    "group_idx": g_idx,
+                    "rowspan": 1,
+                    "l1_name": g["l1_name"],
+                    "l1_order": g["l1_order"],
+                    "core_code": g["core_code"],
+                    "core_name": g["core_name"],
+                    "sub_code": None,
+                    "sub_name": "—",
+                    "node_code": g["core_code"],
+                    "local_count": g["core_count"],
+                    "score": g["core_score"],
+                }
+            )
+        else:
+            for s_idx, sub in enumerate(subs):
+                sub_code = str(sub.get("产业编码") or "")
+                rows.append(
+                    {
+                        "group_idx": g_idx,
+                        "rowspan": len(subs) if s_idx == 0 else 0,
+                        "l1_name": g["l1_name"],
+                        "l1_order": g["l1_order"],
+                        "core_code": g["core_code"],
+                        "core_name": g["core_name"],
+                        "sub_code": sub_code,
+                        "sub_name": str(sub.get("节点名称") or ""),
+                        "node_code": sub_code or g["core_code"],
+                        "local_count": sub.get("企业数量"),
+                        "score": sub.get("综合评分"),
+                    }
+                )
+    return rows
 
 
 def read_json(path: Path) -> Any:
@@ -249,8 +466,9 @@ def extract_policies(payload: dict[str, Any], *, filter_notices: bool = False) -
         if not isinstance(row, dict):
             raise ValueError("政策列表行需要对象")
         title = first(row, "政策标题", "标题")
-        pub_date = first(row, "发布时间", "发布日期")
-        issuer = first(row, "发布机构", "publishDept")
+        raw_date = first(row, "发布时间", "发布日期")
+        pub_date, date_month_only = format_policy_date(raw_date)
+        issuer = clean_policy_issuer(first(row, "发布机构", "publishDept"))
         ptype = first(row, "政策类型")
         if filter_notices:
             if ptype in _EXCLUDED_POLICY_TYPES:
@@ -267,6 +485,7 @@ def extract_policies(payload: dict[str, Any], *, filter_notices: bool = False) -
                 "policy_id": first(row, "政策编号", "政策ID", "policy_id", "id"),
                 "title": title,
                 "date": pub_date,
+                "date_month_only": date_month_only,
                 "issuer": issuer,
                 "url": first(row, "原文链接", "网址", "来源链接"),
                 "document_number": first(row, "文号", "决定文书号"),
@@ -357,6 +576,7 @@ def extract_portrait(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def extract_opinions(payload: dict[str, Any], *, company_name: str = "") -> list[dict[str, Any]]:
+    """Mod 22: Keep ONLY positive operating-related company events; strictly exclude stock/capital/litigation noise."""
     rows = payload.get("舆情列表") or (payload.get("数据") or {}).get("舆情列表") or []
     if not isinstance(rows, list):
         return []
@@ -365,21 +585,34 @@ def extract_opinions(payload: dict[str, Any], *, company_name: str = "") -> list
         if not isinstance(row, dict):
             continue
         emotion = str(first(row, "情感倾向", "情绪类型") or "")
-        importance = str(first(row, "情感重要度", "重要度") or "")
-        # Zip rule: negative all kept; positive requires >= 二星; neutral >= 二星
-        is_neg = "负" in emotion
-        is_high = importance in ("二星", "三星")
-        if not (is_neg or is_high):
+        event_type = str(first(row, "事件类型") or "")
+        title = str(first(row, "标题", "舆情标题") or "").strip()
+        summary = str(first(row, "摘要") or "").strip()
+        combined = f"{title} {summary}"
+        # Strict exclusion: negative sentiment, risk/capital event types, or excluded keywords
+        if "负" in emotion:
             continue
+        if any(bad_t in event_type for bad_t in ("违法违规", "预警", "资本运作")):
+            continue
+        if any(kw in combined for kw in _OPINION_EXCLUDE_KEYWORDS):
+            continue
+        # Must be positive sentiment OR explicitly match positive operating keywords
+        is_pos = "正" in emotion
+        prio_hits = sum(1 for kw in _OPINION_POSITIVE_PRIORITY_KEYWORDS if kw in combined)
+        if not is_pos and prio_hits == 0:
+            continue
+        raw_date = first(row, "发布时间", "发布日期") or ""
+        fmt_date, _ = format_policy_date(raw_date)
         kept.append(
             {
                 "company": company_name or first(payload, "企业名称") or "",
-                "title": first(row, "标题", "舆情标题") or "",
-                "summary": first(row, "摘要") or "",
-                "date": first(row, "发布时间", "发布日期") or "",
-                "event_type": first(row, "事件类型") or "",
+                "title": title,
+                "summary": summary,
+                "date": fmt_date if fmt_date != "—" else "",
+                "event_type": event_type,
                 "emotion": emotion,
-                "importance": importance,
+                "importance": str(first(row, "情感重要度", "重要度") or ""),
+                "priority_score": prio_hits,
                 "source": first(row, "来源") or "",
                 "url": first(row, "原文链接") or "",
             }
