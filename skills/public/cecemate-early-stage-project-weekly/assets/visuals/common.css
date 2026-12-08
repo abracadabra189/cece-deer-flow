@@ -293,9 +293,9 @@ h2.sec-title{
 .wk thead th{font-size:14px;line-height:22px;padding:0 12px;height:46px}
 .wk tbody td{font-size:14px;line-height:22px;padding:0 12px;height:79.14px}
 .wk tbody tr:nth-child(even) td{background:#fbfbfc}
-.insight-h{height:32px;padding:0 10px;gap:6px;background:linear-gradient(90deg,#f5f8fb,#fff)}
+.insight-h{min-height:32px;height:auto;padding:4px 10px;gap:6px;background:linear-gradient(90deg,#f5f8fb,#fff)}
 .insight-h .bn{font:900 italic 16px/24px Roboto,"PingFang SC",sans-serif;color:#002060}
-.insight-h h3{font-size:16px;line-height:24px;font-weight:600}
+.insight-h h3{font-size:16px;line-height:24px;font-weight:600;flex:1;min-width:0}
 .insight{padding-bottom:12px}
 .insight .kv{margin-top:12px}
 .insight-sec .insight:nth-of-type(1) .kv{height:160px}

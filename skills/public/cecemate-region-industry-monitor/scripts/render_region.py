@@ -404,11 +404,20 @@ def _check_compliance(
     return violations
 
 
+def _strip_md(text: str) -> str:
+    """Strip inline Markdown markers (**, __, `, leading # headings) so raw syntax never leaks into HTML."""
+    s = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
+    s = re.sub(r"__(.+?)__", r"\1", s)
+    s = re.sub(r"`([^`]+)`", r"\1", s)
+    s = re.sub(r"^\s*#{1,6}\s+", "", s)
+    return s.replace("**", "").strip(" \u3000")
+
+
 def _pick_ed(editorial: dict[str, Any], *keys: str, default: str = "") -> str:
     for k in keys:
         val = editorial.get(k)
         if isinstance(val, str) and val.strip():
-            return val.strip()
+            return _strip_md(val)
     return default
 
 
@@ -590,10 +599,13 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
             cnt = int(r.get("count") or 0)
             bar_w = max(2.0, min(100.0, cnt / max_rcnt * 100.0)) if cnt > 0 and not r.get("is_other") else 0.0
             sg = "—" if r.get("is_other") else _fmt_score_grade(r.get("score"), r.get("grade"))
+            bar_span = (
+                f'<span class="mb-tr"><i style="width:{bar_w:.1f}%"></i></span>'
+                if not r.get("is_other")
+                else ""
+            )
             ratio_cell = (
-                f'<div class="mini-bar">'
-                f'{(f"<span class=\'mb-tr\'><i style=\'width:{bar_w:.1f}%\'></i></span>") if not r.get("is_other") else ""}'
-                f'<span>{_fmt_pct(r.get("ratio_pct"))}</span></div>'
+                f'<div class="mini-bar">{bar_span}<span>{_fmt_pct(r.get("ratio_pct"))}</span></div>'
             )
             r_rows_html.append(
                 f'<tr class="{"grp" if r.get("is_other") else ""}">'
@@ -686,9 +698,9 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
         if nat_pols:
             p_rows.append('<tr class="grp"><td colspan="5">国家层面</td></tr>')
             for p in nat_pols:
-                core = p.get("core_summary") or f"{p.get('issuer') or ''}印发《{p.get('title') or ''}》，明确产业发展支持方向。"
+                core = _strip_md(str(p.get("core_summary") or "")) or f"{p.get('issuer') or ''}印发《{p.get('title') or ''}》，明确产业发展支持方向。"
                 p_rows.append(
-                    f'<tr><td class="n">{idx}</td><td>{_esc(p.get("title"))}</td>'
+                    f'<tr><td class="n">{idx}</td><td>{_esc(_strip_md(str(p.get("title") or "")))}</td>'
                     f'<td class="nw">{_esc(p.get("date") or "—")}</td>'
                     f'<td>{_esc(p.get("issuer") or "—")}</td>'
                     f'<td>{_esc(core)}</td></tr>'
@@ -697,9 +709,9 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
         if loc_pols:
             p_rows.append('<tr class="grp"><td colspan="5">地方层面</td></tr>')
             for p in loc_pols:
-                core = p.get("core_summary") or f"{p.get('issuer') or ''}印发《{p.get('title') or ''}》，推进本地产业链协同发展。"
+                core = _strip_md(str(p.get("core_summary") or "")) or f"{p.get('issuer') or ''}印发《{p.get('title') or ''}》，推进本地产业链协同发展。"
                 p_rows.append(
-                    f'<tr><td class="n">{idx}</td><td>{_esc(p.get("title"))}</td>'
+                    f'<tr><td class="n">{idx}</td><td>{_esc(_strip_md(str(p.get("title") or "")))}</td>'
                     f'<td class="nw">{_esc(p.get("date") or "—")}</td>'
                     f'<td>{_esc(p.get("issuer") or "—")}</td>'
                     f'<td>{_esc(core)}</td></tr>'
@@ -1150,8 +1162,8 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
         _, ft_op = figs.next(f"{region_name}{industry_name}重点企业近一年动态清单")
         op_rows = "".join(
             f'<tr><td class="n">{i}</td><td class="nw">{_esc(o.get("date") or "—")}</td>'
-            f"<td>{_esc(o.get('title'))}</td>"
-            f'<td>{_esc(o.get("core_summary") or o.get("summary") or "")}'
+            f"<td>{_esc(_strip_md(str(o.get('title') or '')))}</td>"
+            f'<td>{_esc(_strip_md(str(o.get("core_summary") or o.get("summary") or "")))}'
             f'{("（" + _esc(o.get("source")) + "）") if o.get("source") and o.get("source") not in str(o.get("core_summary") or "") else ""}</td></tr>'
             for i, o in enumerate(sel_ops, 1)
         )

@@ -380,7 +380,7 @@ sandbox:
   prewarm: true
   prewarm_max_concurrent: 1
   container_prefix: cece-harness-sandbox
-  replicas: 8
+  replicas: 12
   idle_timeout: 600
   ownership:
     type: redis

@@ -41,7 +41,7 @@ description: 当用户要求早期科技项目投资周报、天使轮周报、�
    - `node_choices`：仅复核 `node_review` 歧义事件（无歧义留 `{}`）；
    - `projects[i]`：填 `facts`（投资理由·已知事实）、`observation`（投资理由·边界观察，不做投资建议或评级）、`peer_comparisons`（为程序锁定的同业补写差异点，缺口填 `peer_gap`），以及可选的 `team_note`；
    - `signals`：赛道信号综述与补充信号（推荐 `{"title", "industries", "summary"}` 以渲染产业胶囊）；
-   - `insights`：3–5 条「现象 → 解读 → 线索」（用 `{{metric:disclosed}}`、`{{metric:after_top1}}`、`{{metric:after_top3}}`、`{{metric:period}}`、`{{metric:coverage}}`、`{{metric:nodes}}` 引用统计值）；
+   - `insights`：3–5 条，每条格式为「`10-18字短判断标题（最多22字、不含句号）` 现象：… 解读：… 线索：…」（用 `{{metric:disclosed}}`、`{{metric:after_top1}}`、`{{metric:after_top3}}`、`{{metric:period}}`、`{{metric:coverage}}`、`{{metric:nodes}}` 引用统计值）；
    - `checks`：按洞察编号对应的「已核查说明」。
    - 正文禁止出现「建议关注/回避」、工具/接口/文件名、版块序号、版式说明、「0 元」及「行业」误用。
 3. **执行固定渲染命令**（替换本次回执中的路径与任务标识，标准报告追加 `--editorial <文案路径>`）：
