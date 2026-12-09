@@ -9,6 +9,7 @@ from typing import Any
 
 from report_data import (
     QUALIFICATION_ORDER,
+    extract_investors,
     format_region_fullname,
     select_core_segment_rows,
     write_json,
@@ -379,7 +380,9 @@ def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, An
     fin_listed = bundle.get("listed_financial") or {}
     fin_overview = bundle.get("financing_overview") or {}
     fin_trend = bundle.get("financing_trend") or {}
+    fin_events = bundle.get("financing_events") or []
     investors = bundle.get("investors") or {}
+    active_investors = bundle.get("active_investors") or extract_investors(investors)
 
     # Policies (Mod 21) & Companies & Opinions (Mod 22)
     policies = bundle.get("policies") or []
@@ -451,7 +454,9 @@ def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, An
         "listed_financial_note": fin_listed.get("口径说明"),
         "financing_overview": fin_overview,
         "financing_trend": fin_trend,
+        "financing_events": fin_events[:10],
         "investors": investors,
+        "active_investors": active_investors[:10],
     }
     ch04 = {
         "contrast_type": region_contrast.get("对比层级"),
@@ -499,7 +504,9 @@ def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, An
     write_json(chart_dir / "financing.json", {
         "overview": fin_overview,
         "trend": fin_trend,
+        "events": fin_events[:10],
         "investors": investors,
+        "active_investors": active_investors[:10],
     })
     write_json(chart_dir / "benchmark.json", {
         "contrast_type": ch04["contrast_type"],
@@ -633,9 +640,23 @@ def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, An
                     {"year": y.get("年份"), "events": y.get("事件数"), "amt_wan": y.get("金额")}
                     for y in (fin_trend.get("历年趋势") or [])[-5:]
                 ],
+                "recent_events": [
+                    {
+                        "company": str(e.get("company") or "")[:24],
+                        "round": e.get("round"),
+                        "date": e.get("date"),
+                        "amt_wan": e.get("amount_wan"),
+                    }
+                    for e in fin_events[:4]
+                ],
                 "top_investors": [
-                    {"name": x.get("投资方名称"), "amt": x.get("投资金额"), "events": x.get("事件数")}
-                    for x in (investors.get("投资方") or [])[:5]
+                    {
+                        "name": x.get("name"),
+                        "type": x.get("type"),
+                        "latest_date": x.get("latest_date"),
+                        "events": x.get("event_count"),
+                    }
+                    for x in active_investors[:5]
                 ],
             },
         },
@@ -720,7 +741,7 @@ def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, An
         "ch4_score_post_six_dims": "（位于图表16下方，严格控制在3句以内：写出最高分维度及全国位次、其余重点维度位次与本地区综合分的差异；维度用全称：产业规模/优质企业/创新能力/融资能力/产业效益/成长能力；不下负面判断）",
         "ch4_metric_lead": "（位于重点指标对标表上方，2-3句：突出本地区在对标五地中的优势指标与规模特征，地区用三级全称；禁用错位/量质错位/短板）",
         "ch4_node_lead": "（位于重点环节对标表上方，2-3句：先点出本地区领先的2-3个核心环节，再客观陈述1个追赶空间较大的环节数据，不下薄弱类判断）",
-        "ch5_company_news_narrative": "（100-180字，给出本期本地企业经营扩张方向判断，如扩产、新品、订单、合作等，不写股价与资本运作，正向克制收尾）",
+        "ch5_company_news_narrative": "（100-180字，给出近一年本地企业经营扩张方向判断，如扩产、新品、订单、合作等，不写股价与资本运作，正向克制收尾）",
         "ch5_selected_opinions": [
             {
                 "company": o.get("company"),

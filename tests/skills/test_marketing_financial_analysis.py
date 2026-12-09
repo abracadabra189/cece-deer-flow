@@ -339,3 +339,96 @@ def test_allow_unverified_still_queries_mcp_and_empty_workbook_renders(tmp_path:
     assert out_html.exists()
     assert out_xlsx.exists()
 
+
+def test_bank_institution_rules_direct_decision_and_credit_code_passthrough(tmp_path: Path) -> None:
+    import openpyxl
+
+    resps = _sample_mcp_responses("示例商业银行股份有限公司")
+    resps["get_enterprise_basic"]["数据"]["行业代码中文"] = "货币金融服务"
+    resps["get_enterprise_finance_report"]["数据"]["财务指标"] = [
+        {"指标名称": "营业收入", "单位": "亿元", "数据": [{"报告年度": "2024", "值": 150.0}]},
+        {"指标名称": "净利润", "单位": "亿元", "数据": [{"报告年度": "2024", "值": 52.0}]},
+        {"指标名称": "总资产", "单位": "亿元", "数据": [{"报告年度": "2024", "值": 9000.0}]},
+        {"指标名称": "净资产", "单位": "亿元", "数据": [{"报告年度": "2024", "值": 580.0}]},
+        {"指标名称": "总负债", "单位": "亿元", "数据": [{"报告年度": "2024", "值": 8420.0}]},
+        {"指标名称": "资产负债率", "单位": "%", "数据": [{"报告年度": "2024", "值": 93.56}]},
+        {"指标名称": "流动比率", "单位": "倍", "数据": [{"报告年度": "2024", "值": 0.0}]},
+        {"指标名称": "速动比率", "单位": "倍", "数据": [{"报告年度": "2024", "值": 0.0}]},
+    ]
+    resps["get_enterprise_finance_report"]["数据"]["主营构成-当年"] = [
+        {"项目名称": "公司银行业务", "主营收入": "95.0亿元", "收入占比": "63.3%"},
+        {"项目名称": "零售银行业务", "主营收入": "42.0亿元", "收入占比": "28.0%"},
+    ]
+
+    work_dir = tmp_path / "work_bank"
+    work_dir.mkdir()
+    disp = FakeDispatcher(resps)
+    marketing_collection.run_collection(
+        work_dir=work_dir,
+        params={"company_name": "示例商业银行股份有限公司", "credit_code": "91500000202869177Y"},
+        check_cancel=lambda: None,
+        dispatcher=disp,
+    )
+
+    # 1. Verify credit_code passthrough on supported tools
+    basic_calls = [args for alias, args in disp.calls if alias == "get_enterprise_basic"]
+    assert basic_calls and basic_calls[0].get("credit_code") == "91500000202869177Y"
+
+    # 2. Verify financial institution avoids industrial high-leverage red alert and 0.00x current ratio
+    base_fields = json.loads((work_dir / "base_fields.json").read_text(encoding="utf-8"))
+    risk_ids = [r["id"] for r in base_fields["risks"]]
+    assert "debt-bank-regulatory-pending" in risk_ids
+    assert "debt-high-leverage-pressure" not in risk_ids
+    short_rows = base_fields["financialAnalysis"][0]["sections"][0]["rows"]
+    assert short_rows[0]["valueType"] == "text" and "不适用" in short_rows[0]["text"]
+
+    # 3. Verify main_business_breakdown and override_schema present in editorial_input
+    ed_in = json.loads((work_dir / "editorial_input.json").read_text(encoding="utf-8"))
+    assert ed_in["company"]["is_financial_institution"] is True
+    assert len(ed_in["main_business_breakdown"]) == 2
+    assert "risk_overrides" in ed_in["override_schema"]
+
+    # 4. Verify direct decisionReason.decision works for rating B without broken concatenation
+    ed_tpl = json.loads((work_dir / "editorial.template.json").read_text(encoding="utf-8"))
+    ed_tpl["rating"] = "B"
+    ed_tpl["decisionReason"] = {"decision": "主体为上市城商行，先补资本充足率与不良率监管指标再推进同业合作。"}
+    ed_path = tmp_path / "editorial_bank.json"
+    ed_path.write_text(json.dumps(ed_tpl, ensure_ascii=False), encoding="utf-8")
+
+    out_html = tmp_path / "out_bank" / "示例商业银行股份有限公司信贷财务分析报告.html"
+    out_xlsx = tmp_path / "out_bank" / "示例商业银行股份有限公司财务指标附件.xlsx"
+    receipt = render_marketing.render_all(
+        data_dir=work_dir, output_html=out_html, output_xlsx=out_xlsx, editorial_path=ed_path
+    )
+    assert receipt["status"] == "ready", receipt["checks"]["errors"]
+    html_text = out_html.read_text(encoding="utf-8")
+    assert "主体为上市城商行，先补资本充足率与不良率监管指标再推进同业合作。" in html_text
+    assert "因已识别" not in html_text
+
+    # 5. Verify Excel 原始三表 original_value & original_unit are populated (not None)
+    wb = openpyxl.load_workbook(out_xlsx, data_only=True)
+    ws_raw = wb["原始三表"]
+    assert ws_raw.cell(2, 6).value is not None  # 原始值
+    assert ws_raw.cell(2, 7).value == "亿元"     # 原始单位
+
+
+def test_multi_section_csv_with_cumulative_headers() -> None:
+    matrix = [
+        ["资产负债表（单位：万元）", "", ""],
+        ["科目", "2024年报", "2025H1累计"],
+        ["总资产", "100000", "112000"],
+        ["负债合计", "60000", "65000"],
+        ["利润表（单位：亿元）", "", ""],
+        ["科目", "2024年报", "2025Q1-3累计"],
+        ["营业收入", "12.5", "9.8"],
+        ["净利润", "1.4", "1.1"],
+    ]
+    recs = marketing_collection._extract_rows_from_matrix(matrix, "multi.xlsx", "合并三表")
+    by_key = {(r["field"], r["period"]): r for r in recs}
+    assert by_key[("total_assets", "2024-12-31")]["unit"] == "万元"
+    assert by_key[("total_assets", "2025-06-30")]["original_value"] == 112000.0
+    assert by_key[("revenue", "2024")]["unit"] == "亿元"
+    assert by_key[("revenue", "2025Q1-Q3")]["period_type"] == "cumulative"
+    assert by_key[("net_profit", "2025Q1-Q3")]["document_id"].startswith("doc-")
+
+

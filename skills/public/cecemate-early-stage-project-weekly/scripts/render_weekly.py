@@ -117,12 +117,14 @@ def event_tables(events: list[dict], verified_controllers: dict[str, str]) -> st
                 )
             )
         groups.append(
-            f'<div class="group"><span class="g-ic" aria-hidden="true"></span><b>{h(chain)}</b></div>'
+            '<div class="industry-group">'
+            f'<h3 class="group"><span class="g-ic" aria-hidden="true"></span>{h(chain)}</h3>'
             + table(
                 "wk",
                 ["序号", "项目", "轮次", "金额", "产业节点", "实控人", "投资机构", "地区"],
                 rows,
             )
+            + "</div>"
         )
     return "".join(groups)
 
@@ -522,7 +524,16 @@ def render_page(report_data_path: Path, output: Path, editorial: Path | None):
         pending_text = f"待核节点 {len(pending)} 起，其中已披露合计 {amount(pending_sum)}"
     else:
         pending_text = f"待核节点 {len(pending)} 起（均未披露金额）"
-    nodes_html += paragraphs([f"{rest_text}；{pending_text}。"])
+    nodes_html += (
+        '<aside class="ranking-note"><h3><span class="ranking-note-icon" aria-hidden="true"></span>数据说明</h3>'
+        + paragraphs(
+            [
+                f"本期 {s['event_count']} 起融资事件覆盖 {len(chains)} 个产业，"
+                f"其中 {s['undisclosed_count']} 起未披露金额。{rest_text}；{pending_text}。"
+            ]
+        )
+        + "</aside>"
+    )
 
     region_scope_label = (
         "、".join(scope["regions"])

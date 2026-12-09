@@ -15,6 +15,8 @@ from report_data import (
     RECORDS,
     extract,
     extract_companies,
+    extract_financing_events,
+    extract_investors,
     extract_opinions,
     extract_policies,
     extract_portrait,
@@ -452,7 +454,7 @@ def resolve_scope(dispatcher: Any, params: dict[str, Any]) -> dict[str, Any]:
             raise NeedsClarification(
                 {
                     "field": "industry",
-                    "message": f"产业「{industry_kw}」未唯一命中新华特色产业链根节点，请从候选中选择目标产业口径：",
+                    "message": f"产业「{industry_kw}」未唯一命中行业洞察新华产业链根节点，请从候选中选择目标产业口径：",
                     "candidates": ind["candidates"],
                 }
             )
@@ -638,14 +640,32 @@ def run_collection(
             },
             "financing",
         )
-        stage1_tasks["investors"] = (
-            "get_industry_investors",
+        stage1_tasks["fin_events_vc"] = (
+            "get_industry_financing_events",
             {
                 "industry_codes": [ic],
                 "industry_type": it,
                 "region_code": rc,
-                "date_range": {"start_date": one_year_ago, "end_date": scope["as_of"]},
-                "page_size": 20,
+                "financing_type": "创投融资",
+                "date_range": {"start_date": f"{cur_year}-01-01", "end_date": scope["as_of"]},
+                "sort_by": "融资日期",
+                "sort_desc": True,
+                "page": 1,
+                "page_size": 10,
+            },
+            "financing",
+        )
+        stage1_tasks["investors"] = (
+            "get_industry_investors",
+            {
+                "industry_code": ic,
+                "industry_type": it,
+                # Mod 16: National scope (no region_code), sorted by 2026 event count descending
+                "date_range": {"start_date": f"{cur_year}-01-01", "end_date": scope["as_of"]},
+                "sort_by": "投资事件数",
+                "sort_order": "降序",
+                "page": 1,
+                "page_size": 10,
             },
             "financing",
         )
@@ -677,7 +697,7 @@ def run_collection(
                 "region_codes": [rc],
                 "industry_codes": [ic],
                 "industry_type": it,
-                "sort_by": "综合评分",
+                "sort_by": "匹配度",
                 "sort_order": "降序",
                 "page": 1,
                 "page_size": 20,
@@ -923,15 +943,58 @@ def run_collection(
             if loc_added >= 5:
                 break
 
-    # Stage 9: Companies & Opinions (Mod 22: positive operating-related events only)
+    # Stage 9: Companies & Opinions (Mod 11 & Mod 22: industry relevance sort; positive operating events only)
     companies_extracted = (
         extract_companies(data_of("companies"))
         if data_of("companies").get("列表")
         else {"total": None, "companies": []}
     )
     companies = companies_extracted.get("companies") or []
-    has_vscore = any(c.get("value_score") is not None for c in companies)
-    sort_note = "按平台综合评分降序" if has_vscore else "按注册资本降序，不代表产业地位排名"
+    sort_note = "按产业相关度（匹配度）降序"
+
+    # Mod 15: Financing events (recent 10; VC first, supplement with other non-empty types if < 10)
+    financing_events: list[dict[str, Any]] = []
+    if params.get("mode", "full") != "quick":
+        raw_events = extract_financing_events(data_of("fin_events_vc"), financing_type="创投融资")
+        if len(raw_events) < 10:
+            extra_types = [
+                str(x.get("融资类型") or "").strip()
+                for x in (data_of("fin_overview").get("融资类型分布") or [])
+                if isinstance(x, dict)
+                and str(x.get("融资类型") or "").strip()
+                and str(x.get("融资类型") or "").strip() != "创投融资"
+                and int(x.get("事件数") or 0) > 0
+            ][:2]
+            for ftype in extra_types:
+                resp_ex, _ = runner.call(
+                    "get_industry_financing_events",
+                    {
+                        "industry_codes": [ic],
+                        "industry_type": it,
+                        "region_code": rc,
+                        "financing_type": ftype,
+                        "date_range": {"start_date": f"{cur_year}-01-01", "end_date": scope["as_of"]},
+                        "sort_by": "融资日期",
+                        "sort_desc": True,
+                        "page": 1,
+                        "page_size": 10,
+                    },
+                    module="financing",
+                )
+                ex_data = (resp_ex or {}).get("数据") if isinstance(resp_ex, dict) else {}
+                if isinstance(ex_data, dict):
+                    raw_events.extend(extract_financing_events(ex_data, financing_type=ftype))
+        raw_events.sort(
+            key=lambda e: (
+                str(e.get("date") or ""),
+                float(e["amount_wan"]) if isinstance(e.get("amount_wan"), (int, float)) else -1.0,
+            ),
+            reverse=True,
+        )
+        financing_events = raw_events[:10]
+
+    # Mod 16: Active investors (national scope, 2026 event count desc, top 10)
+    active_investors = extract_investors(data_of("investors"))
 
     opinions: list[dict[str, Any]] = []
     if companies and params.get("mode", "full") != "quick":
@@ -983,7 +1046,9 @@ def run_collection(
         "benchmark_peers": benchmark_peers,
         "financing_overview": data_of("fin_overview"),
         "financing_trend": data_of("fin_trend"),
+        "financing_events": financing_events,
         "investors": data_of("investors"),
+        "active_investors": active_investors,
         "policies": policies[:10],
         "companies": companies[:20],
         "companies_meta": {"total": companies_extracted.get("total")},

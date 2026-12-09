@@ -27,7 +27,7 @@ metadata:
 
 ### 第一轮：识别企业主体并提交后台取数任务
 
-1. 从用户消息中提取目标企业名称，以及用户上传的财务报表文件路径（`uploaded_files`，如有）或直接粘贴的报表文本（`pasted_financials`，如有）。
+1. 从用户消息中提取目标企业名称，以及用户消息中**明确附带**的财务报表文件路径（`uploaded_files`，如有）或直接粘贴的报表文本（`pasted_financials`，如有）。若用户消息未附带上传文件路径，**禁止**调用 `read_file` 探测 `/mnt/user-data/uploads` 或猜测 `art_*` 句柄。
 2. 如企业名称为简称、存在歧义或尚未取得信用代码，先调用 `marketing_resolve_scope(company_name=...)`：
    - `status == "unique"`：获得唯一规范企业全称与统一社会信用代码，立即进入第 3 步。
    - `status == "ambiguous"`：调用 `ask_clarification(clarification_type="approach_choice", options=...)` 展示返回的候选列表供用户**一键点选**（首项为推荐主匹配，确认后直接带入该候选的 `company_name` 与 `credit_code` 提交，严禁让用户手输全称或统一社会信用代码）。
@@ -44,14 +44,15 @@ metadata:
 
 收到 `marketing-financial-collection` 完成通知后，通知中会给出已发布的只读数据目录 `workspace_directory`（如 `/mnt/user-data/workspace/marketing-<id>`）。严格按以下 4 步完成：
 
-1. **只读两份精简输入**：调用 `read_file` 读取 `{workspace_directory}/editorial_input.json`（≤16KB，含核心财务序列、跨源冲突、供应链、风险、基线判断）和 `{workspace_directory}/editorial.template.json`。
-   - **禁止**读取 `base_fields.json`、`metrics.json`、`normalized.json`、`取数记录.json` 或 `references/*.md`。
+1. **只读两份精简输入**：调用 `read_file` 读取 `{workspace_directory}/editorial_input.json`（≤16KB，含核心财务序列、主营构成、跨源冲突、供应链、风险、基线判断与 `override_schema` 字段说明）和 `{workspace_directory}/editorial.template.json`。
+   - **禁止**读取 `base_fields.json`、`metrics.json`、`normalized.json`、`取数记录.json`、`references/*.md`，也**禁止**用 `bash`（`ls`/`grep`/`sed`）查看技能脚本源码。
 2. **撰写 `editorial.json`**：调用 `write_file` 将审校后的业务判断写入 `/mnt/user-data/workspace/editorial.json`（保持 `editorial.template.json` 的结构）。写作硬性要求：
+   - **一句话结论**：`decisionReason` 优先填写完整通顺的 `{"decision": "..."}`（≤80字，直接说明核心依据、关键缺口与推进建议），避免在 `riskA/judgment/missingMaterial` 槽位里塞入长段落导致拼句断句错乱。
    - **纯中文直述**：禁止在 JSON 文本值中使用 `**`、`__`、`` ` ``、`# ` 等 Markdown 标记。
    - **评级上限**：当 `company.data_mode` 为 `public_only` 或 `limited_no_financials` 时（未取得企业完整三表），`rating` **严禁评为 `A`**（`public_only` 最高评 `B`，`limited_no_financials` 须评 `D`）。
    - **合规边界**：严禁出现“批复额度”“授信承诺”“给予授信”“批准贷款”“定价为”“利率为”等越权表述；缺失项明确写“无法判断”或“待核实”，不编造数据、不补零。
    - **首访问题数量**：`questions` 必须保持 `破冰` 3 条、`深入` 4 条、`验证` 3 条，且每条聚焦本户真实财务/业务特征。
-   - 如对某条八维风险或三链造假扫描有更精准的本户判断，可在 `risk_overrides` / `fraud_overrides` 中按 ID 覆写对应字段（`status == "unknown"` 的造假扫描结论中必须包含“无法判断”）。
+   - 如对某条八维风险或三链造假扫描有更精准的本户判断，直接参照 `editorial_input.json` 中的 `override_schema` 在 `risk_overrides` / `fraud_overrides` 中按 ID 覆写对应字段（`status == "unknown"` 的造假扫描结论中必须包含“无法判断”）。
 3. **一键渲染 HTML + Excel 并通过门禁**：调用 `bash` 运行单命令渲染器（假设企业全称为 `{企业全称}`）：
    ```bash
    python3 /mnt/skills/public/cecemate-marketing-financial-analysis/scripts/render_marketing.py \

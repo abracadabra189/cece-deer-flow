@@ -543,12 +543,52 @@ def _build_statement_tables(normalized: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _is_financial_institution(company_name: str, basic: dict[str, Any] | None) -> bool:
+    """Detect commercial banks / insurers / securities / trusts where industrial leverage & current ratio do not apply."""
+    ind = ""
+    if isinstance(basic, dict):
+        ind = str(basic.get("行业代码中文") or basic.get("所属行业") or basic.get("行业") or "")
+    blob = f"{company_name} {ind}"
+    return any(
+        kw in blob
+        for kw in ("商业银行", "农村商业银行", "银行股份", "证券股份", "保险股份", "信托", "金融租赁", "消费金融", "货币金融服务", "资本市场服务", "保险业")
+    ) or (company_name.endswith("银行") or "银行有限公司" in company_name)
+
+
+def _extract_main_business_breakdown(finance_report: dict[str, Any]) -> list[dict[str, Any]]:
+    """Extract top-5 current-year main business segments from get_enterprise_finance_report."""
+    raw = finance_report.get("主营构成-当年") or finance_report.get("主营构成")
+    if isinstance(raw, dict):
+        items = raw.get("按产品") or raw.get("按行业") or raw.get("明细") or []
+    elif isinstance(raw, list):
+        items = raw
+    else:
+        items = []
+    out: list[dict[str, Any]] = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        compact = {
+            k: v
+            for k, v in it.items()
+            if k in ("分类", "主营构成", "项目名称", "产品名称", "行业名称", "主营收入", "营业收入", "收入占比", "主营利润", "毛利率", "报告期")
+            and v not in (None, "")
+        }
+        if compact:
+            out.append(compact)
+        if len(out) >= 5:
+            break
+    return out
+
+
 def _build_financial_analysis(
     normalized: dict[str, Any],
     metrics: dict[str, Any],
     public_ratios: dict[str, dict[str, float]],
     data_mode: str,
     source_desc: str,
+    *,
+    is_fin_inst: bool = False,
 ) -> list[dict[str, Any]]:
     """Build strict 4-dimension financialAnalysis array matching render_marketing_template.py."""
     cr = _collect_metric_series(metrics, "current_ratio")
@@ -574,6 +614,9 @@ def _build_financial_analysis(
         cr = {p: v["流动比率"] for p, v in sorted(public_ratios.items()) if "流动比率" in v}
     if not qr:
         qr = {p: v["速动比率"] for p, v in sorted(public_ratios.items()) if "速动比率" in v}
+    if is_fin_inst:
+        cr = {p: val for p, val in cr.items() if val > 0}
+        qr = {p: val for p, val in qr.items() if val > 0}
     if not dar:
         dar = {p: v["资产负债率"] for p, v in sorted(public_ratios.items()) if "资产负债率" in v}
     if not rev:
@@ -613,8 +656,16 @@ def _build_financial_analysis(
                 "name": "短期偿债指标",
                 "periodType": "instant",
                 "valueType": "text",
-                "text": "缺失（原表未提供流动资产、流动负债及货币资金明细）",
-                "note": "需补充完整资产负债表及货币资金受限明细后方可评估短期周转安全垫。",
+                "text": (
+                    "不适用（金融企业无一般工商企业流动／速动比率口径，需核查流动性覆盖率 LCR 与净稳定资金比例 NSFR）"
+                    if is_fin_inst
+                    else "缺失（原表未提供流动资产、流动负债及货币资金明细）"
+                ),
+                "note": (
+                    "商业银行等金融机构资产负债结构以存贷款及同业往来为主，短期流动性应以监管 LCR/NSFR 与同业负债占比评估。"
+                    if is_fin_inst
+                    else "需补充完整资产负债表及货币资金受限明细后方可评估短期周转安全垫。"
+                ),
             }
         )
 
@@ -674,25 +725,38 @@ def _build_financial_analysis(
     # Solvency judgment
     latest_dar = list(dar.values())[-1] if dar else None
     latest_cr = list(cr.values())[-1] if cr else None
-    short_judge = (
-        f"最新一期流动比率 {latest_cr:.2f} 倍"
-        + ("，短期流动性覆盖偏紧，需优先核实受限资金与到期债务衔接。" if latest_cr < 1.2 else "，表观流动性尚可，仍需核实受限资金与应收变现质量。")
-        if latest_cr is not None
-        else "缺少流动资产与短期有息债务明细，短期偿债安全垫暂无法判断。"
-    )
-    long_judge = (
-        f"最新一期资产负债率 {latest_dar * 100:.2f}%"
-        + ("，杠杆偏高，需穿透有息债务期限与表外担保。" if latest_dar >= 0.7 else "，整体杠杆处于可观察区间，需核实有息负债占比与表外义务。")
-        if latest_dar is not None
-        else "缺少资产负债率与长期债务明细，长期偿债结构暂无法判断。"
-    )
-    solvency_judge = (
-        f"最新资产负债率 {latest_dar * 100:.2f}%"
-        + (f"、流动比率 {latest_cr:.2f} 倍" if latest_cr is not None else "")
-        + "；公开或简表口径未穿透有息债务到期分布与表外担保，首访须补齐融资明细与征信。"
-        if latest_dar is not None
-        else "现有资料未提供完整资产负债表，偿债能力暂无法形成完整判断，须先补三表与融资明细。"
-    )
+    if is_fin_inst:
+        short_judge = "金融企业不适用一般工商企业流动／速动比率口径，短期流动性须核查流动性覆盖率（LCR）、净稳定资金比例（NSFR）及同业负债占比。"
+        long_judge = (
+            f"最新一期资产负债率 {latest_dar * 100:.2f}%，系金融机构以吸收存款与同业负债为主的正常经营属性；长期偿付能力须核查核心一级资本充足率、资本充足率及拨备覆盖率。"
+            if latest_dar is not None
+            else "缺少金融监管资本充足率与拨备指标，长期偿付能力暂无法判断。"
+        )
+        solvency_judge = (
+            f"该主体为金融机构，最新资产负债率 {latest_dar * 100:.2f}% 属高杠杆经营常态，不适用工业企业流动比率及 70% 杠杆警戒线；须补充审计报告核查资本充足率、不良率、拨备覆盖率与流动性覆盖率。"
+            if latest_dar is not None
+            else "现有资料缺少金融监管核心指标（资本充足率、不良率、拨备覆盖率、LCR），偿债能力暂无法判断。"
+        )
+    else:
+        short_judge = (
+            f"最新一期流动比率 {latest_cr:.2f} 倍"
+            + ("，短期流动性覆盖偏紧，需优先核实受限资金与到期债务衔接。" if latest_cr < 1.2 else "，表观流动性尚可，仍需核实受限资金与应收变现质量。")
+            if latest_cr is not None
+            else "缺少流动资产与短期有息债务明细，短期偿债安全垫暂无法判断。"
+        )
+        long_judge = (
+            f"最新一期资产负债率 {latest_dar * 100:.2f}%"
+            + ("，杠杆偏高，需穿透有息债务期限与表外担保。" if latest_dar >= 0.7 else "，整体杠杆处于可观察区间，需核实有息负债占比与表外义务。")
+            if latest_dar is not None
+            else "缺少资产负债率与长期债务明细，长期偿债结构暂无法判断。"
+        )
+        solvency_judge = (
+            f"最新资产负债率 {latest_dar * 100:.2f}%"
+            + (f"、流动比率 {latest_cr:.2f} 倍" if latest_cr is not None else "")
+            + "；公开或简表口径未穿透有息债务到期分布与表外担保，首访须补齐融资明细与征信。"
+            if latest_dar is not None
+            else "现有资料未提供完整资产负债表，偿债能力暂无法形成完整判断，须先补三表与融资明细。"
+        )
 
     # Profitability
     profit_rows: list[dict[str, Any]] = []
@@ -1008,7 +1072,27 @@ def _build_eight_dim_risks(
     latest_dar = list(dar.values())[-1] if dar else None
     latest_cr = list(cr.values())[-1] if cr else None
     cl_rows = cl_data.get("列表") or cl_data.get("授信记录") or cl_data.get("records") or []
-    if latest_dar is not None and (latest_dar >= 0.70 or (latest_cr is not None and latest_cr < 1.2)):
+    is_fin_inst = _is_financial_institution(scope["company_name"], bundle.get("basic"))
+    if is_fin_inst:
+        risks.append(
+            {
+                "id": "debt-bank-regulatory-pending",
+                "dimension": "debt",
+                "kind": "pending",
+                "level": "gray",
+                "conclusionStatus": "unknown",
+                "title": "金融监管核心指标（资本充足率／不良率／LCR）待核",
+                "conclusion": "金融企业资产负债率偏高属存贷款经营属性，不适用一般工商杠杆警戒线；但公开摘要缺失资本充足率、不良贷款率、拨备覆盖率及流动性覆盖率，真实偿付缓冲暂无法判断。",
+                "marketingImpact": "同业或机构合作沟通须先核实最新监管评级与资本充足水平，不以工业杠杆指标替代。",
+                "changeCondition": "补充最新年度及季末审计报告中关于资本充足率、资产质量五级分类及流动性监管指标披露。",
+                "missing": "资本充足率、核心一级资本充足率、不良贷款率、拨备覆盖率及流动性覆盖率（LCR）",
+                "blockedJudgment": "金融机构真实资本安全垫、资产质量与流动性合规边界判断",
+                "unlock": "可准确评估同业授信或机构合作风险边界",
+                "sourceRefs": ["偿债能力排查·金融主体监管指标核查"],
+                "summary": True,
+            }
+        )
+    elif latest_dar is not None and (latest_dar >= 0.70 or (latest_cr is not None and latest_cr < 1.2)):
         fact_parts = [f"最新资产负债率 {latest_dar * 100:.2f}%"]
         if latest_cr is not None:
             fact_parts.append(f"流动比率 {latest_cr:.2f} 倍")
@@ -1506,7 +1590,8 @@ def _build_fraud_scans(
         )
     # D3: 短期债务集中到期与杠杆压力
     latest_dar = list(dar.values())[-1] if dar else None
-    if latest_dar is not None and latest_dar >= 0.70:
+    is_fin_inst = _is_financial_institution(bundle["scope"]["company_name"], bundle.get("basic"))
+    if (not is_fin_inst) and latest_dar is not None and latest_dar >= 0.70:
         debt_scans.append(
             {
                 "id": "fraud-debt-maturity-cliff",
@@ -1887,7 +1972,10 @@ def build_materials(work_dir: Path, bundle: dict[str, Any]) -> dict[str, Any]:
     source_file = upload_files_str if upload_files_str else "行业洞察公开数据（未上传企业三表）"
     source_desc = f"用户上传（{upload_files_str}）＋行业洞察交叉核验" if (upload_files_str and public_records) else (f"用户上传（{upload_files_str}）" if upload_files_str else "行业洞察·get_enterprise_finance_report 等公开接口")
 
-    financial_analysis = _build_financial_analysis(normalized, metrics, public_ratios, data_mode, source_desc)
+    is_fin_inst = _is_financial_institution(company_name, bundle.get("basic"))
+    financial_analysis = _build_financial_analysis(
+        normalized, metrics, public_ratios, data_mode, source_desc, is_fin_inst=is_fin_inst
+    )
     risks = _build_eight_dim_risks(bundle, normalized, metrics, public_ratios, conflicts)
     fraud_scans = _build_fraud_scans(bundle, normalized, metrics, public_ratios)
     material_catalog = _build_material_catalog(bundle, conflicts)
@@ -1897,6 +1985,12 @@ def build_materials(work_dir: Path, bundle: dict[str, Any]) -> dict[str, Any]:
     first_id = next((r["title"] for r in risks if r["kind"] == "identified" and r.get("summary")), "财务口径或风险线索待核")
     first_pd = next((r["title"] for r in risks if r["kind"] == "pending" and r.get("summary")), "完整三表与现金流质量")
     first_miss = next((r["missing"] for r in risks if r["kind"] == "pending" and r.get("summary")), "完整审计三表及银行流水")
+    rating_action_map = {"A": "建议首访，可推进立项", "B": "建议首访，暂不立项", "C": "暂缓营销，先补资料", "D": "信息过少，暂难判断"}
+    default_decision = (
+        "现有资料缺少完整财务报表与现金流数据，暂难形成营销优先级与偿债判断，建议先按清单补齐基础三表与流水后再推进。"
+        if default_rating == "D"
+        else f"已识别{first_id}，且{first_pd}因缺{first_miss}待定，{rating_action_map[default_rating]}。"
+    )
 
     materials_short = [
         {"stage": item["stage"], "material": item["material"], "purpose": item["purpose"]}
@@ -1913,11 +2007,7 @@ def build_materials(work_dir: Path, bundle: dict[str, Any]) -> dict[str, Any]:
         "auditStatus": audit_status,
         "sourceFile": source_file,
         "rating": default_rating,
-        "decisionReason": (
-            {"decision": "现有资料缺少完整财务报表与现金流数据，暂难形成营销优先级与偿债判断，建议先按清单补齐基础三表与流水后再推进。"}
-            if default_rating == "D"
-            else {"riskA": first_id, "judgment": first_pd, "missingMaterial": first_miss}
-        ),
+        "decisionReason": {"decision": default_decision},
         "financialAnalysis": financial_analysis,
         "risks": risks,
         "fraudScans": fraud_scans,
@@ -1961,7 +2051,8 @@ def build_materials(work_dir: Path, bundle: dict[str, Any]) -> dict[str, Any]:
             "name": company_name,
             "credit_code": scope.get("credit_code") or "",
             "status": basic.get("经营状态") or "",
-            "industry": basic.get("所属行业") or basic.get("行业") or "",
+            "industry": basic.get("行业代码中文") or basic.get("所属行业") or basic.get("行业") or "",
+            "is_financial_institution": is_fin_inst,
             "reg_capital": basic.get("注册资本") or "",
             "established": basic.get("成立日期") or "",
             "data_mode": data_mode,
@@ -1969,6 +2060,7 @@ def build_materials(work_dir: Path, bundle: dict[str, Any]) -> dict[str, Any]:
             "rating_cap": "B" if data_mode == "public_only" else ("D" if data_mode == "limited_no_financials" else "A"),
         },
         "financial_series": chart_series[-5:],
+        "main_business_breakdown": _extract_main_business_breakdown(finance_report),
         "conflicts": conflicts[:5],
         "supply_chain_summary": {
             "concentration": sc.get("集中度") if isinstance(sc.get("集中度"), dict) else {},
@@ -2007,6 +2099,11 @@ def build_materials(work_dir: Path, bundle: dict[str, Any]) -> dict[str, Any]:
             "forbid_rating_A_when_public_only": True,
             "no_credit_commitment_or_pricing": True,
             "no_markdown_bold": True,
+        },
+        "override_schema": {
+            "decisionReason": {"decision": "一句话完整营销结论（<=80字，直接展示）"},
+            "risk_overrides": {"<risk_id>": {"title": "可选", "conclusion": "可选", "marketingImpact": "可选", "changeCondition": "可选", "fact": "可选", "verify": "可选"}},
+            "fraud_overrides": {"<scan_id>": {"conclusion": "可选（status=unknown须含无法判断）", "evidence": "可选", "alternative": "可选", "materials": "可选"}},
         },
     }
     editorial_input = _cap_editorial_input(editorial_input)

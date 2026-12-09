@@ -271,8 +271,10 @@ def render(fields):
     rating = fields.get("rating") if fields.get("rating") in RATING else "D"
     branch = RATING[rating]
     reason = fields.get("decisionReason") or {}
-    if rating == "D":
-        decision = text(reason.get("decision") or "现有资料不足以支持经营、偿债、现金流和营销优先级判断，先按全量清单补齐基础资料，再确定是否投入。")
+    if reason.get("decision"):
+        decision = text(reason.get("decision"))
+    elif rating == "D":
+        decision = "现有资料不足以支持经营、偿债、现金流和营销优先级判断，先按全量清单补齐基础资料，再确定是否投入。"
     else:
         risk_a = reason.get("riskA") or next((r["title"] for r in risks if r["kind"] == "identified" and r.get("summary") is True), UNKNOWN)
         judgment = reason.get("judgment") or next((r["title"] for r in risks if r["kind"] == "pending" and r.get("summary") is True), "关键经营判断")

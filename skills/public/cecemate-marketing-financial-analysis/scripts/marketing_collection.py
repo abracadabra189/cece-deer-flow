@@ -362,10 +362,20 @@ def _normalize_period_header(raw: str, *, is_instant: bool = False) -> tuple[str
         if mo in q_map:
             return f"{yr:04d}Q1-Q{q_map[mo]}", "cumulative"
         return f"{yr:04d}-{mo:02d}-{dy:02d}", "cumulative"
-    # Cumulative Q1-Q3 or Q1-Q2
-    m_cum = re.search(r"(\d{4})\s*Q1[-~—]Q([1-4])", text, re.I)
+    # Cumulative Q1-Q3 / Q1-3累计 / H1累计 / Q1累计
+    m_cum = re.search(r"(\d{4})\s*年?\s*Q1[-~—]Q?([2-4])", text, re.I)
     if m_cum:
-        return f"{m_cum.group(1)}Q1-Q{m_cum.group(2)}", "instant" if is_instant else "cumulative"
+        q_end = m_cum.group(2)
+        end_md = {"2": "06-30", "3": "09-30", "4": "12-31"}[q_end]
+        return (f"{m_cum.group(1)}-{end_md}", "instant") if is_instant else (f"{m_cum.group(1)}Q1-Q{q_end}", "cumulative")
+    m_h1 = re.search(r"(\d{4})\s*年?\s*H1(?:累计)?", text, re.I)
+    if m_h1:
+        yr = m_h1.group(1)
+        return (f"{yr}-06-30", "instant") if is_instant else (f"{yr}Q1-Q2", "cumulative")
+    m_q1c = re.search(r"(\d{4})\s*年?\s*Q1累计", text, re.I)
+    if m_q1c:
+        yr = m_q1c.group(1)
+        return (f"{yr}-03-31", "instant") if is_instant else (f"{yr}Q1", "cumulative")
     # Single quarter e.g. 2026Q3 / 2026三季报 / 2026中报 / 2026一季报
     m_q = re.search(r"(\d{4})\s*年?\s*(?:Q([1-4])|(一季报|中报|半年报|三季报|年报))", text, re.I)
     if m_q:
@@ -423,33 +433,37 @@ def _extract_rows_from_matrix(
     source_name: str,
     sheet_name: str = "",
 ) -> list[dict[str, Any]]:
-    """Extract normalized input records from a 2D table (Excel sheet, CSV, or Markdown table)."""
+    """Extract normalized input records from a 2D table (supports multi-section sheets)."""
     records: list[dict[str, Any]] = []
     if not matrix:
         return records
-    # Detect unit from top 4 rows
+
+    doc_id = f"doc-{hashlib.sha256(source_name.encode('utf-8')).hexdigest()[:8]}"
     header_blob = " ".join(str(c or "") for row in matrix[:4] for c in row)
     unit = _detect_unit(header_blob)
+    current_cols: dict[int, str] = {}
 
-    # Locate period header row (the row with the most recognizable period headers)
-    best_row_idx = -1
-    best_cols: dict[int, str] = {}
-    for r_idx, row in enumerate(matrix[:8]):
-        cols: dict[int, str] = {}
-        for c_idx, cell in enumerate(row):
-            if _normalize_period_header(str(cell or ""), is_instant=False) is not None:
-                cols[c_idx] = str(cell).strip()
-        if len(cols) > len(best_cols):
-            best_cols = cols
-            best_row_idx = r_idx
-
-    if best_row_idx < 0 or not best_cols:
-        return records
-
-    for r_idx in range(best_row_idx + 1, len(matrix)):
-        row = matrix[r_idx]
+    for r_idx, row in enumerate(matrix):
         if not row:
             continue
+        row_text = " ".join(str(c or "") for c in row)
+        # Update unit if a section header explicitly states unit
+        if any(tok in row_text for tok in ("单位：", "单位:", "（亿元）", "(亿元)", "（万元）", "(万元)", "（元）", "(元)")):
+            unit = _detect_unit(row_text)
+
+        # Detect new period header row (enables multi-section sheets with distinct period columns)
+        cand_cols: dict[int, str] = {}
+        for c_idx, cell in enumerate(row):
+            if _normalize_period_header(str(cell or ""), is_instant=False) is not None:
+                cand_cols[c_idx] = str(cell).strip()
+        first_cell = _clean_line_label(str(row[0] or ""))
+        if cand_cols and first_cell not in LINE_ITEM_MAP and (len(cand_cols) >= 2 or not current_cols):
+            current_cols = cand_cols
+            continue
+
+        if not current_cols:
+            continue
+
         raw_label = str(row[0] or "").strip()
         if not raw_label and len(row) > 1:
             raw_label = str(row[1] or "").strip()
@@ -458,7 +472,7 @@ def _extract_rows_from_matrix(
         if not std_field:
             continue
         is_inst = std_field in INSTANT_FIELD_SET
-        for c_idx, raw_hdr in best_cols.items():
+        for c_idx, raw_hdr in current_cols.items():
             if c_idx >= len(row):
                 continue
             num = _parse_numeric_cell(row[c_idx])
@@ -476,11 +490,14 @@ def _extract_rows_from_matrix(
                     "period": period_str,
                     "period_type": period_type,
                     "value": num,
+                    "original_value": num,
                     "unit": unit,
+                    "original_unit": unit,
                     "currency": "CNY",
                     "scope": "consolidated",
                     "adjustment_status": "as_reported",
                     "source_type": "user_upload",
+                    "document_id": doc_id,
                     "source_location": loc,
                     "value_origin": "original",
                 }
@@ -650,11 +667,14 @@ def convert_public_finance_report(finance_data: dict[str, Any]) -> list[dict[str
                     "period": f"{yr}-12-31" if is_instant else yr,
                     "period_type": "instant" if is_instant else "annual",
                     "value": float(val),
+                    "original_value": float(val),
                     "unit": unit,
+                    "original_unit": unit,
                     "currency": "CNY",
                     "scope": "consolidated",
                     "adjustment_status": "as_reported",
                     "source_type": "public_annual_report",
+                    "document_id": "mcp-finance-report",
                     "source_location": f"行业洞察·get_enterprise_finance_report({yr}年报)",
                     "value_origin": "original",
                 }
@@ -776,15 +796,16 @@ def run_collection(
         workspace_dir,
     )
 
-    # Concurrently call all 13 enterprise MCP tools when entity is verified (or try best-effort)
+    # Concurrently call all 14 enterprise MCP tools; pass credit_code where supported
     runner = QueryRunner(work_dir, scope, disp, check_cancel)
+    cc_arg = {"credit_code": credit_code} if credit_code else {}
     mcp_tasks: dict[str, tuple[str, dict[str, Any]]] = {
-        "basic": ("get_enterprise_basic", {"company_name": raw_name}),
-        "tags": ("get_enterprise_tags", {"company_name": raw_name}),
-        "shareholders": ("get_enterprise_shareholders", {"company_name": raw_name}),
-        "management": ("get_enterprise_management", {"company_name": raw_name}),
+        "basic": ("get_enterprise_basic", {"company_name": raw_name, **cc_arg}),
+        "tags": ("get_enterprise_tags", {"company_name": raw_name, **cc_arg}),
+        "shareholders": ("get_enterprise_shareholders", {"company_name": raw_name, **cc_arg}),
+        "management": ("get_enterprise_management", {"company_name": raw_name, **cc_arg}),
         "controller": ("get_enterprise_controller_beneficial", {"company_name": raw_name}),
-        "graphy": ("get_company_graphy", {"company_name": raw_name, "depth": 2}),
+        "graphy": ("get_company_graphy", {"company_name": raw_name, "depth": 2, **cc_arg}),
         "finance_report": ("get_enterprise_finance_report", {"company_name": raw_name}),
         "supply_chain": ("get_enterprise_supply_chain", {"company_name": raw_name}),
         "credit_line": ("get_enterprise_credit_line", {"company_name": raw_name}),

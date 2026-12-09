@@ -620,6 +620,128 @@ def extract_opinions(payload: dict[str, Any], *, company_name: str = "") -> list
     return kept
 
 
+def _to_float_or_none(val: Any) -> float | None:
+    if isinstance(val, (int, float)):
+        return float(val)
+    if isinstance(val, str):
+        cleaned = val.strip().replace(",", "").rstrip("%")
+        if not cleaned or cleaned in ("—", "-", "未披露", "null", "None"):
+            return None
+        try:
+            return float(cleaned)
+        except ValueError:
+            return None
+    return None
+
+
+def extract_financing_events(
+    payload: dict[str, Any],
+    *,
+    financing_type: str = "创投融资",
+) -> list[dict[str, Any]]:
+    """Mod 15: Normalize financing events for the 7-column recent-10 detail table."""
+    rows = payload.get("融资事件列表") or []
+    if not isinstance(rows, list):
+        return []
+    events: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        # Company full name(s) from 融资方 list
+        fin_parties = row.get("融资方") or []
+        companies: list[str] = []
+        if isinstance(fin_parties, list):
+            for fp in fin_parties:
+                if isinstance(fp, dict):
+                    nm = first(fp, "企业", "企业名称", "公司名称", "名称")
+                    if nm:
+                        companies.append(str(nm).strip())
+                elif isinstance(fp, str) and fp.strip():
+                    companies.append(fp.strip())
+        elif isinstance(fin_parties, str) and fin_parties.strip():
+            companies.append(fin_parties.strip())
+        company_name = "、".join(companies) if companies else ""
+        if not company_name:
+            continue
+
+        # Investors list (full institution names)
+        inv_parties = row.get("投资方") or []
+        investors: list[str] = []
+        if isinstance(inv_parties, list):
+            for ip in inv_parties:
+                if isinstance(ip, dict):
+                    nm = first(ip, "企业", "机构名称", "名称")
+                    if nm:
+                        investors.append(str(nm).strip())
+                elif isinstance(ip, str) and ip.strip():
+                    investors.append(ip.strip())
+        elif isinstance(inv_parties, str) and inv_parties.strip():
+            investors.append(inv_parties.strip())
+
+        raw_round = first(row, "子类型", "融资轮次", "融资类型") or financing_type
+        raw_date = first(row, "融资日期", "发布日期") or ""
+        fmt_date, _ = format_policy_date(raw_date)
+        amt = _to_float_or_none(first(row, "折人民币金额", "金额"))
+        if amt is not None and amt <= 0:
+            amt = None
+        equity_ratio = _to_float_or_none(first(row, "持股比例", "投资持股比例"))
+
+        events.append(
+            {
+                "company": company_name,
+                "round": str(raw_round).strip() or financing_type,
+                "date": fmt_date if fmt_date != "—" else "",
+                "amount_wan": amt,
+                "investors": investors,
+                "equity_ratio": equity_ratio,
+                "financing_type": str(row.get("融资类型") or financing_type),
+            }
+        )
+    return events
+
+
+_VALID_INVESTOR_TYPES = {"PE", "VC", "战略投资者", "CVC", "其他"}
+
+
+def extract_investors(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Mod 16: Normalize active investors (Tool 2-12-v2 投资机构列表 + legacy 投资方 fallback)."""
+    rows = payload.get("投资机构列表") or payload.get("投资方") or []
+    if not isinstance(rows, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        name = first(row, "机构名称", "投资方名称", "名称")
+        if not name:
+            continue
+        raw_type = str(first(row, "机构类型", "类型") or "").strip()
+        if raw_type in _VALID_INVESTOR_TYPES:
+            inv_type = raw_type
+        elif "战略" in raw_type:
+            inv_type = "战略投资者"
+        elif raw_type:
+            inv_type = "其他"
+        else:
+            inv_type = "其他"
+        raw_date = first(row, "最近投资日期", "最新投资时间", "首次投资日期") or ""
+        fmt_date, _ = format_policy_date(raw_date)
+        cnt_raw = first(row, "投资事件数", "事件数")
+        cnt = int(cnt_raw) if isinstance(cnt_raw, (int, float)) else (
+            int(str(cnt_raw).strip()) if str(cnt_raw or "").strip().isdigit() else None
+        )
+        out.append(
+            {
+                "name": str(name).strip(),
+                "type": inv_type,
+                "latest_date": fmt_date if fmt_date != "—" else "—",
+                "event_count": cnt,
+            }
+        )
+    out.sort(key=lambda x: (x["event_count"] if isinstance(x["event_count"], int) else -1, x["latest_date"]), reverse=True)
+    return out[:10]
+
+
 def extract(tool: str, result: dict[str, Any]) -> Any:
     code = result.get("状态码")
     if code and code not in {"查询成功", "查询无数据"}:
