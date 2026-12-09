@@ -31,6 +31,8 @@ export type ReferenceImagePreviewResolver = (
 const pattern =
   /@\[([^\]]*)\]\(ref:(skill|file|attachment|artifact|conversation|extension):([^)]*)\)/g;
 const promptPlaceholderPattern = /\[[^\[\]\r\n]+\]/g;
+const referenceCaretBoundarySelector = "[data-reference-caret-boundary]";
+const referenceCaretMarker = "\u200B";
 
 function appendPromptText(parent: DocumentFragment, text: string) {
   let end = 0;
@@ -122,8 +124,10 @@ export function restoreReferenceLabels(original: string, rewritten: string) {
 }
 
 export function readReferenceEditor(node: Node): string {
-  if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
+  if (node.nodeType === Node.TEXT_NODE)
+    return (node.textContent ?? "").replaceAll(referenceCaretMarker, "");
   if (node instanceof HTMLElement) {
+    if (node.dataset.referenceCaretBoundary !== undefined) return "";
     if (node.dataset.reference) return node.dataset.reference;
     if (node.tagName === "BR") return "\n";
   }
@@ -224,6 +228,42 @@ export function referenceCaret(root: HTMLElement): number | null {
   return readReferenceEditor(before.cloneContents()).length;
 }
 
+function focusReferenceBoundary(root: HTMLElement, boundary: HTMLElement) {
+  root.focus({ preventScroll: true });
+  const range = document.createRange();
+  const before = boundary.dataset.referenceCaretBoundary === "before";
+  const marker = before ? boundary.previousSibling : boundary.nextSibling;
+  if (marker?.nodeType === Node.TEXT_NODE) {
+    range.setStart(marker, before ? (marker.textContent?.length ?? 0) : 0);
+  } else if (before) {
+    range.setStartBefore(boundary);
+  } else {
+    range.setStartAfter(boundary);
+  }
+  range.collapse(true);
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+}
+
+function createReferenceCaretBoundary(
+  root: HTMLElement,
+  offset: number,
+  side: "before" | "after",
+) {
+  const boundary = document.createElement("span");
+  boundary.className = "cecemate-reference-caret-boundary";
+  boundary.dataset.referenceCaretBoundary = side;
+  boundary.dataset.referenceCaretOffset = String(offset);
+  boundary.setAttribute("aria-hidden", "true");
+  boundary.addEventListener("mousedown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    focusReferenceBoundary(root, boundary);
+  });
+  return boundary;
+}
+
 /** Select the adjacent object so native deletion also retains browser undo. */
 export function selectReferenceForDeletion(
   root: HTMLElement,
@@ -250,6 +290,22 @@ export function selectReferenceForDeletion(
 }
 
 export function focusReferenceAt(root: HTMLElement, offset: number) {
+  const boundaries = Array.from(
+    root.querySelectorAll<HTMLElement>(referenceCaretBoundarySelector),
+  ).filter(
+    (boundary) => Number(boundary.dataset.referenceCaretOffset) === offset,
+  );
+  const boundary =
+    boundaries.find(
+      (candidate) =>
+        candidate.dataset.referenceCaretBoundary ===
+        (offset === 0 ? "before" : "after"),
+    ) ?? boundaries[0];
+  if (boundary) {
+    focusReferenceBoundary(root, boundary);
+    return;
+  }
+
   root.focus();
   const range = document.createRange();
   range.selectNodeContents(root);
@@ -305,6 +361,10 @@ export function renderReferenceEditor(
   const previewKey = JSON.stringify([...previewUrls]);
   if (
     readReferenceEditor(root) === text &&
+    root.querySelectorAll(referenceCaretBoundarySelector).length ===
+      references.length * 2 &&
+    (root.textContent?.split(referenceCaretMarker).length ?? 1) - 1 ===
+      references.length * 2 &&
     root.dataset.referencePreviewKey === previewKey &&
     root.dataset.promptPlaceholderCount === String(placeholderCount)
   ) {
@@ -315,6 +375,8 @@ export function renderReferenceEditor(
   let end = 0;
   for (const ref of references) {
     appendPromptText(fragment, text.slice(end, ref.start));
+    fragment.append(document.createTextNode(referenceCaretMarker));
+    fragment.append(createReferenceCaretBoundary(root, ref.start, "before"));
     const token = document.createElement("span");
     token.contentEditable = "false";
     token.dataset.reference = text.slice(ref.start, ref.end);
@@ -441,6 +503,8 @@ export function renderReferenceEditor(
     }
     token.setAttribute("aria-label", `@${ref.label}`);
     fragment.append(token);
+    fragment.append(createReferenceCaretBoundary(root, ref.end, "after"));
+    fragment.append(document.createTextNode(referenceCaretMarker));
     end = ref.end;
   }
   appendPromptText(fragment, text.slice(end));

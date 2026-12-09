@@ -782,7 +782,22 @@ export function InputBox({
       }
 
       if (event.target === event.currentTarget) {
-        focusContentEditableEnd(inlineSkillTextRef.current);
+        const editor = inlineSkillTextRef.current;
+        const leadingBoundary = editor?.querySelector<HTMLElement>(
+          '[data-reference-caret-boundary="before"][data-reference-caret-offset="0"]',
+        );
+        const boundaryRect = leadingBoundary?.getBoundingClientRect();
+        if (
+          editor &&
+          boundaryRect &&
+          event.clientX <= boundaryRect.right + 4 &&
+          event.clientY >= boundaryRect.top - 4 &&
+          event.clientY <= boundaryRect.bottom + 4
+        ) {
+          focusReferenceAt(editor, 0);
+        } else {
+          focusContentEditableEnd(editor);
+        }
       }
     },
     [openInlineReferencePreview],

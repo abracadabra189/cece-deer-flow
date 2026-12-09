@@ -284,6 +284,33 @@ function holdAnimationFrames() {
 }
 
 describe("mention selection focus", () => {
+  it("provides a clickable caret boundary before a leading skill chip", () => {
+    const token = referenceToken("skill", "research", "research");
+    saveDraft("leading-reference-caret", token);
+    const { container } = renderComposer("leading-reference-caret");
+    const editor = container.querySelector<HTMLElement>(
+      '[contenteditable="true"]',
+    )!;
+    const boundaries = editor.querySelectorAll<HTMLElement>(
+      "[data-reference-caret-boundary]",
+    );
+
+    expect(boundaries).toHaveLength(2);
+    expect(readReferenceEditor(editor)).toBe(token);
+
+    fireEvent.mouseDown(boundaries[0]!, { button: 0 });
+
+    expect(document.activeElement).toBe(editor);
+    expect(referenceCaret(editor)).toBe(0);
+    expect(window.getSelection()?.anchorNode?.nodeType).toBe(Node.TEXT_NODE);
+    expect(window.getSelection()?.anchorNode?.parentNode).toBe(editor);
+    expect(window.getSelection()?.anchorOffset).toBe(1);
+
+    const range = window.getSelection()!.getRangeAt(0);
+    range.insertNode(document.createTextNode("1"));
+    expect(readReferenceEditor(editor)).toBe(`1${token}`);
+  });
+
   it("selects a sole skill chip for copying on primary mouse down", () => {
     const token = referenceToken("skill", "research", "research");
     saveDraft("sole-reference-copy", token);
@@ -669,7 +696,9 @@ describe("unified composer mentions", () => {
     );
     const editor = container.querySelector('[contenteditable="true"]')!;
     await waitFor(() =>
-      expect(editor.textContent).toBe("Use research  carefully"),
+      expect(editor.textContent?.replaceAll("\u200B", "")).toBe(
+        "Use research  carefully",
+      ),
     );
     fireEvent.keyDown(editor, { key: "Enter" });
     await waitFor(() => expect(submit).toHaveBeenCalled());
