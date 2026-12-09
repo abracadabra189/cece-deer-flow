@@ -1,0 +1,341 @@
+"""Offline end-to-end tests for cecemate-marketing-financial-analysis."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import sys
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SCRIPTS_DIR = REPO_ROOT / "skills" / "public" / "cecemate-marketing-financial-analysis" / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import marketing_brief  # noqa: E402
+import marketing_checks  # noqa: E402
+import marketing_collection  # noqa: E402
+import render_marketing  # noqa: E402
+
+
+class FakeDispatcher:
+    """In-memory mock MCP dispatcher for offline testing."""
+
+    def __init__(self, responses: dict[str, Any]) -> None:
+        self.responses = responses
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    def call(self, alias: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        self.calls.append((alias, arguments))
+        payload = self.responses.get(alias)
+        if isinstance(payload, Exception):
+            raise payload
+        if payload is None:
+            return {"数据": {}}
+        return payload
+
+
+def _sample_mcp_responses(company: str = "示例科技股份有限公司") -> dict[str, Any]:
+    return {
+        "search_enterprise_by_name": {
+            "数据": {
+                "匹配企业": {
+                    "企业名称": company,
+                    "统一社会信用代码": "91310000MA1FL00001",
+                    "经营状态": "存续",
+                }
+            }
+        },
+        "get_enterprise_basic": {
+            "数据": {
+                "企业名称": company,
+                "统一社会信用代码": "91310000MA1FL00001",
+                "经营状态": "存续",
+                "所属行业": "电子设备制造",
+                "注册资本": "50000万元",
+                "成立日期": "2015-03-18",
+            }
+        },
+        "get_enterprise_tags": {"数据": {"标签": ["高新技术企业", "专精特新"]}},
+        "get_enterprise_shareholders": {"数据": {"股东列表": [{"名称": "示例控股集团", "持股比例": "55%"}]}},
+        "get_enterprise_management": {"数据": {"高管列表": [{"姓名": "张某", "职务": "董事长"}]}},
+        "get_enterprise_controller_beneficial": {"数据": {"实际控制人": "张某"}},
+        "get_company_graphy": {"数据": {"节点数": 12}},
+        "get_enterprise_finance_report": {
+            "数据": {
+                "财务指标": [
+                    {"指标名称": "营业收入", "单位": "亿元", "数据": [{"报告年度": "2023", "值": 10.0}, {"报告年度": "2024", "值": 12.5}]},
+                    {"指标名称": "营收同比", "单位": "%", "数据": [{"报告年度": "2023", "值": 12.5}, {"报告年度": "2024", "值": 25.0}]},
+                    {"指标名称": "净利润", "单位": "亿元", "数据": [{"报告年度": "2023", "值": 1.2}, {"报告年度": "2024", "值": 1.5}]},
+                    {"指标名称": "净利同比", "单位": "%", "数据": [{"报告年度": "2023", "值": 8.0}, {"报告年度": "2024", "值": 25.0}]},
+                    {"指标名称": "总资产", "单位": "亿元", "数据": [{"报告年度": "2023", "值": 20.0}, {"报告年度": "2024", "值": 25.0}]},
+                    {"指标名称": "净资产", "单位": "亿元", "数据": [{"报告年度": "2023", "值": 8.0}, {"报告年度": "2024", "值": 9.5}]},
+                    {"指标名称": "总负债", "单位": "亿元", "数据": [{"报告年度": "2023", "值": 12.0}, {"报告年度": "2024", "值": 15.5}]},
+                    {"指标名称": "资产负债率", "单位": "%", "数据": [{"报告年度": "2023", "值": 60.0}, {"报告年度": "2024", "值": 62.0}]},
+                    {"指标名称": "流动比率", "单位": "倍", "数据": [{"报告年度": "2023", "值": 1.45}, {"报告年度": "2024", "值": 1.38}]},
+                    {"指标名称": "速动比率", "单位": "倍", "数据": [{"报告年度": "2023", "值": 1.05}, {"报告年度": "2024", "值": 0.98}]},
+                ]
+            }
+        },
+        "get_enterprise_supply_chain": {
+            "数据": {
+                "集中度": {"客户前五大占比": "56.2%", "供应商前五大占比": "38.4%"},
+                "客户": [{"名称": "头部整车厂A", "金额（万元）": "35000", "占比": "28%"}],
+                "供应商": [{"名称": "上游材料厂B", "金额（万元）": "18000", "占比": "19%"}],
+            }
+        },
+        "get_enterprise_credit_line": {
+            "数据": {
+                "列表": [
+                    {
+                        "披露日期": "2024-06-30",
+                        "授信额度（万元）": 80000,
+                        "已使用额度（万元）": 32000,
+                        "未使用额度（万元）": 48000,
+                    }
+                ]
+            }
+        },
+        "get_enterprise_credit_rating": {"数据": {"税务评级": "A", "债券主体评级": "AA"}},
+        "get_enterprise_financing_stats": {"数据": {"按年汇总": [{"年份": "2024", "次数": 2}]}},
+        "get_enterprise_risk": {"数据": {"风险总数": 3, "分类计数": {"司法风险": 1, "经营风险": 2}, "明细": []}},
+        "get_enterprise_announcement": {"数据": {"公告列表": [{"标题": "2024年年度报告摘要", "日期": "2025-04-10"}]}},
+        "get_enterprise_opinion": {"数据": {"舆情列表": [{"标题": "新增产能项目签约", "日期": "2025-03-01"}]}},
+    }
+
+
+def test_inspect_scope_unique_ambiguous_not_found() -> None:
+    disp_unique = FakeDispatcher(_sample_mcp_responses())
+    res_u = marketing_collection.inspect_scope(disp_unique, "示例科技")
+    assert res_u["status"] == "unique"
+    assert res_u["selected"]["name"] == "示例科技股份有限公司"
+    assert res_u["selected"]["credit_code"] == "91310000MA1FL00001"
+    assert disp_unique.calls[0] == ("search_enterprise_by_name", {"query": "示例科技"})
+
+    disp_amb = FakeDispatcher(
+        {
+            "search_enterprise_by_name": {
+                "数据": {
+                    "候选企业": [
+                        {"企业名称": "示例科技（上海）有限公司", "统一社会信用代码": "91310000A", "经营状态": "存续"},
+                        {"企业名称": "示例科技（深圳）有限公司", "统一社会信用代码": "91440300B", "经营状态": "存续"},
+                    ]
+                }
+            }
+        }
+    )
+    res_a = marketing_collection.inspect_scope(disp_amb, "示例科技")
+    assert res_a["status"] == "ambiguous"
+    assert len(res_a["candidates"]) == 2
+
+    disp_nf = FakeDispatcher({"search_enterprise_by_name": {"数据": {}}})
+    res_nf = marketing_collection.inspect_scope(disp_nf, "不存在企业XYZ")
+    assert res_nf["status"] == "not_found"
+
+
+def test_public_only_end_to_end_html_and_excel(tmp_path: Path) -> None:
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    disp = FakeDispatcher(_sample_mcp_responses())
+
+    result = marketing_collection.run_collection(
+        work_dir=work_dir,
+        params={"company_name": "示例科技股份有限公司"},
+        check_cancel=lambda: None,
+        dispatcher=disp,
+    )
+    assert result["scope"]["data_mode"] == "public_only"
+    assert result["materials"]["editorial_input_bytes"] <= marketing_brief.EDITORIAL_INPUT_MAX_BYTES
+
+    # Verify editorial_input & editorial.template exist and are compact
+    ed_in = json.loads((work_dir / "editorial_input.json").read_text(encoding="utf-8"))
+    assert ed_in["company"]["rating_cap"] == "B"
+    assert len(ed_in["financial_series"]) == 2
+
+    # Craft editorial.json attempting forbidden rating A and Markdown ** to verify sanitizer & cap
+    ed_tpl = json.loads((work_dir / "editorial.template.json").read_text(encoding="utf-8"))
+    ed_tpl["rating"] = "A"
+    ed_tpl["financial_judgments"]["solvency"] = "**最新资产负债率62.00%**，短期流动性指标尚可，需核实有息负债到期分布。"
+    editorial_path = tmp_path / "editorial.json"
+    editorial_path.write_text(json.dumps(ed_tpl, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    out_html = tmp_path / "outputs" / "示例科技股份有限公司信贷财务分析报告.html"
+    out_xlsx = tmp_path / "outputs" / "示例科技股份有限公司财务指标附件.xlsx"
+    receipt = render_marketing.render_all(
+        data_dir=work_dir,
+        output_html=out_html,
+        output_xlsx=out_xlsx,
+        editorial_path=editorial_path,
+        receipt_dir=tmp_path / "receipt",
+    )
+
+    assert receipt["status"] == "ready", receipt["checks"]["errors"]
+    assert receipt["rating"] == "B"  # capped from A -> B in public_only mode
+    assert out_html.exists() and out_html.stat().st_size > 10000
+    assert out_xlsx.exists() and out_xlsx.stat().st_size > 5000
+
+    html_text = out_html.read_text(encoding="utf-8")
+    assert "**最新资产负债率62.00%**" not in html_text
+    assert "最新资产负债率62.00%" in html_text
+    assert 'id="decision-conclusion"' in html_text
+    assert 'id="financial-dimensions"' in html_text
+    assert 'id="risk-map"' in html_text
+    assert 'id="fraud-review"' in html_text
+    assert 'id="materials-section"' in html_text
+    assert "基于行业洞察公开财务与工商风险数据整理" in html_text
+
+
+def test_dual_source_csv_upload_with_conflict_detection(tmp_path: Path) -> None:
+    # Create a user-uploaded CSV with 2024 revenue differing by >1% from MCP public report (12.50亿元 = 125000万元)
+    csv_path = tmp_path / "three_statements.csv"
+    csv_path.write_text(
+        "科目,2023,2024\n"
+        "营业收入,100000,138000\n"
+        "净利润,12000,15200\n"
+        "货币资金,30000,36000\n"
+        "应收账款,18000,26000\n"
+        "存货,15000,17000\n"
+        "流动资产合计,75000,92000\n"
+        "资产总计,200000,252000\n"
+        "短期借款,20000,24000\n"
+        "流动负债合计,52000,66000\n"
+        "负债合计,120000,156000\n"
+        "所有者权益合计,80000,96000\n"
+        "销售商品、提供劳务收到的现金,95000,105000\n"
+        "经营活动产生的现金流量净额,11000,9500\n",
+        encoding="utf-8",
+    )
+
+    work_dir = tmp_path / "work_dual"
+    work_dir.mkdir()
+    disp = FakeDispatcher(_sample_mcp_responses())
+
+    result = marketing_collection.run_collection(
+        work_dir=work_dir,
+        params={
+            "company_name": "示例科技股份有限公司",
+            "uploaded_files": [str(csv_path)],
+        },
+        check_cancel=lambda: None,
+        dispatcher=disp,
+    )
+    assert result["scope"]["data_mode"] == "dual_source"
+    assert result["summary"]["user_record_count"] >= 20
+
+    base_fields = json.loads((work_dir / "base_fields.json").read_text(encoding="utf-8"))
+    risk_ids = [r["id"] for r in base_fields["risks"]]
+    assert "data-dual-source-conflict" in risk_ids
+
+    out_html = tmp_path / "outputs_dual" / "示例科技股份有限公司信贷财务分析报告.html"
+    out_xlsx = tmp_path / "outputs_dual" / "示例科技股份有限公司财务指标附件.xlsx"
+    receipt = render_marketing.render_all(
+        data_dir=work_dir,
+        output_html=out_html,
+        output_xlsx=out_xlsx,
+    )
+    assert receipt["status"] == "ready", receipt["checks"]["errors"]
+    assert out_html.exists()
+    assert out_xlsx.exists()
+
+
+def test_compliance_gate_blocks_credit_commitment_and_public_only_rating_a(tmp_path: Path) -> None:
+    work_dir = tmp_path / "work_check"
+    work_dir.mkdir()
+    disp = FakeDispatcher(_sample_mcp_responses())
+    marketing_collection.run_collection(
+        work_dir=work_dir,
+        params={"company_name": "示例科技股份有限公司"},
+        check_cancel=lambda: None,
+        dispatcher=disp,
+    )
+    base_fields = json.loads((work_dir / "base_fields.json").read_text(encoding="utf-8"))
+
+    # Direct check: public_only + rating A must fail compliance gate
+    bad_fields = json.loads(json.dumps(base_fields, ensure_ascii=False))
+    bad_fields["rating"] = "A"
+    fake_html = (
+        "<html><head><title>示例科技股份有限公司信贷财务分析报告</title></head>"
+        '<body><div id="decision-conclusion"></div><div id="financial-dimensions"></div>'
+        '<div id="risk-map"></div><div id="fraud-review"></div><div id="materials-section"></div>'
+        "<p>建议给予授信并批复额度5000万元，**重点推进**。</p></body></html>"
+    )
+    res = marketing_checks.run_checks(bad_fields, fake_html)
+    assert not res["passed"]
+    joined = "\n".join(res["errors"])
+    assert "不得评为 A" in joined
+    assert "批复额度" in joined
+    assert "Markdown 粗体标记" in joined
+
+
+def test_skill_frontmatter_preserves_display_description() -> None:
+    skill_md = (REPO_ROOT / "skills" / "public" / "cecemate-marketing-financial-analysis" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    assert "display_description: 面向银行对公客户经理，依据单户企业的财务三表识别营销切口、风险线索和待补材料。" in skill_md
+    assert "marketing_submit_collection" in skill_md
+    assert "render_marketing.py" in skill_md
+
+
+def test_live_dev172_ner_shape_primary_and_candidates() -> None:
+    # Exact live dev172 shape for "东方财富"
+    disp = FakeDispatcher(
+        {
+            "search_enterprise_by_name": {
+                "状态码": "查询成功",
+                "企业总数": 3,
+                "候选企业数": 2,
+                "企业名称": "东方财富信息股份有限公司",
+                "企业统一社会信用代码": "913100007714584745",
+                "其他候选企业列表": [
+                    {"企业名称": "东方财富证券股份有限公司", "企业统一社会信用代码": "91540000710910420Y"},
+                    {"企业名称": "上海天天基金销售有限公司", "企业统一社会信用代码": "91310000682253629E"},
+                ],
+            }
+        }
+    )
+    res = marketing_collection.inspect_scope(disp, "东方财富")
+    assert res["status"] == "ambiguous"
+    assert res["candidates"][0]["name"] == "东方财富信息股份有限公司"
+    assert res["candidates"][0]["credit_code"] == "913100007714584745"
+    assert res["candidates"][0]["is_primary"] is True
+    assert "推荐" in res["options"][0]
+    assert len(res["options"]) == 3
+
+    # Exact full name matches uniquely even when other candidates exist
+    res_exact = marketing_collection.inspect_scope(disp, "东方财富信息股份有限公司")
+    assert res_exact["status"] == "unique"
+    assert res_exact["selected"]["credit_code"] == "913100007714584745"
+
+
+def test_allow_unverified_still_queries_mcp_and_empty_workbook_renders(tmp_path: Path) -> None:
+    # Regression for Bug 2: allow_unverified_entity=True must STILL invoke 14 enterprise MCP tools
+    work_dir = tmp_path / "work_unverified"
+    work_dir.mkdir()
+    disp = FakeDispatcher(_sample_mcp_responses())
+    res = marketing_collection.run_collection(
+        work_dir=work_dir,
+        params={"company_name": "示例科技股份有限公司", "allow_unverified_entity": True},
+        check_cancel=lambda: None,
+        dispatcher=disp,
+    )
+    assert res["scope"]["data_mode"] == "public_only"
+    assert res["summary"]["mcp_ok_count"] >= 10
+
+    # Regression for Bug 3: 0 normalized records (limited_no_financials) must render Excel cleanly
+    work_empty = tmp_path / "work_empty"
+    work_empty.mkdir()
+    disp_empty = FakeDispatcher({})
+    res_empty = marketing_collection.run_collection(
+        work_dir=work_empty,
+        params={"company_name": "空数据测试有限公司", "allow_unverified_entity": True},
+        check_cancel=lambda: None,
+        dispatcher=disp_empty,
+    )
+    assert res_empty["scope"]["data_mode"] == "limited_no_financials"
+    out_html = tmp_path / "out_empty" / "空数据测试有限公司信贷财务分析报告.html"
+    out_xlsx = tmp_path / "out_empty" / "空数据测试有限公司财务指标附件.xlsx"
+    receipt = render_marketing.render_all(data_dir=work_empty, output_html=out_html, output_xlsx=out_xlsx)
+    assert receipt["status"] == "ready", receipt["checks"]["errors"]
+    assert out_html.exists()
+    assert out_xlsx.exists()
+

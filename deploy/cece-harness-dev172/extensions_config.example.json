@@ -134,6 +134,30 @@
       ],
       "description": "按地区与产业提交区域产业发展监测报告后台采集任务，完成后交付本线程的分章材料、图表数据与成稿模板。"
     },
+    "marketing": {
+      "enabled": true,
+      "type": "stdio",
+      "command": "/app/backend/.venv/bin/python",
+      "args": [
+        "-I",
+        "/app/skills/public/cecemate-marketing-financial-analysis/scripts/marketing_gateway.py"
+      ],
+      "env": {
+        "MARKETING_MCP_CONFIG": "/app/backend/extensions_config.json",
+        "MARKETING_TASK_ROOT": "/app/backend/.deer-flow/marketing-tasks"
+      },
+      "tool_name_prefix": true,
+      "tool_call_timeout": 60,
+      "task_toolsets": [
+        {
+          "name": "marketing-financial-collection",
+          "submit_tool": "submit_collection",
+          "status_tool": "status_collection",
+          "cancel_tool": "cancel_collection"
+        }
+      ],
+      "description": "按单户企业名称及可选上传三表提交营销前财务初筛后台采集与计算任务，完成后交付本线程的精简分析底稿与成稿模板。"
+    },
     "enterprise": {
       "enabled": true,
       "type": "http",

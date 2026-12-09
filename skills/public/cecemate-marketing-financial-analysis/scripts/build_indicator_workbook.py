@@ -46,10 +46,11 @@ def write_sheet(workbook, title, headers, rows, widths):
         cell.alignment = Alignment(horizontal="center", vertical="center", wrapText=True)
     for index, width in enumerate(widths, 1):
         ws.column_dimensions[ws.cell(1, index).column_letter].width = width
-    for row in ws.iter_rows(min_row=2, max_row=max(2, len(rows) + 1), max_col=len(headers)):
-        for cell in row:
-            cell.alignment = Alignment(vertical="top", wrapText=True)
-            cell.border = Side(style=None)
+    if rows:
+        for row in ws.iter_rows(min_row=2, max_row=len(rows) + 1, max_col=len(headers)):
+            for cell in row:
+                cell.alignment = Alignment(vertical="top", wrapText=True)
+                cell.border = Side(style=None)
     if len(rows) >= 1:
         ws.auto_filter.ref = f"A1:{ws.cell(1, len(headers)).column_letter}{len(rows) + 1}"
     ws.freeze_panes = "A2"
