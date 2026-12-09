@@ -938,6 +938,11 @@ def build_editorial_input(
             "node_review": compact_reviews,
             "substituted": report_data["substituted"][:5],
             "failed_count": len(report_data["failed"]),
+            "format_guide": {
+                "insights": "纯字符串数组（不得写对象/字典），每条格式：简短标题 现象：… 解读：… 线索：…",
+                "metrics": "提及本期汇总均值/中位数须引用 {{metric:disclosed}}、{{metric:after_top1}} 或 {{metric:after_top3}}",
+                "terminology": "用「产业」或「赛道」，禁用「行业」（专有名词「行业解决方案」除外）；禁止 Markdown **",
+            },
         }
         if trimmed:
             payload["budget_trimmed"] = True

@@ -200,6 +200,63 @@ def insight_cards(lines: list[str]) -> str:
     return "".join(cards)
 
 
+def _collect_editorial_errors(
+    notes: dict,
+    facts: dict[str, str],
+    events: list[dict],
+    proj_by_name: dict[str, dict],
+) -> list[str]:
+    """Collect all structural, metric-placeholder, and compliance errors in one pass to prevent multi-turn retry loops."""
+    errors: list[str] = []
+
+    ed_projects = notes.get("projects") or []
+    names = [p.get("company_name") for p in ed_projects if isinstance(p, dict)]
+    if len(set(names)) != len(names):
+        errors.append("重点项目主体须唯一")
+    if set(names) - proj_by_name.keys():
+        errors.append("重点项目须来自本次核验名单")
+    if set(names) != proj_by_name.keys() and not str(notes.get("project_gap") or "").strip():
+        errors.append("重点项目证据不足时请在 project_gap 说明未收录原因")
+    for p in ed_projects:
+        if not isinstance(p, dict):
+            errors.append("projects 的条目须为对象")
+            continue
+        pname = p.get("company_name")
+        if pname in proj_by_name and (not str(p.get("facts") or "").strip() or not str(p.get("observation") or "").strip()):
+            errors.append(f"{pname} 的投资理由（facts/observation）未完成")
+
+    def _check_text(val, field_name: str) -> None:
+        try:
+            _resolve_editorial_text(val, facts, True, field_name)
+        except ValueError as exc:
+            errors.append(str(exc))
+
+    for idx, item in enumerate(notes.get("signals") or []):
+        if isinstance(item, dict):
+            _check_text(item.get("title", ""), f"signals[{idx}].title")
+            _check_text(item.get("summary", ""), f"signals[{idx}].summary")
+        else:
+            _check_text(item, f"signals[{idx}]")
+
+    for idx, item in enumerate(notes.get("insights") or []):
+        if not isinstance(item, str) or item.strip():
+            _check_text(item, f"insights[{idx}]")
+
+    for idx, item in enumerate(notes.get("checks") or []):
+        if not isinstance(item, str) or item.strip():
+            _check_text(item, f"checks[{idx}]")
+
+    # Run compliance checks on string-safe copy so type errors in one field don't hide compliance errors in others
+    safe_notes = dict(notes)
+    safe_notes["insights"] = [x for x in (notes.get("insights") or []) if isinstance(x, str)]
+    safe_notes["checks"] = [x for x in (notes.get("checks") or []) if isinstance(x, str)]
+    violations = check_editorial_compliance(safe_notes, events, "")
+    for v in violations:
+        errors.append(f"[{v['rule']}] 字段 `{v['field']}` 命中「{v['snippet']}」→ {v['fix']}")
+
+    return errors
+
+
 def editorial_lines(items, facts: dict[str, str], structured: bool, *, as_insights: bool = False, field_name: str = "文案") -> str:
     lines = [
         _resolve_editorial_text(item, facts, structured, f"{field_name}[{idx}]")
@@ -439,22 +496,20 @@ def render_page(report_data_path: Path, output: Path, editorial: Path | None):
     checks_html = ""
     if editorial:
         proj_by_name = {p["company_name"]: p for p in data.get("projects") or []}
+        batch_errors = _collect_editorial_errors(notes, facts, events, proj_by_name)
+        if batch_errors:
+            if len(batch_errors) == 1:
+                raise ValueError(batch_errors[0])
+            numbered = "\n".join(f"{idx}. {msg}" for idx, msg in enumerate(batch_errors, 1))
+            raise ValueError(f"发现 {len(batch_errors)} 处问题，请用 write_file 一次性修正 editorial.json 后重跑渲染：\n{numbered}")
         ed_projects = notes.get("projects") or []
         names = [p["company_name"] for p in ed_projects]
-        if len(set(names)) != len(names):
-            raise ValueError("重点项目主体须唯一")
-        if set(names) - proj_by_name.keys():
-            raise ValueError("重点项目须来自本次核验名单")
-        if set(names) != proj_by_name.keys() and not str(notes.get("project_gap") or "").strip():
-            raise ValueError("重点项目证据不足时请在 project_gap 说明未收录原因")
         ed_by_name = {p["company_name"]: p for p in ed_projects}
         cards = []
         for pname in names:
             pf = proj_by_name[pname]
             ev = indexed[str(pf["input_index"])]
             ed_p = ed_by_name[pname]
-            if not str(ed_p.get("facts") or "").strip() or not str(ed_p.get("observation") or "").strip():
-                raise ValueError(f"{pname} 的投资理由（facts/observation）未完成")
             cards.append(project_card(pf, ev, ed_p))
         project_count = len(cards)
         projects_html = "".join(cards)

@@ -1,4 +1,4 @@
-"""Assemble cecemate-content/v1 JSON and render validated DOCX (and optional PDF/XLSX)."""
+"""Assemble report content and render self-contained DOCX (and optional PDF/XLSX)."""
 
 from __future__ import annotations
 
@@ -14,10 +14,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from risk_checks import check_editorial_compliance
-
-SKILL_DIR = Path(__file__).resolve().parents[1]
-FORMAT_SKILL_DIR = SKILL_DIR.parent / "cecemate-format"
-FORMAT_RENDER_SCRIPT = FORMAT_SKILL_DIR / "scripts" / "render.py"
+from risk_docx_renderer import AVAILABLE_THEMES, render_risk_docx
 
 
 def _read_json(path: Path) -> Any:
@@ -549,15 +546,66 @@ def build_content_document(
     }
 
 
+def _convert_docx_to_pdf(docx_path: Path, out_dir: Path) -> Path | None:
+    """Convert rendered DOCX to PDF directly via LibreOffice headless."""
+    soffice = shutil.which("soffice") or shutil.which("libreoffice")
+    if not soffice:
+        return None
+    proc = subprocess.run(
+        [soffice, "--headless", "--convert-to", "pdf", "--outdir", str(out_dir), str(docx_path)],
+        text=True,
+        capture_output=True,
+        timeout=120,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return None
+    pdf_path = out_dir / f"{docx_path.stem}.pdf"
+    return pdf_path if pdf_path.is_file() else None
+
+
+def _build_summary_paragraphs(report_data: dict[str, Any], editorial: dict[str, Any]) -> list[str]:
+    """Compose 2-3 concise paragraphs for the standalone Summary page (Figma 6690:79539)."""
+    meta = report_data["meta"]
+    overview = report_data["overview"]
+    period = meta["period"]
+    new_reg = report_data.get("new_registered") or {}
+    new_reg_clause = (
+        f"，并对当期新注册的 {new_reg['total_count']} 家企业进行追踪"
+        if new_reg.get("total_count", 0) > 0
+        else ""
+    )
+    p1 = (
+        f"本报告围绕{overview['dominant_region']}重点企业开展全维度动态监测，涵盖工商变更、司法诉讼、"
+        f"经营异常、知识产权、企业融资及舆情动态等维度。监测周期为 {period}，"
+        f"本期共监测企业 {overview['scanned_count']} 家（匹配总量 {overview['total_matched_count']} 家，"
+        f"覆盖 {overview['industry_count']} 个行业板块）{new_reg_clause}。"
+    )
+    p2 = str(editorial.get("overview_summary") or "").strip() or (
+        f"本期共监测到有动态企业 {overview['active_company_count']} 家，司法风险 {overview['judicial_risk_total']} 条、"
+        f"经营风险 {overview['operation_risk_total']} 条、工商变更 {overview['change_total']} 条、"
+        f"企业舆情 {overview['opinion_total']} 条（正面 {overview['opinion_positive_total']} 条 / 负面 {overview['opinion_negative_total']} 条），"
+        f"其中重点关注 {overview['watch_count']} 家、积极信号 {overview['positive_count']} 家、平稳运行 {overview['stable_count']} 家。"
+    )
+    p3 = str(editorial.get("overall_judgment") or "").strip()
+    return [p for p in (p1, p2, p3) if p]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Validate editorial.json and render enterprise risk report via cecemate-format"
+        description="Validate editorial.json and render self-contained enterprise risk report DOCX/PDF/XLSX"
     )
     parser.add_argument("statistics_dir", type=Path, help="Path to published statistics directory")
     parser.add_argument("--out-dir", type=Path, required=True, help="Output directory (e.g. /mnt/user-data/outputs)")
     parser.add_argument("--editorial", type=Path, required=True, help="Path to editorial.json")
     parser.add_argument("--formats", default="docx", help="Comma-separated: docx or docx,pdf")
-    parser.add_argument("--toc", choices=("auto", "on", "off"), default="off")
+    parser.add_argument(
+        "--theme",
+        choices=("random",) + AVAILABLE_THEMES,
+        default="random",
+        help="Cover/back-cover visual theme (default: random choice between blue_wave and blue_silk)",
+    )
+    parser.add_argument("--toc", choices=("auto", "on", "off"), default="on")
     parser.add_argument("--receipt-dir", type=Path, default=None, help="Directory to store content.json and receipt")
     args = parser.parse_args()
 
@@ -583,37 +631,42 @@ def main() -> int:
         print(f"合规门禁拦截：发现 {len(violations)} 处违规，请按字段路径修改 editorial.json 后重跑。", file=sys.stderr)
         return 2
 
-    include_toc = True if args.toc == "on" else (False if args.toc == "off" else supports_uno_toc())
-    content_doc = build_content_document(report_data, editorial, include_toc=include_toc)
+    include_toc = args.toc != "off"
+    content_doc = build_content_document(report_data, editorial, include_toc=False)
     content_path = receipt_dir / "content.json"
     _write_json(content_path, content_doc)
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    cmd = [
-        sys.executable,
-        str(FORMAT_RENDER_SCRIPT),
-        str(content_path),
-        "--out",
-        str(args.out_dir),
-        "--formats",
-        args.formats,
-    ]
-    proc = subprocess.run(cmd, text=True, capture_output=True, check=False)
-    if proc.returncode != 0:
-        payload = {
-            "status": "render_error",
-            "stderr": (proc.stderr or proc.stdout)[-2000:],
-        }
-        _write_json(receipt_dir / "render-receipt.json", payload)
-        print(proc.stderr or proc.stdout, file=sys.stderr)
-        return proc.returncode
-
     stem = _sanitize_filename(content_doc["meta"]["title"])
+    docx_path = args.out_dir / f"{stem}.docx"
+    summary_paras = _build_summary_paragraphs(report_data, editorial)
+
+    try:
+        render_meta = render_risk_docx(
+            content_doc,
+            docx_path,
+            theme=args.theme,
+            summary_paragraphs=summary_paras,
+            include_toc=include_toc,
+        )
+    except Exception as exc:
+        payload = {"status": "render_error", "stderr": str(exc)}
+        _write_json(receipt_dir / "render-receipt.json", payload)
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    requested_formats = [f.strip().lower() for f in args.formats.split(",") if f.strip()]
     produced_files: list[str] = []
-    for fmt in [f.strip().lower() for f in args.formats.split(",") if f.strip()]:
-        candidate = args.out_dir / f"{stem}.{fmt}"
-        if candidate.is_file():
-            produced_files.append(str(candidate))
+    if "docx" in requested_formats or not requested_formats:
+        if docx_path.is_file():
+            produced_files.append(str(docx_path))
+    if "pdf" in requested_formats:
+        pdf_path = _convert_docx_to_pdf(docx_path, args.out_dir)
+        if pdf_path and pdf_path.is_file():
+            produced_files.append(str(pdf_path))
+        elif "docx" not in requested_formats and docx_path.is_file():
+            # Keep docx if pdf conversion unavailable
+            produced_files.append(str(docx_path))
 
     new_reg = report_data.get("new_registered")
     if new_reg and new_reg.get("needs_excel_export"):
@@ -627,6 +680,7 @@ def main() -> int:
         "status": "ready",
         "title": content_doc["meta"]["title"],
         "period": content_doc["meta"]["period"],
+        "theme": render_meta["theme"],
         "toc_enabled": include_toc,
         "files": produced_files,
         "summary": {

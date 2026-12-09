@@ -11,12 +11,11 @@ SCRIPTS_DIR = (
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import region_brief
-import region_checks
-import region_collection
-import region_tasks
-import render_region
-import report_data
+import region_brief  # noqa: E402
+import region_checks  # noqa: E402
+import region_collection  # noqa: E402
+import render_region  # noqa: E402
+import report_data  # noqa: E402
 
 
 def manifest(queries):
@@ -484,17 +483,52 @@ def test_full_collection_render_and_compliance_gate(tmp_path):
     html_text = out_html.read_text("utf-8")
     assert "张江科学城" in html_text
     assert "新华社中国经济信息社" in html_text
-    # Mod 23: 5-chapter order & NO appendix
-    assert html_text.index("一、区域产业概况") < html_text.index("二、产业政策") < html_text.index("三、产业活跃度监测") < html_text.index("四、区域对标分析") < html_text.index("五、重点企业动向")
+    # v9.0 graceful fallback (no search_pro): 5-chapter order & NO appendix
+    assert (
+        html_text.index("一、产业政策指引")
+        < html_text.index("二、区域产业概况")
+        < html_text.index("三、区域产业活跃度监测")
+        < html_text.index("四、区域产业对标分析")
+        < html_text.index("五、重点企业动向")
+    )
     assert 'id="sa"' not in html_text
     assert "缺失模块说明" not in html_text
-    # Mod 3: 3 KPI cards only (no 产业链一级分段 card)
+    # 1209(1)+(2): 3 KPI cards with 产业评分与等级 & 省级区域对标
     assert html_text.count('<div class="kpi">') == 3
-    # Mod 7 & 2: 产业链一级结构 & 行业洞察新华产业链
-    assert "产业链一级结构" in html_text
-    assert "行业洞察新华产业链" in html_text
+    assert "产业评分与等级" in html_text
+    assert "省级区域对标" in html_text
+    assert "全国同层级（省级）集成电路产业评分及分维度对标" in html_text
+    # v9.0: L1 card removed from Ch3(1), replaced by hierarchy tree + summary line
+    assert "产业链一级结构" not in html_text
+    assert "一级环节分布概览" in html_text
     # Mod 8: 占比 instead of 产业密度
     assert "产业密度" not in html_text
+    # 1209(4): 所在地区 & 成立日期 (YYYY-MM-DD)
+    assert "<th>所在地区</th>" in html_text
+    assert '<th class="n nw">成立日期</th>' in html_text
+    assert "2000-12-21" in html_text
+    # 1209(5): single unit 亿元 (never 亿元/万元)
+    assert "亿元/万元" not in html_text
+    # 1209(6): 9-item benchmark order & NO 国家级专利（累计）
+    assert "国家级专利（累计）" not in html_text
+    bench_sec = html_text[html_text.index("重点指标对标") :]
+    assert (
+        bench_sec.index("<td>产业企业数</td>")
+        < bench_sec.index("<td>私募创投企业</td>")
+        < bench_sec.index("<td>高新技术企业</td>")
+        < bench_sec.index("<td>科技型中小企业</td>")
+        < bench_sec.index("<td>专精特新中小企业</td>")
+        < bench_sec.index("<td>专精特新小巨人企业</td>")
+        < bench_sec.index("<td>A股上市企业</td>")
+        < bench_sec.index("<td>企业技术中心</td>")
+        < bench_sec.index("<td>标准制定企业</td>")
+    )
+    # 1209(8): deleted grade definition table, kept single-line note
+    assert "产业链综合评价等级说明" not in html_text
+    assert 'class="grade-note"' in html_text
+    # 1209(9): unified internal source line
+    assert "资料来源：中经社行业洞察系统" not in html_text
+    assert "资料来源：中经社行业洞察</div>" in html_text
     # Mod 11: find_companies sorted by industry relevance (INDUSTRY_RELEVANCE_1 / DESC)
     comp_calls = [args for alias, args in disp.calls if alias == "find_companies"]
     assert comp_calls and comp_calls[0]["sort_by"] == "INDUSTRY_RELEVANCE_1"
@@ -523,15 +557,24 @@ def test_full_collection_render_and_compliance_gate(tmp_path):
     assert "分维度对标</h3>" not in html_text
     # Mod 19: no 口径 col in key metrics table
     assert "<th>指标</th><th>口径</th>" not in html_text
-    # Mod 21 & 22: 发布日期 / 发布机构 columns
+    # Mod 21 & 22: unified 4-col table headers
     assert '<th class="nw">发布日期</th><th>发布机构</th>' in html_text
-    assert '<th class="nw">发布日期</th><th>动态标题</th>' in html_text
+    assert '<th>标题</th><th class="nw">发布日期</th><th>核心内容</th>' in html_text
 
-    # G2: Forbidden negative/meta words trigger violations with exact field location
-    bad_res = render_region.render_html(work, {"ch1_lead": "上游偏弱且存在明显短板。"}, tmp_path / "bad.html")
+    # G2 + 1209(2) + 1209(7): Forbidden negative words, 综合评分, and rank contradiction trigger violations
+    bad_res = render_region.render_html(
+        work,
+        {
+            "ch1_lead": "上游偏弱且存在明显短板，综合评分领先。",
+            "ch4_score_lead": "上海市列第 1 位，仅次于江苏省（85.00 分）。",
+        },
+        tmp_path / "bad.html",
+    )
     assert bad_res["status"] == "violations"
     assert any(v["code"] == "forbidden_word" and "偏弱" in v["detail"] and "ch1_lead" in v["detail"] for v in bad_res["violations"])
     assert any(v["code"] == "forbidden_word" and "短板" in v["detail"] for v in bad_res["violations"])
+    assert any(v["code"] == "score_term_unify" and "综合评分" in v["detail"] for v in bad_res["violations"])
+    assert any(v["code"] == "rank_contradiction" for v in bad_res["violations"])
 
 
 def test_inspect_scope_four_tier_funnel_supersedes_child_nodes():
@@ -678,3 +721,508 @@ def test_v8_helpers_g3_g5_mod11_mod21_mod22():
     assert len(ops) == 1
     assert ops[0]["title"] == "公司新产线正式投产"
     assert ops[0]["date"] == "2026-10-01"
+
+
+def test_v9_1209_modifications_district_city_dist_and_9_metrics(tmp_path):
+    """Verify 1209(1)-(9): district city-wide 3-col table (no 占比), company tags/district enrichment, 9-item benchmark, rank_facts."""
+    portrait_dist = {
+        "状态码": "查询成功",
+        "数据": {
+            "产业编码": "XHICC002001",
+            "产业名称": "生物医药",
+            "产业体系": "SELECTED",
+            "行政区划代码": "310115",
+            "区域名称": "浦东新区",
+            "企业总数": 1800,
+            "优质主体分布": [
+                {"名称": "高新技术企业", "数量": 620},
+                {"名称": "私募创投企业", "数量": 210},
+                {"名称": "科技型中小企业", "数量": 450},
+                {"名称": "专精特新中小企业", "数量": 180},
+                {"名称": "专精特新小巨人企业", "数量": 45},
+                {"名称": "A股上市", "数量": 32},
+                {"名称": "企业技术中心", "数量": 28},
+                {"名称": "标准制定企业", "数量": 19},
+            ],
+            "注册资本分布": [{"名称": "1000万以上", "数量": 900}],
+            "经营年限分布": [{"名称": "5-10年", "数量": 700}],
+            "企业区域分布": [],
+            "园区分布": [],
+        },
+    }
+    portrait_city = {
+        "状态码": "查询成功",
+        "数据": {
+            "行政区划代码": "310000",
+            "区域名称": "上海市",
+            "企业总数": 5200,
+            "企业区域分布": [
+                {"区域代码": "310115", "区域名称": "浦东新区", "企业数量": 1800, "综合评分": 91.2, "等级": "A"},
+                {"区域代码": "310112", "区域名称": "闵行区", "企业数量": 950, "综合评分": 82.4, "等级": "B"},
+                {"区域代码": "310104", "区域名称": "徐汇区", "企业数量": 780, "综合评分": 80.1, "等级": "B"},
+            ],
+            "优质主体分布": [{"名称": "高新技术企业", "数量": 1500}],
+        },
+    }
+    portrait_peer = {
+        "状态码": "查询成功",
+        "数据": {
+            "企业总数": 1400,
+            "优质主体分布": [
+                {"名称": "私募创投企业", "数量": 160},
+                {"名称": "高新技术企业", "数量": 510},
+                {"名称": "科技型中小企业", "数量": 390},
+                {"名称": "专精特新中小企业", "数量": 140},
+                {"名称": "专精特新小巨人企业", "数量": 30},
+                {"名称": "A股上市", "数量": 20},
+                {"名称": "企业技术中心", "数量": 18},
+                {"名称": "标准制定企业", "数量": 12},
+            ],
+        },
+    }
+    portrait_cn = {
+        "状态码": "查询成功",
+        "数据": {"企业总数": 100000, "优质主体分布": [{"名称": "高新技术企业", "数量": 20000}]},
+    }
+    tree_resp = {
+        "状态码": "查询成功",
+        "数据": {
+            "产业树": {
+                "产业编码": "XHICC002001",
+                "节点名称": "生物医药",
+                "企业数量": 1800,
+                "下级节点": [
+                    {
+                        "产业编码": "xh_002001001",
+                        "节点名称": "上游研发",
+                        "链段序号": "上游",
+                        "企业数量": 900,
+                        "下级节点": [
+                            {"产业编码": "xh_002001001001", "节点名称": "CRO服务", "企业数量": 400, "下级节点": []}
+                        ],
+                    }
+                ],
+            }
+        },
+    }
+
+    def _portrait_dispatch(args):
+        rc = args.get("region_code")
+        if rc == "310115":
+            return _wrap(portrait_dist)
+        if rc == "310000":
+            return _wrap(portrait_city)
+        if rc == "320505":
+            return _wrap(portrait_peer)
+        return _wrap(portrait_cn)
+
+    disp = _FakeDispatcher(
+        {
+            "search_region_by_name": _wrap(
+                {
+                    "状态码": "查询成功",
+                    "数据": {
+                        "树": [
+                            {
+                                "名称": "上海市",
+                                "代码": "310000",
+                                "等级": "市级",
+                                "下级": [{"名称": "浦东新区", "代码": "310115", "等级": "区县级"}],
+                            }
+                        ]
+                    },
+                }
+            ),
+            "get_industry_detail": _wrap({"状态码": "查询成功", "数据": {"产业编码": "XHICC002001", "产业名称": "生物医药", "产业简介": "生物医药产业覆盖创新药研发与生产。"}}),
+            "get_industry_company_portrait": _portrait_dispatch,
+            "get_industry_chain_tree": _wrap(tree_resp),
+            "get_industry_evaluation": _wrap(
+                {
+                    "状态码": "查询成功",
+                    "数据": {
+                        "评价年份": "2025",
+                        "评分维度明细": [
+                            {"维度": "综合", "评分": 91.2, "等级": "A", "全国排名": 1, "全国同业数": 2800},
+                            {"维度": "产业规模", "评分": 92.0, "等级": "A", "全国排名": 1},
+                        ],
+                    },
+                }
+            ),
+            "get_industry_score_region_contrast": _wrap(
+                {
+                    "状态码": "查询成功",
+                    "数据": {
+                        "对比层级": "区县",
+                        "对比范围": "全国",
+                        "匹配总数": 2800,
+                        "对比结果": [
+                            {"全国排名": 1, "区域代码": "310115", "区域名称": "浦东新区", "地区全称": "上海市/上海市/浦东新区", "产业综合得分": 91.2, "产业等级": "A", "产业规模得分": 92.0},
+                            {"全国排名": 2, "区域代码": "320505", "区域名称": "苏州工业园区", "地区全称": "江苏省/苏州市/苏州工业园区", "产业综合得分": 88.7, "产业等级": "A", "产业规模得分": 89.0},
+                        ],
+                    },
+                }
+            ),
+            "get_industry_innovation": _wrap({"状态码": "查询成功", "数据": {"年份": 2026, "专利总量": 5000, "软件著作权总量": 300, "商标总量": 400}}),
+            "get_industry_financial_analysis": _wrap({"状态码": "查询成功", "数据": {"上市企业财务趋势": []}}),
+            "get_industry_financing_overview": _wrap({"状态码": "查询成功", "数据": {"事件数": 0}}),
+            "get_industry_financing_trend": _wrap({"状态码": "查询成功", "数据": {"历年趋势": []}}),
+            "get_industry_financing_events": _wrap({"状态码": "查询成功", "数据": {"融资事件列表": []}}),
+            "get_industry_investors": _wrap({"状态码": "查询成功", "数据": {"投资机构列表": []}}),
+            "get_industry_policy_list": _wrap({"状态码": "查询成功", "数据": {"政策列表": []}}),
+            "find_companies": _wrap(
+                {
+                    "状态码": "查询成功",
+                    "数据": {
+                        "总数": 1,
+                        "列表": [
+                            {
+                                "企业名称": "上海张江生物科技有限公司",
+                                "统一社会信用代码": "91310115MA1K3XYZ01",
+                                "工商信息": {"注册资本": "50000万元", "成立日期": "2018-06-15", "区县": ""},
+                                "标签信息": {},
+                            }
+                        ],
+                    },
+                }
+            ),
+            "get_enterprise_tags": _wrap(
+                {
+                    "状态码": "查询成功",
+                    "数据": {
+                        "科技标签": [
+                            "国家级专精特新小巨人",
+                            "国家级高新技术企业",
+                            "省级企业技术中心",
+                            "市级科技小巨人",
+                        ],
+                    },
+                }
+            ),
+            "get_enterprise_basic": _wrap(
+                {
+                    "状态码": "查询成功",
+                    "数据": {"注册地址": "中国（上海）自由贸易试验区张江高科技园区上海市浦东新区蔡伦路100号"},
+                }
+            ),
+            "search_opinion_events": _wrap({"状态码": "查询成功", "舆情列表": []}),
+        }
+    )
+
+    work = tmp_path / "work_dist"
+    region_collection.run_collection(
+        work,
+        {
+            "region": "浦东新区",
+            "region_code": "310115",
+            "industry": "生物医药",
+            "industry_code": "XHICC002001",
+            "industry_type": "SELECTED",
+            "as_of": "2026-12-09",
+            "mode": "full",
+        },
+        lambda: None,
+        dispatcher=disp,
+    )
+    ch01 = report_data.read_json(work / "分章材料" / "ch01.json")
+    ch03 = report_data.read_json(work / "分章材料" / "ch03.json")
+    ch04 = report_data.read_json(work / "分章材料" / "ch04.json")
+
+    assert ch01["is_district_report"] is True
+    assert ch01["city_name"] == "上海市"
+    assert any(r.get("is_local") and r.get("short_name") == "浦东新区" for r in ch01["region_distribution"])
+    # 1209(4): enriched exact-prefix tags & address-parsed district
+    comp0 = ch03["companies"][0]
+    assert comp0["established_date"] == "2018-06-15"
+    assert "国家级专精特新小巨人" in comp0["qualifications"]
+    assert "省级企业技术中心" in comp0["qualifications"]
+    assert "浦东新区" in comp0["district"]
+    # 1209(7): pre-computed rank_facts
+    assert "高 2.50 分" in ch04["rank_facts"]["reference_sentence"]
+    assert "第 1 位" in ch04["rank_facts"]["reference_sentence"]
+
+    out_html = tmp_path / "浦东新区生物医药产业发展监测报告.html"
+    res = render_region.render_html(work, {}, out_html)
+    assert res["status"] == "ready", res["violations"]
+    html_text = out_html.read_text("utf-8")
+    # 1209(1): district level label
+    assert "区县级对标" in html_text
+    assert "全国同层级（区县级）生物医药产业评分及分维度对标" in html_text
+    # 1209(3): city-wide table title without district name, 3 cols (no 占比), local row highlighted
+    assert "上海市生物医药区域产业分布" in html_text
+    assert "浦东新区生物医药区域产业分布" not in html_text
+    assert '<th>区域</th><th class="n">企业数</th><th class="n">产业评分(评级)</th>' in html_text
+    assert '<tr class="hl"><td>上海市浦东新区</td>' in html_text
+    # 1209(4): exact-prefix tags rendered with >3 truncation
+    assert "国家级专精特新小巨人、国家级高新技术企业、省级企业技术中心等" in html_text
+    # 1209(6): peer benchmark values populated for 9 items
+    assert "<td>私募创投企业</td>" in html_text and "160" in html_text
+
+
+def test_v9_six_chapter_architecture_with_search_pro(tmp_path):
+    """Verify full 6-chapter v9.0 rendering with search_pro external evidence E1..En, Ch1 SVGs, and Ch6(1)(2)(3)."""
+    def _search_pro_dispatch(args):
+        q = str(args.get("query") or "")
+        if "发展历程" in q or "定义" in q:
+            return _wrap(
+                {
+                    "pages": [
+                        {
+                            "title": "工信部解读人工智能产业发展历程",
+                            "url": "https://www.miit.gov.cn/ai-history-2026.html",
+                            "hostname": "www.miit.gov.cn",
+                            "snippet": "人工智能历经萌芽期、深度学习突破期与大模型爆发期，全球市场规模持续扩大。",
+                        }
+                    ]
+                }
+            )
+        if "市场规模" in q:
+            return _wrap(
+                {
+                    "pages": [
+                        {
+                            "title": "信通院发布2026全球与中国人工智能市场规模报告",
+                            "url": "https://www.caict.ac.cn/ai-scale-2026.html",
+                            "hostname": "www.caict.ac.cn",
+                            "snippet": "2025年全球人工智能市场规模达3200亿美元，中国核心产业规模超6000亿元。",
+                        }
+                    ]
+                }
+            )
+        if "热点" in q or "动态" in q or "趋势" in q or "大事件" in q:
+            return _wrap(
+                {
+                    "pages": [
+                        {
+                            "title": "2026世界人工智能大会发布多项行业标准",
+                            "url": "https://www.xinhuanet.com/tech/2026-07-05/waic.htm",
+                            "hostname": "www.xinhuanet.com",
+                            "snippet": "大会聚焦多模态大模型与具身智能生态，推动算力基础设施协同。",
+                        }
+                    ]
+                }
+            )
+        return _wrap(
+            {
+                "pages": [
+                    {
+                        "title": "北京市发布人工智能算力补贴专项行动方案",
+                        "url": "https://www.beijing.gov.cn/ai-action-2026.html",
+                        "hostname": "www.beijing.gov.cn",
+                        "snippet": "北京市经信局宣布设立百亿级人工智能算力券与创新基金。",
+                    }
+                ]
+            }
+        )
+
+    disp = _FakeDispatcher(
+        {
+            "search_region_by_name": _wrap({"状态码": "查询成功", "数据": {"树": [{"名称": "北京市", "代码": "110000", "等级": "市级"}]}}),
+            "get_industry_detail": _wrap({"状态码": "查询成功", "数据": {"产业编码": "XHICC005001", "产业名称": "人工智能", "产业简介": "人工智能产业覆盖算力、算法与应用。"}}),
+            "get_industry_company_portrait": _wrap(
+                {
+                    "状态码": "查询成功",
+                    "数据": {
+                        "企业总数": 12000,
+                        "优质主体分布": [{"名称": "高新技术企业", "数量": 3200}],
+                        "注册资本分布": [{"名称": "1000万以上", "数量": 4000}],
+                        "经营年限分布": [{"名称": "5-10年", "数量": 3500}],
+                        "企业区域分布": [{"区域名称": "海淀区", "企业数量": 6000, "企业数量比例": "50.0%"}],
+                        "园区分布": [],
+                    },
+                }
+            ),
+            "get_industry_chain_tree": _wrap(
+                {
+                    "状态码": "查询成功",
+                    "数据": {
+                        "产业树": {
+                            "产业编码": "XHICC005001",
+                            "节点名称": "人工智能",
+                            "企业数量": 12000,
+                            "下级节点": [
+                                {
+                                    "产业编码": "xh_005001001",
+                                    "节点名称": "基础层",
+                                    "链段序号": "上游",
+                                    "企业数量": 5000,
+                                    "下级节点": [{"产业编码": "xh_005001001001", "节点名称": "AI芯片", "企业数量": 800, "下级节点": []}],
+                                }
+                            ],
+                        }
+                    },
+                }
+            ),
+            "get_industry_evaluation": _wrap(
+                {
+                    "状态码": "查询成功",
+                    "数据": {
+                        "评价年份": "2025",
+                        "评分维度明细": [{"维度": "综合", "评分": 94.0, "等级": "A", "全国排名": 1, "全国同业数": 31}],
+                    },
+                }
+            ),
+            "get_industry_score_region_contrast": _wrap(
+                {
+                    "状态码": "查询成功",
+                    "数据": {
+                        "对比层级": "省级",
+                        "对比范围": "全国",
+                        "匹配总数": 31,
+                        "对比结果": [
+                            {"全国排名": 1, "区域代码": "110000", "区域名称": "北京市", "地区全称": "北京市", "产业综合得分": 94.0, "产业等级": "A"},
+                            {"全国排名": 2, "区域代码": "310000", "区域名称": "上海市", "地区全称": "上海市", "产业综合得分": 91.5, "产业等级": "A"},
+                        ],
+                    },
+                }
+            ),
+            "get_industry_innovation": _wrap({"状态码": "查询成功", "数据": {"年份": 2026, "专利总量": 30000}}),
+            "get_industry_financial_analysis": _wrap({"状态码": "查询成功", "数据": {"上市企业财务趋势": []}}),
+            "get_industry_financing_overview": _wrap({"状态码": "查询成功", "数据": {"事件数": 0}}),
+            "get_industry_financing_trend": _wrap({"状态码": "查询成功", "数据": {"历年趋势": []}}),
+            "get_industry_financing_events": _wrap({"状态码": "查询成功", "数据": {"融资事件列表": []}}),
+            "get_industry_investors": _wrap({"状态码": "查询成功", "数据": {"投资机构列表": []}}),
+            "get_industry_policy_list": _wrap(
+                {
+                    "状态码": "查询成功",
+                    "数据": {
+                        "政策列表": [
+                            {"政策编号": 1, "政策标题": "关于加快人工智能高质量发展的指导意见", "发布时间": "2026-05-01", "发布机构": "工业和信息化部", "政策类型": "政策文件"}
+                        ]
+                    },
+                }
+            ),
+            "find_companies": _wrap(
+                {
+                    "状态码": "查询成功",
+                    "数据": {
+                        "总数": 1,
+                        "列表": [
+                            {"企业名称": "北京智谱华章科技有限公司", "统一社会信用代码": "91110108MA01K9XYZ2", "工商信息": {"注册资本": "5000万元", "成立日期": "2019-06-11", "区县": "海淀区"}}
+                        ],
+                    },
+                }
+            ),
+            "search_opinion_events": _wrap(
+                {
+                    "状态码": "查询成功",
+                    "舆情列表": [
+                        {"标题": "智谱发布新一代多模态基座模型", "摘要": "推理效率大幅提升", "发布时间": "2026-10-15", "事件类型": "公司经营", "情感倾向": "正面", "来源": "新华社"}
+                    ],
+                }
+            ),
+            "search_pro": _search_pro_dispatch,
+        }
+    )
+
+    work = tmp_path / "work_v9"
+    region_collection.run_collection(
+        work,
+        {
+            "region": "北京市",
+            "region_code": "110000",
+            "industry": "人工智能",
+            "industry_code": "XHICC005001",
+            "industry_type": "SELECTED",
+            "as_of": "2026-12-09",
+            "mode": "full",
+        },
+        lambda: None,
+        dispatcher=disp,
+    )
+    ext_doc = report_data.read_json(work / "分章材料" / "external_evidence.json")
+    assert ext_doc["enabled"] is True
+    assert len(ext_doc["items"]) >= 3
+    first_id = ext_doc["items"][0]["id"]
+    ind_ev = next(x for x in ext_doc["items"] if x["bucket"] == "ch6_ind")
+    reg_ev = next(x for x in ext_doc["items"] if x["bucket"] == "ch6_reg")
+
+    editorial = {
+        "ch1_intro_quote": "人工智能（Artificial Intelligence，AI）是以算法模型、算力芯片与高质量数据为核心的战略性新兴产业，赋能制造、医疗与科研等多场景。",
+        "ch1_intro_paragraphs": [
+            "据中国信通院 2026 年测算，我国人工智能核心产业规模已突破 6000 亿元，大模型进入产业化落地阶段。",
+            "产业正从通用模型竞赛阶段迈向垂直行业深度融合阶段。",
+        ],
+        "ch1_history_global": "全球人工智能历经符号主义萌芽期、深度学习提速期与生成式大模型爆发期三个阶段。",
+        "ch1_history_china": "我国人工智能依托政策引导与场景优势，在大模型与多模态应用领域位居全球第一梯队。",
+        "ch1_stage_nodes": [
+            {"period": "2012-2017", "stage": "深度学习期", "event": "视觉与语音识别突破", "evidence_id": first_id},
+            {"period": "2018-2022", "stage": "预训练提速期", "event": "Transformer架构普及", "evidence_id": first_id},
+            {"period": "2023-2026", "stage": "大模型爆发期", "event": "多模态与智能体商用", "evidence_id": first_id},
+        ],
+        "ch1_scale_global_cards": [{"value": "3200亿美元", "label": "全球市场规模", "note": "2025年·中国信通院", "evidence_id": first_id}],
+        "ch1_scale_china_cards": [{"value": "6000亿元", "label": "中国核心规模", "note": "2025年·中国信通院", "evidence_id": first_id}],
+        "ch1_scale_trend": {
+            "title": "中国人工智能核心产业规模走势与预测",
+            "unit": "亿元",
+            "source_label": "中国信通院",
+            "evidence_id": first_id,
+            "points": [
+                {"year": "2024", "value": 5200, "is_forecast": False},
+                {"year": "2025", "value": 6000, "is_forecast": False},
+                {"year": "2026E", "value": 7100, "is_forecast": True},
+            ],
+        },
+        "ch1_global_share": {
+            "title": "全球人工智能区域市场份额",
+            "source_label": "中国信通院",
+            "evidence_id": first_id,
+            "segments": [{"name": "北美", "pct": 42.0}, {"name": "亚太", "pct": 33.0}, {"name": "欧洲", "pct": 25.0}],
+        },
+        "ch1_china_pattern": {
+            "title": "中国人工智能细分环节结构",
+            "unit": "%",
+            "source_label": "中国信通院",
+            "evidence_id": first_id,
+            "items": [{"name": "算力硬件", "value": 45.0}, {"name": "大模型与平台", "value": 35.0}, {"name": "行业应用", "value": 20.0}],
+        },
+        "ch6_industry_news_narrative": "2026年行业聚焦多模态标准体系与算力协同，推动技术向实体经济深度渗透。",
+        "ch6_industry_news": [
+            {
+                "title": "2026世界人工智能大会发布多项行业标准",
+                "date": "2026-07-05",
+                "core_summary": "大会发布多模态评测与算力互联标准，明确跨平台协同路线。",
+                "source": "新华网",
+                "evidence_id": ind_ev["id"],
+            }
+        ],
+        "ch6_region_news_narrative": "北京市持续加码算力券与创新基金布局，强化大模型生态先发优势。",
+        "ch6_region_news": [
+            {
+                "title": "北京市发布人工智能算力补贴专项行动方案",
+                "date": "2026-08-12",
+                "tier": "local",
+                "core_summary": "北京市于2026年8月推出百亿级算力券与专项创新基金，支持大模型研发。",
+                "source": "北京市人民政府网",
+                "evidence_id": reg_ev["id"],
+            }
+        ],
+    }
+
+    out_html = tmp_path / "北京市人工智能产业发展监测报告.html"
+    res = render_region.render_html(work, editorial, out_html)
+    assert res["status"] == "ready", res["violations"]
+    html_text = out_html.read_text("utf-8")
+    # Verify exact 6-chapter order
+    assert (
+        html_text.index("一、产业总览")
+        < html_text.index("二、产业政策指引")
+        < html_text.index("三、区域产业概况")
+        < html_text.index("四、区域产业活跃度监测")
+        < html_text.index("五、区域产业对标分析")
+        < html_text.index("六、产业热点资讯及重点企业动向")
+    )
+    # Verify Ch1 visuals rendered (quote, dual cards, timeline, forecast dashed, donut, hbar)
+    assert 'class="intro-quote"' in html_text
+    assert 'class="scale-dual"' in html_text
+    assert "产业发展阶段演进示意图" in html_text
+    assert "中国人工智能核心产业规模走势与预测" in html_text
+    assert "全球人工智能区域市场份额" in html_text
+    assert "中国人工智能细分环节结构" in html_text
+    # Verify Ch6 3 sub-sections & clickable external links
+    assert "（一）产业资讯热点</h3>" in html_text
+    assert "（二）重点区域动向</h3>" in html_text
+    assert "（三）重点企业动向</h3>" in html_text
+    assert 'class="ext-link"' in html_text
+    assert "https://www.xinhuanet.com/tech/2026-07-05/waic.htm" in html_text
+    assert "https://www.beijing.gov.cn/ai-action-2026.html" in html_text
+

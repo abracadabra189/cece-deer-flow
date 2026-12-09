@@ -485,10 +485,51 @@ def test_end_to_end_checks_and_docx_render(tmp_path: Path) -> None:
     assert good_proc.returncode == 0, f"stderr={good_proc.stderr}\nstdout={good_proc.stdout}"
     receipt = json.loads(good_proc.stdout)
     assert receipt["status"] == "ready"
+    assert receipt["theme"] in ("blue_wave", "blue_silk")
     docx_files = [Path(p) for p in receipt["files"] if p.endswith(".docx")]
     assert len(docx_files) == 1
     assert docx_files[0].is_file()
     assert zipfile.is_zipfile(docx_files[0])
+    with zipfile.ZipFile(docx_files[0]) as zf:
+        names = zf.namelist()
+        # Cover + summary + header icon + back cover images embedded
+        media = [n for n in names if n.startswith("word/media/")]
+        assert len(media) >= 4
+        settings_xml = zf.read("word/settings.xml").decode("utf-8")
+        assert "evenAndOddHeaders" in settings_xml
+        assert "updateFields" in settings_xml
+
+    # 3. Explicit themes (blue_wave & blue_silk) with TOC enabled both render cleanly
+    for theme_name in ("blue_wave", "blue_silk"):
+        t_out = tmp_path / f"out_{theme_name}"
+        t_proc = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPTS / "render_risk.py"),
+                str(stats_dir),
+                "--out-dir",
+                str(t_out),
+                "--editorial",
+                str(good_path),
+                "--theme",
+                theme_name,
+                "--toc",
+                "on",
+            ],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        assert t_proc.returncode == 0, f"theme={theme_name} stderr={t_proc.stderr}"
+        t_rec = json.loads(t_proc.stdout)
+        assert t_rec["theme"] == theme_name
+        assert t_rec["toc_enabled"] is True
+        t_docx = Path(t_rec["files"][0])
+        with zipfile.ZipFile(t_docx) as zf:
+            media = [n for n in zf.namelist() if n.startswith("word/media/")]
+            assert len(media) >= 5  # cover + summary + toc + header icon + back cover
+            doc_xml = zf.read("word/document.xml").decode("utf-8")
+            assert "摘要" in doc_xml and "目录" in doc_xml and "中国经济信息社上海总部" in doc_xml
 
 
 def test_web_news_extraction_auth_and_url_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -441,3 +441,27 @@ def test_multilabel_tag_strips_code_suffixes_and_selects_tech_node(tmp_path):
     html = out_html.read_text(encoding="utf8")
     assert "上海市、北京市" in html
     assert "xh_010007" not in html
+
+
+def test_collect_editorial_errors_batches_all_failures_in_one_pass():
+    facts = {
+        "period": "2026-11-30（周一）至 2026-12-06（周日）",
+        "disclosed": "本期29起披露，合计87.02亿元，单笔均值3.00亿元，中位数0.50亿元",
+    }
+    events = [{"company_name": "示例科技", "investors": ["红杉中国"]}]
+    proj_by_name = {"示例科技": {"company_name": "示例科技", "input_index": 0}}
+    bad_notes = {
+        "projects": [
+            {"company_name": "示例科技", "facts": "完成A轮融资。", "observation": "切入跨行业客户拓展。"}
+        ],
+        "signals": [{"title": "信号", "summary": "本期单笔均值 3.00 亿元"}],
+        "insights": [{"title": "对象错误", "现象": "写成了dict"}],
+        "checks": [],
+    }
+    errs = rw._collect_editorial_errors(bad_notes, facts, events, proj_by_name)
+    joined = "\n".join(errs)
+    assert len(errs) >= 3
+    assert "signals[0].summary" in joined
+    assert "insights[0] 的条目须为文本" in joined
+    assert "no_hangye_misuse" in joined
+
