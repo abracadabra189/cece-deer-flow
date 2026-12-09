@@ -1,4 +1,9 @@
-"""产业洞察报告单报告流水线编排（S0–S5）。退出码 0=ok / 1=门禁失败 / 2=数据全缺。"""
+"""产业洞察报告单报告流水线编排（S0–S5）。退出码 0=ok / 1=门禁失败 / 2=数据全缺。
+
+制品统一由 cecemate-format 渲染：本技能只产出数据、分析与规范 content.json，
+最终 MD/HTML/DOCX/PDF 与 artifact_check.json 都来自
+`cecemate-format/scripts/render.py content.json --out DIR --formats md,html,docx,pdf`。
+"""
 from __future__ import annotations
 
 import argparse
@@ -99,6 +104,7 @@ def s0_spec(args, rd: Path, run: Run):
         "category": industry.get("category", ""),
         "as_of": as_of, "as_of_cn": cn_date(as_of),
         "generated_cn": f"{today.year} 年 {today.month} 月 {today.day} 日",
+        "generated_iso": today.isoformat(),
         "report_no": f"{industry['code']}-{region['adcode']}-{as_of}",
         "doc_title": f"{region['name']}{industry['name']}产业洞察报告",
         "nav": NAV, "data_order": DATA_ORDER,
@@ -1014,51 +1020,22 @@ def s3_blocks(spec, data, manifest, rd: Path, run: Run, use_llm: bool):
     return blocks
 
 
-def blocks_to_md(blocks, spec):
-    title = spec.get("doc_title") or f"{spec['region_name']}{spec['industry_name']}产业洞察报告"
-    out = [f"# {title}\n"]
-    import re as _re
-    in_focus = False
-    for b in blocks:
-        t = b["t"]
-        clean = lambda s: _re.sub(r"\[\[(b|r):(.+?)\]\]", r"\2", s)  # noqa: E731
-        if b.get("qual"):
-            out.append("<!-- exempt-start -->\n")
-        if t == "h3" and "重点分析方向" in b["text"]:
-            out.append("<!-- focus-start -->\n")
-            in_focus = True
-        if t == "h1":
-            out.append(f"\n# {b['text']}\n")
-        elif t == "h2":
-            out.append(f"\n## {b['text']}\n")
-        elif t == "h3":
-            out.append(f"\n### {b['text']}\n")
-        elif t == "para":
-            out.append(clean(b["text"]) + "\n")
-            if in_focus and b["text"].startswith("重点跟踪风险"):
-                out.append("<!-- focus-end -->\n")
-                in_focus = False
-        elif t == "scope":
-            out.append(f"> 截至：{b['as_of']}　数据来源：{b['source']}\n")
-        elif t == "note":
-            out.append(f"> {clean(b['text'])}\n")
-        elif t == "chart":
-            out.append(f"![{b['title']}](charts/{b['chart_id']}.svg)\n")
-            out.append(f"> 图：{b['title']}\n")
-        elif t == "table":
-            if b.get("title"):
-                out.append(f"> 表：{b['title']}\n")
-            out.append("| " + " | ".join(b["headers"]) + " |")
-            out.append("| " + " | ".join("---" for _ in b["headers"]) + " |")
-            for r in b["rows"]:
-                out.append("| " + " | ".join(clean(str(c)) for c in r) + " |")
-            out.append("")
-        if b.get("qual"):
-            out.append("<!-- exempt-end -->\n")
-    # 输出
-    if in_focus:
-        out.append("<!-- focus-end -->\n")
-    return "\n".join(out)
+def content_seq(rd: Path) -> int:
+    """规范内容里的图/表总数：渲染器可能给图表题注编号，L3 按此豁免这些序号。"""
+    doc = json.loads((rd / "artifact" / "content.json").read_text(encoding="utf-8"))
+    return sum(1 for b in doc.get("blocks", []) if b.get("type") in ("figure", "table"))
+
+
+def render_artifacts(run: Run, rd: Path, formats: str, renderer: str, report: str = "",
+                     skip_check: bool = False):
+    args = ["--run-dir", rd, "--out", rd, "--formats", formats]
+    if renderer:
+        args += ["--cecemate-render", renderer]
+    if report:
+        args += ["--report", report]
+    if skip_check:
+        args.append("--skip-check")
+    return run.py("render_artifacts.py", *args)
 
 
 def review_document(blocks, rd: Path):
@@ -1100,6 +1077,7 @@ def main():
     ap.add_argument("--out", default="")
     ap.add_argument("--fixture", default="")
     ap.add_argument("--public-web", default="false")
+    ap.add_argument("--cecemate-render", default="")
     a = ap.parse_args()
     rd = Path(a.out) if a.out else Path("runs") / f"{a.industry_code}-{a.region_code}"
     run = Run(rd)
@@ -1110,8 +1088,6 @@ def main():
     fw = s1_framework(spec, rd, run)
     base = artifact_basename(spec)
     md_path = rd / f"{base}.md"
-    html_path = rd / f"{base}.html"
-    pdf_path = rd / f"{base}.pdf"
 
     # S2（唯一取数方式：本地 CECE MCP；离线用 --fixture）
     if not run.done("S2"):
@@ -1133,7 +1109,7 @@ def main():
         run.mark("S2", "failed", detail="no datasets")
         return 2
 
-    # S3（文稿 + 图表 SVG + 文档/表格确认）
+    # S3（文稿 + 图表 SVG + 文档/表格确认；不再产出任何制品）
     use_llm = llm_client.configured()
     if not run.done("S3"):
         blocks = s3_blocks(spec, data, manifest, rd, run, use_llm)
@@ -1143,7 +1119,6 @@ def main():
             run.mark("S3", "failed", detail=r.stderr[-400:])
             print(r.stderr, file=sys.stderr)
             return 1
-        md_path.write_text(blocks_to_md(blocks, spec), encoding="utf-8")
         review = review_document(blocks, rd)
         (rd / "review.json").write_text(json.dumps(review, ensure_ascii=False, indent=2), encoding="utf-8")
         if not review["passed"]:
@@ -1152,55 +1127,80 @@ def main():
             return 1
         run.mark("S3", "passed", charts=review["charts"], tables=review["tables"])
 
-    # S3.5（失败自动修复 1 次：去除分析段仅保留事实段）
-    n_charts = sum(1 for b in json.loads((rd / "blocks.json").read_text(encoding="utf-8")) if b["t"] == "chart")
+    # S4（内容归一：blocks/charts/manifest → 规范 content.json + figures + 校验豁免）
+    def build_content():
+        res = run.py("build_content.py", "--run-dir", rd)
+        if res.returncode != 0:
+            run.mark("S4", "failed", detail=(res.stderr or res.stdout)[-400:])
+            print(res.stderr or res.stdout, file=sys.stderr)
+        return res
+
+    if not run.done("S4"):
+        r = build_content()
+        if r.returncode != 0:
+            return 1
+        summary = json.loads(r.stdout)
+        run.mark("S4", "passed", blocks=summary["blocks"], figures=summary["figures"],
+                 tables=summary["tables"])
+
+    # S3.5（对 cecemate 渲染出的规范 MD 做三层校验；失败自动修复 1 次：去掉分析段）
     if not run.done("S3.5"):
-        r = run.py("validate_data.py", "--data-dir", P(rd, "data"), "--md", P(md_path), "--out", P(rd, "validation_report.json"), "--max-seq", n_charts)
+        r = render_artifacts(run, rd, "md", a.cecemate_render, P(rd, "artifact", "md_gate.json"),
+                             skip_check=True)
+        if r.returncode != 0:
+            run.mark("S3.5", "failed", detail=(r.stderr or r.stdout)[-400:])
+            print("规范 MD 渲染失败（cecemate-format 需支持 --formats md）：\n"
+                  + (r.stderr or r.stdout), file=sys.stderr)
+            return 1
+
+        def validate():
+            return run.py("validate_data.py", "--data-dir", P(rd, "data"), "--md", P(md_path),
+                          "--out", P(rd, "validation_report.json"), "--max-seq", content_seq(rd),
+                          "--exempt", P(rd, "artifact", "exemptions.json"))
+
+        r = validate()
         if r.returncode != 0:
             blocks = json.loads((rd / "blocks.json").read_text(encoding="utf-8"))
             blocks = [b for b in blocks if not (b["t"] == "para" and b.get("text", "").startswith(("结构上", "上述指标", "存量企业同比", "链条")))]
             (rd / "blocks.json").write_text(json.dumps(blocks, ensure_ascii=False, indent=2), encoding="utf-8")
-            md_path.write_text(blocks_to_md(blocks, spec), encoding="utf-8")
-            r = run.py("validate_data.py", "--data-dir", P(rd, "data"), "--md", P(md_path), "--out", P(rd, "validation_report.json"), "--max-seq", n_charts)
+            if build_content().returncode != 0:
+                return 1
+            r = render_artifacts(run, rd, "md", a.cecemate_render, P(rd, "artifact", "md_gate.json"),
+                                 skip_check=True)
+            if r.returncode != 0:
+                run.mark("S3.5", "failed", detail=(r.stderr or r.stdout)[-400:])
+                print(r.stderr or r.stdout, file=sys.stderr)
+                return 1
+            r = validate()
         if r.returncode != 0:
             run.mark("S3.5", "failed")
             print(r.stdout + r.stderr, file=sys.stderr)
             return 1
-        run.mark("S3.5", "passed")
+        run.mark("S3.5", "passed", md=md_path.name)
 
-    # S4（仅组装 HTML；图表 SVG 已在 S3 生成并被 HTML 直接内联）
-    if not run.done("S4"):
-        r = run.py("build_html.py", "--run-dir", rd, "--out", P(html_path))
-        if r.returncode != 0:
-            run.mark("S4", "failed", detail=r.stderr[-400:])
-            print(r.stderr, file=sys.stderr)
-            return 1
-        run.mark("S4", "passed", pages=json.loads(r.stdout).get("pages"))
-    pages = run.progress.get("S4", {}).get("pages", 0)
-
-    # S4.5
-    if not run.done("S4.5"):
-        r = run.py("check_html.py", "--html", P(html_path), "--run-dir", rd, "--out", P(rd, "check_report.json"))
-        if r.returncode != 0:
-            run.py("build_html.py", "--run-dir", rd, "--out", P(html_path))
-            r = run.py("check_html.py", "--html", P(html_path), "--run-dir", rd, "--out", P(rd, "check_report.json"))
-        if r.returncode != 0:
-            run.mark("S4.5", "failed")
-            print(r.stdout + r.stderr, file=sys.stderr)
-            return 1
-        run.mark("S4.5", "passed")
-
-    # S5
+    # S5（cecemate-format 渲染四件套 + artifact_check.json 门禁）
     status = "passed"
+    gate = {}
     if not run.done("S5"):
-        r = run.py("make_pdf.py", "--html", P(html_path), "--out", P(pdf_path), "--expect-pages", pages)
+        r = render_artifacts(run, rd, "md,html,docx,pdf", a.cecemate_render)
+        gate_path = rd / "artifact_gate.json"
+        if gate_path.exists():
+            gate = json.loads(gate_path.read_text(encoding="utf-8"))
         if r.returncode == 3:
             status = "degraded"
         elif r.returncode != 0:
-            status = "degraded"
-        run.mark("S5", status, detail=r.stdout.strip()[-300:])
-    print(json.dumps({"run_dir": str(rd), "status": status,
-                      "artifacts": [md_path.name, html_path.name, pdf_path.name]}, ensure_ascii=False))
+            run.mark("S5", "failed", detail=(r.stderr or r.stdout)[-400:])
+            print((r.stderr or r.stdout) + json.dumps(gate, ensure_ascii=False)[:2000], file=sys.stderr)
+            return 1
+        run.mark("S5", status, artifacts=[Path(f["path"]).name for f in gate.get("formats", {}).values()
+                                          if f.get("produced")],
+                 limitations=gate.get("limitations", []))
+    else:
+        status = run.progress.get("S5", {}).get("status", "passed")
+    artifacts = [f"{base}.{ext}" for ext in ("md", "html", "docx", "pdf")
+                 if (rd / f"{base}.{ext}").exists()]
+    print(json.dumps({"run_dir": str(rd), "status": status, "artifacts": artifacts,
+                      "limitations": gate.get("limitations", [])}, ensure_ascii=False))
     return 0
 
 

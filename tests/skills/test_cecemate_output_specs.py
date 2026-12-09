@@ -1,213 +1,271 @@
-"""Regression tests for the CeCeMate document and web output skills."""
+"""Output-spec tests for the CeCeMate deterministic artifact engine.
+
+`content.json` is the only source of truth: Markdown, HTML, DOCX and PDF are
+rendered from it by `scripts/render.py`, share one heading-numbering rule, and
+are validated together by `scripts/check_artifact.py`.
+"""
 
 from __future__ import annotations
 
+import json
+import os
+import shutil
 import subprocess
 import sys
-import zipfile
 from pathlib import Path
 
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-DOC_SKILL = ROOT / "skills" / "public" / "cecemate-doc-spec"
-WEB_SKILL = ROOT / "skills" / "public" / "cecemate-html-report"
+SKILL = ROOT / "skills" / "public" / "cecemate-format"
+SCRIPTS = SKILL / "scripts"
+CHART = SKILL / "examples" / "figures" / "chart.svg"
 
 
-def _run(script: Path, target: Path) -> subprocess.CompletedProcess[str]:
+def _run(script: Path, *args: object) -> subprocess.CompletedProcess[str]:
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
     return subprocess.run(
-        [sys.executable, str(script), str(target)],
+        [sys.executable, str(script), *(str(arg) for arg in args)],
         text=True,
         capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
         check=False,
     )
 
 
-def _write_docx(
-    path: Path,
-    *,
-    logo_location: str | None = "header",
-    with_disclaimer: bool = True,
-    trailing_text: str = "",
-) -> None:
-    disclaimer = "内容由 AI 生成，请核实重要信息" if with_disclaimer else "普通正文"
-    body_drawing = (
-        '<w:drawing><a:blip r:embed="rIdLogo"/></w:drawing>'
-        if logo_location == "body"
-        else ""
-    )
-    header_drawing = (
-        '<w:drawing><a:blip r:embed="rIdLogo"/></w:drawing>'
-        if logo_location == "header"
-        else ""
-    )
-    body_relationships = (
-        '<Relationship Id="rIdLogo" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.png"/>'
-        if logo_location == "body"
-        else ""
-    )
-    document = f"""<?xml version="1.0" encoding="UTF-8"?>
-    <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-      xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-      xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
-      <w:body>
-        <w:p>{body_drawing}<w:r><w:t>{disclaimer}</w:t></w:r></w:p>
-        <w:p><w:r><w:t>{trailing_text}</w:t></w:r></w:p>
-        <w:tbl><w:tblPr><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="4800"/><w:gridCol w:w="4939"/></w:tblGrid></w:tbl>
-        <w:sectPr><w:headerReference w:type="default" r:id="rIdHeader"/><w:footerReference w:type="default" r:id="rIdFooter"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1361" w:bottom="1361" w:left="1083" w:right="1083"/></w:sectPr>
-      </w:body>
-    </w:document>"""
-    footer = """<?xml version="1.0" encoding="UTF-8"?>
-    <w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-      <w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r></w:p>
-    </w:ftr>"""
-    header = f"""<?xml version="1.0" encoding="UTF-8"?>
-    <w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-      xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-      xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><w:p>{header_drawing}</w:p></w:hdr>"""
-    with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr("[Content_Types].xml", "<Types/>")
-        archive.writestr("word/document.xml", document)
-        archive.writestr("word/header1.xml", header)
-        archive.writestr("word/footer1.xml", footer)
-        archive.writestr(
-            "word/_rels/document.xml.rels",
-            f"""<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-          <Relationship Id="rIdHeader" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>
-          <Relationship Id="rIdFooter" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>{body_relationships}</Relationships>""",
-        )
-        archive.writestr(
-            "word/_rels/header1.xml.rels",
-            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdLogo" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.png"/></Relationships>',
-        )
-        if logo_location:
-            archive.writestr(
-                "word/media/logo.png", (DOC_SKILL / "assets" / "logo.png").read_bytes()
-            )
+def _workspace(tmp_path: Path, payload: dict) -> Path:
+    workspace = tmp_path / "workspace"
+    (workspace / "figures").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(CHART, workspace / "figures" / "chart.svg")
+    content = workspace / "content.json"
+    content.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    return content
 
 
-def test_skill_entrypoints_are_discoverable_and_chinese() -> None:
-    for skill_dir, name, display_name in (
-        (DOC_SKILL, "cecemate-doc-spec", "CeCeMate 文档规范"),
-        (WEB_SKILL, "cecemate-html-report", "CeCeMate 网页规范"),
-    ):
-        entry = skill_dir / "SKILL.md"
-        content = entry.read_text(encoding="utf-8")
-        assert f"name: {name}" in content
-        assert f"display_name: {display_name}" in content
-        assert "description:" in content
-        assert "references/" in content
-        assert (skill_dir / "assets" / "logo.png").is_file()
+def _web_blocks_payload() -> dict:
+    return {
+        "meta": {"title": "组件全格式", "date": "2026-11-24"},
+        "blocks": [
+            {
+                "type": "hero",
+                "title": "产业风险简报",
+                "lead": "一句话导语。",
+                "chips": ["报告编号：A-1", "更新时间：2026-11-24"],
+                "tags": [{"text": "信息", "tone": "info"}],
+            },
+            {
+                "type": "metrics",
+                "items": [
+                    {
+                        "label": "成交额",
+                        "value": "18,426",
+                        "unit": "万元",
+                        "change": "↑ 23.8%",
+                        "tone": "success",
+                    }
+                ],
+            },
+            {
+                "type": "chart_row",
+                "primary": {"src": "figures/chart.svg", "caption": "图 1　趋势", "source": "来源：测试"},
+                "secondary": {"src": "figures/chart.svg", "caption": "图 2　结构", "source": "来源：测试"},
+            },
+            {
+                "type": "conclusion",
+                "title": "综合研判",
+                "paragraphs": ["判断正文。"],
+                "findings": ["发现一", "发现二"],
+            },
+            {"type": "matrix", "items": [{"title": "主体 A", "status": "风险", "text": "说明。"}]},
+            {"type": "timeline", "items": [{"date": "2026-11-21", "title": "事件一", "text": "说明。"}]},
+            {"type": "tags", "items": [{"text": "关注", "tone": "warning"}]},
+            {
+                "type": "data_note",
+                "source": "测试数据",
+                "scope": "全量",
+                "period": "2026 年",
+                "limitations": ["样本有限"],
+            },
+            {"type": "callout", "tone": "warning", "text": "需要复核。"},
+            {"type": "actions", "items": [{"label": "下载", "href": "#", "variant": "primary"}]},
+        ],
+    }
 
 
-def test_web_skill_focuses_only_on_web_deliverables() -> None:
-    content = (WEB_SKILL / "SKILL.md").read_text(encoding="utf-8")
-    reference = (WEB_SKILL / "references" / "web-spec.md").read_text(encoding="utf-8")
+def test_output_name_prefers_meta_filename_then_title(tmp_path: Path) -> None:
+    payload = {"meta": {"title": "报告标题", "filename": "自定义名称", "date": "2026-11-18"}, "blocks": [
+        {"type": "paragraph", "text": "正文。"}
+    ]}
+    content = tmp_path / "content.json"
+    content.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
-    assert "cecemate-doc-spec" not in content
-    assert "该用网页还是文档" not in reference
-    assert "文档（Word/PDF）侧的规则" not in reference
-    assert "文档规范第" not in reference
-    assert "echarts" not in reference.lower()
-    assert "| A01 |" not in reference
-    assert "| A24 |" not in reference
-
-
-def test_document_checker_accepts_core_compliant_docx(tmp_path: Path) -> None:
-    document = tmp_path / "compliant.docx"
-    _write_docx(document)
-
-    result = _run(DOC_SKILL / "check" / "check_doc.py", document)
-
+    result = _run(SCRIPTS / "render_md.py", content, "--out", tmp_path / "out")
     assert result.returncode == 0, result.stderr
+    assert (tmp_path / "out" / "自定义名称.md").is_file()
+    assert not (tmp_path / "out" / "报告标题.md").exists()
 
 
-def test_document_checker_reports_missing_required_content(tmp_path: Path) -> None:
-    document = tmp_path / "missing-logo-and-disclaimer.docx"
-    _write_docx(document, logo_location=None, with_disclaimer=False)
-
-    result = _run(DOC_SKILL / "check" / "check_doc.py", document)
-
-    assert result.returncode == 1
-    assert "D-LOGO" in result.stderr
-    assert "D-DISCLAIMER" in result.stderr
-
-
-def test_document_checker_rejects_logo_in_body_instead_of_header(
-    tmp_path: Path,
-) -> None:
-    document = tmp_path / "body-logo.docx"
-    _write_docx(document, logo_location="body")
-
-    result = _run(DOC_SKILL / "check" / "check_doc.py", document)
-
-    assert result.returncode == 1
-    assert "D-LOGO" in result.stderr
-
-
-def test_document_checker_requires_final_single_disclaimer(tmp_path: Path) -> None:
-    document = tmp_path / "misplaced-disclaimer.docx"
-    _write_docx(document, trailing_text="结尾正文")
-
-    result = _run(DOC_SKILL / "check" / "check_doc.py", document)
-
-    assert result.returncode == 1
-    assert "D-DISCLAIMER" in result.stderr
-
-
-def test_web_checker_accepts_core_compliant_html(tmp_path: Path) -> None:
-    page = tmp_path / "compliant.html"
-    page.write_text(
-        """<!doctype html><html lang="zh-CN"><head><title>上海产业报告</title>
-        <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="generator" content="CeCeMate">
-        <link rel="icon" href="data:image/svg+xml,%3Csvg/%3E">
-        <style>:root { --blue-600:#016ADE; --gray-000:#FFFFFF; --gray-400:#E0E6EB; --gray-1200:#282B2E; --fs-body:14px; }</style>
-        </head><body><header><img class="logo-mark" src="assets/logo.png" alt="行业洞察logo"></header>
-        <main><section><h1>报告</h1></section><section class="disclaimer">内容由 AI 生成，请核实重要信息</section></main>
-        <footer><img class="logo-mark" src="assets/logo.png" alt="行业洞察logo"></footer></body></html>""",
+def test_output_name_sanitizes_illegal_and_reserved_names(tmp_path: Path) -> None:
+    content = tmp_path / "content.json"
+    content.write_text(
+        json.dumps(
+            {
+                "meta": {"title": "报告:2026/Q3?", "date": "2026-11-18"},
+                "blocks": [{"type": "paragraph", "text": "正文。"}],
+            },
+            ensure_ascii=False,
+        ),
         encoding="utf-8",
     )
+    assert _run(SCRIPTS / "render_md.py", content, "--out", tmp_path / "illegal").returncode == 0
+    assert (tmp_path / "illegal" / "报告-2026-Q3-.md").is_file()
 
-    result = _run(WEB_SKILL / "check" / "check_web.py", page)
-
-    assert result.returncode == 0, result.stderr
-
-
-def test_web_checker_allows_non_branding_metadata_and_nested_content(
-    tmp_path: Path,
-) -> None:
-    page = tmp_path / "minimal.html"
-    page.write_text(
-        """<html><head></head><body><header><img src="assets/logo.png" alt="logo"></header>
-        <main><div class="wrap"><section><h1>报告</h1></section><section class="disclaimer"><p>内容由 AI 生成，请核实重要信息</p></section></div></main>
-        <footer><img src="assets/logo.png" alt="logo"></footer></body></html>""",
+    content.write_text(
+        json.dumps(
+            {
+                "meta": {"title": "标题", "filename": "CON", "date": "2026-11-18"},
+                "blocks": [{"type": "paragraph", "text": "正文。"}],
+            },
+            ensure_ascii=False,
+        ),
         encoding="utf-8",
     )
+    assert _run(SCRIPTS / "render_md.py", content, "--out", tmp_path / "reserved").returncode == 0
+    assert (tmp_path / "reserved" / "文档.md").is_file()
 
-    result = _run(WEB_SKILL / "check" / "check_web.py", page)
 
+def test_render_adapter_produces_title_named_files(tmp_path: Path) -> None:
+    pytest.importorskip("docx")
+    content = _workspace(tmp_path, _web_blocks_payload())
+    out = tmp_path / "outputs" / "组件全格式"
+
+    result = _run(SCRIPTS / "render.py", content, "--out", out, "--formats", "md,html,docx")
+    assert result.returncode == 0, result.stderr
+    for suffix in ("md", "html", "docx"):
+        assert (out / f"组件全格式.{suffix}").is_file()
+    assert not (out / "组件全格式.pdf").exists()
+
+
+def test_figures_resolve_relative_to_content_json(tmp_path: Path) -> None:
+    pytest.importorskip("docx")
+    content = _workspace(tmp_path, _web_blocks_payload())
+    out = tmp_path / "outputs"
+
+    result = _run(SCRIPTS / "render.py", content, "--out", out, "--formats", "md,docx", "--skip-check")
     assert result.returncode == 0, result.stderr
 
+    markdown = (out / "组件全格式.md").read_text(encoding="utf-8")
+    assert "![图 1　趋势](figures/figure-01.svg)" in markdown
+    assert "![图 2　结构](figures/figure-02.svg)" in markdown
+    assert (out / "figures" / "figure-01.svg").is_file()
+    assert (out / "figures" / "figure-02.svg").is_file()
+    assert any(path.suffix == ".png" for path in (out / "figures").iterdir())
 
-def test_web_checker_reports_missing_logo_and_disclaimer(tmp_path: Path) -> None:
-    page = tmp_path / "invalid.html"
-    page.write_text(
-        '<html><head><meta name="viewport" content="width=device-width, maximum-scale=1"></head><body><main><section>正文</section></main><iframe src="x"></iframe></body></html>',
-        encoding="utf-8",
-    )
 
-    result = _run(WEB_SKILL / "check" / "check_web.py", page)
+def test_web_only_blocks_render_in_every_format(tmp_path: Path) -> None:
+    pytest.importorskip("docx")
+    content = _workspace(tmp_path, _web_blocks_payload())
+    out = tmp_path / "outputs"
 
+    render = _run(SCRIPTS / "render.py", content, "--out", out, "--formats", "md,html,docx")
+    assert render.returncode == 0, render.stderr
+
+    markdown = (out / "组件全格式.md").read_text(encoding="utf-8")
+    for fragment in ("**产业风险简报**", "一句话导语。", "- 成交额：18,426 万元（↑ 23.8%）", "标签：信息"):
+        assert fragment in markdown
+
+    page = (out / "组件全格式.html").read_text(encoding="utf-8")
+    for class_name in ("hero", "metrics", "chart-row", "conclusion-grid", "matrix-grid", "timeline"):
+        assert class_name in page
+
+    from docx import Document
+
+    texts = [paragraph.text for paragraph in Document(out / "组件全格式.docx").paragraphs]
+    for fragment in ("产业风险简报", "一句话导语。", "成交额：18,426 万元（↑ 23.8%）", "标签：信息"):
+        assert any(fragment in text for text in texts)
+
+    check = _run(SCRIPTS / "check_artifact.py", content, "--out", out, "--formats", "md,html,docx")
+    assert check.returncode == 0, check.stderr
+    report = json.loads((out / "artifact_check.json").read_text(encoding="utf-8"))
+    assert report["expected"]["figures"] == 2
+    for fmt in ("md", "html", "docx"):
+        assert report["artifacts"][fmt]["counts"]["figures"] == 2
+
+
+def test_markdown_keeps_source_text_verbatim(tmp_path: Path) -> None:
+    payload = {
+        "meta": {"title": "原文保真", "date": "2026-11-18"},
+        "blocks": [
+            {"type": "paragraph", "text": "成交额 **18,426.6 万元**，同比增长 23.8%。"},
+            {"type": "list", "ordered": True, "items": ["第一项", "第二项"]},
+            {"type": "paragraph", "text": "第二段。"},
+        ],
+    }
+    content = tmp_path / "content.json"
+    content.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    result = _run(SCRIPTS / "render_md.py", content, "--out", tmp_path / "out")
+    assert result.returncode == 0, result.stderr
+    markdown = (tmp_path / "out" / "原文保真.md").read_text(encoding="utf-8")
+    assert "成交额 **18,426.6 万元**，同比增长 23.8%。" in markdown
+    assert "1. 第一项\n2. 第二项" in markdown
+    assert "第二段。" in markdown
+
+
+def test_article_numbering_mode_is_shared(tmp_path: Path) -> None:
+    pytest.importorskip("docx")
+    payload = {
+        "meta": {"title": "条款编号", "date": "2026-11-18", "numbering": "article"},
+        "blocks": [
+            {"type": "heading", "level": 1, "text": "定义"},
+            {"type": "heading", "level": 2, "text": "术语"},
+            {"type": "heading", "level": 1, "text": "义务"},
+        ],
+    }
+    content = tmp_path / "content.json"
+    content.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    out = tmp_path / "out"
+
+    result = _run(SCRIPTS / "render.py", content, "--out", out, "--formats", "md,html,docx", "--skip-check")
+    assert result.returncode == 0, result.stderr
+
+    markdown = (out / "条款编号.md").read_text(encoding="utf-8")
+    page = (out / "条款编号.html").read_text(encoding="utf-8")
+    from docx import Document
+
+    texts = [paragraph.text for paragraph in Document(out / "条款编号.docx").paragraphs]
+    for rendered in ("第一条　定义", "1.1 术语", "第二条　义务"):
+        assert rendered in markdown
+        assert rendered in page
+        assert rendered in texts
+
+
+def test_check_artifact_fails_and_reports_when_a_format_is_missing(tmp_path: Path) -> None:
+    content = _workspace(tmp_path, _web_blocks_payload())
+    out = tmp_path / "outputs"
+
+    result = _run(SCRIPTS / "check_artifact.py", content, "--out", out, "--formats", "md,html")
     assert result.returncode == 1
-    assert "W-DISCLAIMER" in result.stderr
-    assert "W-LOGO" in result.stderr
-    assert "W-IFRAME" not in result.stderr
+    assert "A-FILE" in result.stderr
+    report = json.loads((out / "artifact_check.json").read_text(encoding="utf-8"))
+    assert report["ok"] is False
+    assert {issue.split("：")[0] for issue in report["issues"]} == {"A-FILE"}
 
 
-def test_web_checker_requires_html_file(tmp_path: Path) -> None:
-    page = tmp_path / "report.txt"
-    page.write_text("not html", encoding="utf-8")
+def test_render_rejects_unknown_block_in_every_format(tmp_path: Path) -> None:
+    pytest.importorskip("docx")
+    payload = {
+        "meta": {"title": "未知块", "date": "2026-11-18"},
+        "blocks": [{"type": "mystery"}],
+    }
+    content = tmp_path / "content.json"
+    content.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
-    result = _run(WEB_SKILL / "check" / "check_web.py", page)
-
-    assert result.returncode == 1
-    assert "W-PACKAGE" in result.stderr
+    for script in ("render_md.py", "content_blocks.py", "render_docx.py"):
+        result = _run(SCRIPTS / script, content, "--out", tmp_path / "out")
+        assert result.returncode == 1
+        assert "mystery" in result.stderr

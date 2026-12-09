@@ -1,7 +1,7 @@
 # CeCeMate content.json
 
-DOCX / PDF 渲染器只接受这一份结构化输入。HTML 遵循网页规范直接生成完整页面，
-不经过本结构化渲染链路，以便根据内容建立合适的信息层级。不要手写 DOCX。
+Markdown / HTML / DOCX / PDF 渲染器只接受这一份结构化输入，四种格式都从它确定性渲染。
+不要手写 DOCX，也不要手写 HTML。
 
 ## 顶层结构
 
@@ -37,8 +37,8 @@ DOCX / PDF 渲染器只接受这一份结构化输入。HTML 遵循网页规范�
 目录是**可选**的：内容里给 `toc` 才生成。没有 `toc` 时，DOCX 模板里的目录页
 会被整页删除，不会留下空白页。
 
-输出文件名为 `<title>.<ext>`；标题里的 Windows 非法字符会被替换为 `-`，没有
-标题时回退为 `文档`。
+输出文件名为 `<meta.filename 或 meta.title>.<ext>`；标题里的 Windows 非法字符会被替换
+为 `-`，没有标题时回退为 `文档`，最长 80 字符。
 
 ## blocks
 
@@ -48,8 +48,10 @@ DOCX / PDF 渲染器只接受这一份结构化输入。HTML 遵循网页规范�
 { "type": "heading", "level": 1, "text": "整体表现" }
 ```
 
-`level` 只能是 1 / 2 / 3。DOCX 由渲染器根据 `meta.numbering` 自动生成编号，
-输入里不要手写“一、”“1.1”；Web 按 `text` 原样输出（如需编号请直接写进 text）。
+`level` 只能是 1 / 2 / 3。四种格式都由渲染器根据 `meta.numbering` 自动生成编号，
+输入里不要手写“一、”“1.1”。摘要标题不编号，正文标题连续编号，`numbered: false`
+的标题不消耗章节号。Markdown 把文档标题写成一级 `#`，正文标题相应下移一级
+（level 1 → `##`、level 2 → `###`、level 3 → `####`）。
 
 摘要、目录、附录、结论等不应参与章节编号的标题，加 `"numbered": false`：
 
@@ -88,8 +90,10 @@ DOCX / PDF 渲染器只接受这一份结构化输入。HTML 遵循网页规范�
 
 - `caption`、`source`、`columns`、`rows` 均必填；
 - `columns[].align` 取 `left` 或 `right`；
-- DOCX 必须为每列提供 `width_cm`；Web 可省略并按列均分；总和会自动缩放到 17.18cm；
-- 每行长度必须等于 `columns` 长度。
+- DOCX 必须为每列提供 `width_cm`；HTML / PDF / Markdown 可省略并按列均分；
+  总和会自动缩放到 17.18cm；
+- 每行长度必须等于 `columns` 长度；
+- Markdown 输出 GFM 表格，`align: right` 的列右对齐，单元格里的 `|` 与换行会被转义。
 
 ### figure
 
@@ -107,6 +111,7 @@ DOCX / PDF 渲染器只接受这一份结构化输入。HTML 遵循网页规范�
 - 只接受 SVG / PNG / JPG / WEBP；
 - `caption`、`source` 必填；
 - SVG 会被 HTML 内联、PDF 直接渲染、DOCX 用 PyMuPDF 以 300dpi 栅格化；
+- Markdown 把图形复制到输出目录的 `figures/figure-NN.<ext>` 并写成相对图片链接；
 - SVG 不得包含 `<script>`、`foreignObject`、事件属性或外部引用。
 
 ### toc
@@ -117,8 +122,9 @@ DOCX / PDF 渲染器只接受这一份结构化输入。HTML 遵循网页规范�
 
 DOCX 根据正文一至三级标题生成自动目录并在交付前更新真实页码，摘要不入目录。
 需要 LibreOffice 和 UNO Python，缺少依赖时明确失败，不能交付占位页码。
-content 里的 `toc` 只作为开关；Web 生成锚点链接，PDF 生成静态页码。
-建议把 `toc` 放在 Web/PDF 正文最前面；如前面还有摘要，摘要页也会计入页码。
+content 里的 `toc` 只作为开关；HTML / PDF 的打印版生成锚点链接，Markdown 生成
+缩进列表（只收录参与编号的标题）。建议把 `toc` 放在正文最前面；如前面还有摘要，
+摘要页也会计入页码。
 
 ### page_break
 
@@ -127,6 +133,7 @@ content 里的 `toc` 只作为开关；Web 生成锚点链接，PDF 生成静态
 ```
 
 用于明确要求的强制分页。目录、摘要、正文边界由渲染器处理，无需额外插入。
+Markdown 输出 `<!-- pagebreak -->` 标记。
 
 ### callout
 
@@ -135,11 +142,12 @@ content 里的 `toc` 只作为开关；Web 生成锚点链接，PDF 生成静态
 ```
 
 `tone` 取 `info` / `success` / `warning` / `danger` / `neutral`，只影响描边和图标色。
-DOCX 中按普通正文段落输出。
+DOCX 中按普通正文段落输出，Markdown 输出带语气标签的引用块。
 
 ### Web 组件 blocks
 
-以下 block 用于 HTML 网页；PDF/DOCX 会尽量按普通内容输出。
+以下 block 在 HTML / PDF 中按组件排版；DOCX 与 Markdown 降级为纯文本段落或列表，
+不会新增标题层级，因此标题编号与目录在四种格式中保持一致。
 
 ```json
 { "type": "hero", "title": "产业风险简报", "lead": "一句话导语。",
@@ -192,12 +200,12 @@ DOCX 中按普通正文段落输出。
 
 ### Web 模块
 
-PDF 打印版支持上述扩展内容块；它们是否使用、使用多少由内容需要决定。HTML 不使用
-这些结构化块，遵循 [`web-spec.md`](web-spec.md) 直接生成页面。
+HTML 与 PDF 打印版支持上述扩展内容块；它们是否使用、使用多少由内容需要决定。
+这些块的视觉表达遵循 [`web-spec.md`](web-spec.md)，由确定性模板实现，不由模型手写页面。
 
 ## 固定项
 
-- Logo：由模板固定在页头/页脚（Web）或封面/页眉（DOCX），输入不得覆盖；
+- Logo：由模板固定在页头/页脚（HTML）或封面/页眉（DOCX / PDF），输入不得覆盖；
 - 免责声明：由模板固定在篇尾，输入不得重复；
 - 表格、图、章节编号：由渲染器落版，输入只提供内容。
 
@@ -205,14 +213,17 @@ PDF 打印版支持上述扩展内容块；它们是否使用、使用多少由�
 
 ```
 outputs/<title>/
+├── <title>.md
 ├── <title>.html
 ├── <title>.docx
 ├── <title>.pdf
 ├── <title>.print.html   # PDF 的中间打印版
+├── artifact_check.json  # check_artifact.py 的校验报告
 ├── assets/logo.png
 └── figures/
 ```
 
-`meta.title` 决定文件名；标题里的非法字符会被替换为 `-`，没有标题时回退为 `文档`。
+`meta.filename`（缺省用 `meta.title`）决定文件名；标题里的非法字符会被替换为 `-`，
+没有标题时回退为 `文档`。
 
 PDF 使用 WeasyPrint 从同一份 JSON 生成独立打印版；不要把 DOCX 转成 PDF。

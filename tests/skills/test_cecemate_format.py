@@ -1,10 +1,11 @@
-"""Regression tests for the CeCeMate format skill (JSON -> HTML/DOCX)."""
+"""Regression tests for the CeCeMate format skill (content.json -> MD/HTML/DOCX/PDF)."""
 
 from __future__ import annotations
 
 import base64
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -16,6 +17,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SKILL = ROOT / "skills" / "public" / "cecemate-format"
+SCRIPTS = SKILL / "scripts"
 CONFIG = SKILL / "brand-config.json"
 LOGO = SKILL / "assets" / "logo.png"
 TEMPLATE = SKILL / "templates" / "doc.docx"
@@ -23,12 +25,25 @@ ONE_PIXEL_PNG = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x0
 
 
 def _run(script: Path, *args: object) -> subprocess.CompletedProcess[str]:
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
     return subprocess.run(
         [sys.executable, str(script), *(str(arg) for arg in args)],
         text=True,
         capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
         check=False,
     )
+
+
+def _skip_without_toc_update(result: subprocess.CompletedProcess[str]) -> None:
+    """Skip when LibreOffice / UNO Python cannot update the table of contents."""
+    message = (result.stderr or "") + (result.stdout or "")
+    if result.returncode != 0 and ("LibreOffice" in message or "UNO" in message):
+        pytest.skip("目录页码更新需要 LibreOffice 与 UNO Python")
 
 
 def _copy_zip(source: Path, target: Path, replacements: dict[str, bytes]) -> None:
@@ -229,16 +244,31 @@ def test_render_defaults_to_docx_only(tmp_path: Path) -> None:
     assert not (out / "行业洞察人工智能企业风险研究报告.pdf").exists()
 
 
-def test_render_orchestrator_rejects_html_format(tmp_path: Path) -> None:
+def test_render_orchestrator_rejects_unknown_format(tmp_path: Path) -> None:
     payload = _content_payload()
     content = tmp_path / "content.json"
     content.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     out = tmp_path / "out"
 
-    web = _run(SKILL / "scripts" / "render.py", content, "--out", out, "--formats", "html")
-    assert web.returncode == 1
-    assert "html" in web.stderr.lower()
-    assert not (out / "行业洞察人工智能企业风险研究报告.html").exists()
+    result = _run(SKILL / "scripts" / "render.py", content, "--out", out, "--formats", "xlsx")
+    assert result.returncode == 1
+    assert "xlsx" in result.stderr.lower()
+    assert not out.exists()
+
+
+def test_render_orchestrator_renders_requested_formats(tmp_path: Path) -> None:
+    pytest.importorskip("docx")
+    payload = _content_payload()
+    payload["meta"]["title"] = "多格式验证"
+    content = tmp_path / "content.json"
+    content.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    out = tmp_path / "out"
+
+    result = _run(SCRIPTS / "render.py", content, "--out", out, "--formats", "md,html,docx")
+    assert result.returncode == 0, result.stderr
+    for suffix in ("md", "html", "docx"):
+        assert (out / f"多格式验证.{suffix}").is_file()
+    assert not (out / "多格式验证.pdf").exists()
 
 
 def test_web_responsive_css(tmp_path: Path) -> None:
@@ -550,7 +580,8 @@ def test_docx_toc_is_updated_before_delivery(tmp_path: Path) -> None:
     content.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     out = tmp_path / "out"
 
-    result = _run(SKILL / "scripts" / "render_docx.py", content, "--out", out)
+    result = _run(SCRIPTS / "render_docx.py", content, "--out", out)
+    _skip_without_toc_update(result)
     assert result.returncode == 0, result.stderr
     with zipfile.ZipFile(out / f"{payload['meta']['title']}.docx") as archive:
         document = archive.read("word/document.xml").decode("utf-8")
@@ -560,6 +591,22 @@ def test_docx_toc_is_updated_before_delivery(tmp_path: Path) -> None:
     assert "_Toc" in document
     assert "右键更新目录" not in document
     assert "updateFields" in settings
+
+
+def test_docx_toc_reports_the_update_dependency(tmp_path: Path) -> None:
+    pytest.importorskip("docx")
+    if shutil.which("soffice") or shutil.which("libreoffice"):
+        pytest.skip("已安装 LibreOffice，依赖缺失分支不适用")
+    payload = _content_payload()
+    payload["blocks"].insert(0, {"type": "toc", "title": "目录"})
+    content = tmp_path / "content.json"
+    content.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    result = _run(SCRIPTS / "render_docx.py", content, "--out", tmp_path / "out")
+    assert result.returncode == 1
+    assert "LibreOffice" in result.stderr
+    assert "缺少" in result.stderr
+    assert not (tmp_path / "out" / "行业洞察人工智能企业风险研究报告.docx").exists()
 
 
 def test_pdf_renderer_round_trip(tmp_path: Path) -> None:
@@ -576,3 +623,262 @@ def test_pdf_renderer_round_trip(tmp_path: Path) -> None:
 
     check = _run(SKILL / "scripts" / "check_pdf_required.py", pdf)
     assert check.returncode == 0, check.stderr
+
+
+def _numbered_payload(with_toc: bool = False) -> dict:
+    blocks: list[dict] = [
+        {"type": "heading", "level": 1, "text": "摘要", "numbered": False},
+        {"type": "paragraph", "text": "摘要正文。"},
+    ]
+    if with_toc:
+        blocks.append({"type": "toc", "title": "目录"})
+    blocks.extend(
+        [
+            {"type": "heading", "level": 1, "text": "整体表现"},
+            {"type": "heading", "level": 2, "text": "核心指标"},
+            {
+                "type": "table",
+                "caption": "表 1　核心指标",
+                "source": "数据来源：测试",
+                "columns": [
+                    {"label": "指标", "align": "left", "width_cm": 8},
+                    {"label": "本期", "align": "right", "width_cm": 9},
+                ],
+                "rows": [["融资额", "18,426.6"]],
+            },
+            {
+                "type": "figure",
+                "src": "figures/chart.svg",
+                "caption": "图 1　趋势",
+                "source": "数据来源：测试",
+            },
+            {"type": "page_break"},
+            {"type": "heading", "level": 1, "text": "结论", "numbered": False},
+            {"type": "callout", "tone": "warning", "text": "需要复核。"},
+            {
+                "type": "data_note",
+                "source": "测试数据",
+                "scope": "全量",
+                "period": "2026 年",
+                "limitations": ["样本有限"],
+            },
+        ]
+    )
+    return {"meta": {"title": "编号一致性", "date": "2026-11-18", "numbering": "chapter"}, "blocks": blocks}
+
+
+def _write_numbered_content(tmp_path: Path, with_toc: bool = False) -> Path:
+    (tmp_path / "figures").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(
+        SKILL / "examples" / "figures" / "chart.svg", tmp_path / "figures" / "chart.svg"
+    )
+    content = tmp_path / "content.json"
+    content.write_text(
+        json.dumps(_numbered_payload(with_toc), ensure_ascii=False), encoding="utf-8"
+    )
+    return content
+
+
+def test_render_md_follows_document_numbering(tmp_path: Path) -> None:
+    content = _write_numbered_content(tmp_path, with_toc=True)
+    out = tmp_path / "out"
+
+    result = _run(SCRIPTS / "render_md.py", content, "--out", out)
+    assert result.returncode == 0, result.stderr
+    markdown = (out / "编号一致性.md").read_text(encoding="utf-8")
+
+    assert markdown.startswith("# 编号一致性\n")
+    assert "## 摘要" in markdown
+    assert "## 一、整体表现" in markdown
+    assert "### 1.1 核心指标" in markdown
+    assert "## 结论" in markdown
+    assert "二、结论" not in markdown
+    assert "**目录**\n\n- 一、整体表现\n  - 1.1 核心指标" in markdown
+    assert "| 指标 | 本期 |" in markdown
+    assert "| --- | ---: |" in markdown
+    assert "![图 1　趋势](figures/figure-01.svg)" in markdown
+    assert (out / "figures" / "figure-01.svg").is_file()
+    assert "<!-- pagebreak -->" in markdown
+    assert "> **提示**：需要复核。" in markdown
+    assert "> 来源：测试数据" in markdown
+    assert markdown.rstrip().endswith("内容由 AI 生成，请核实重要信息")
+
+
+def test_render_md_escapes_table_cells_and_is_deterministic(tmp_path: Path) -> None:
+    payload = _content_payload()
+    payload["meta"]["title"] = "转义验证"
+    payload["blocks"] = [
+        {
+            "type": "table",
+            "caption": "表 1　转义",
+            "source": "数据来源：测试",
+            "columns": [
+                {"label": "指标|列", "align": "left", "width_cm": 8},
+                {"label": "本期", "align": "right", "width_cm": 9},
+            ],
+            "rows": [["含|竖线", "第一行\n第二行"]],
+        }
+    ]
+    content = tmp_path / "content.json"
+    content.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    first = _run(SCRIPTS / "render_md.py", content, "--out", tmp_path / "one")
+    second = _run(SCRIPTS / "render_md.py", content, "--out", tmp_path / "two")
+    assert first.returncode == 0 and second.returncode == 0, first.stderr + second.stderr
+    one = (tmp_path / "one" / "转义验证.md").read_text(encoding="utf-8")
+    two = (tmp_path / "two" / "转义验证.md").read_text(encoding="utf-8")
+    assert one == two
+    assert "| 指标\\|列 | 本期 |" in one
+    assert "| 含\\|竖线 | 第一行<br>第二行 |" in one
+
+
+def test_render_md_rejects_unknown_block(tmp_path: Path) -> None:
+    payload = _content_payload()
+    payload["blocks"].append({"type": "mystery"})
+    content = tmp_path / "content.json"
+    content.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    result = _run(SCRIPTS / "render_md.py", content, "--out", tmp_path / "out")
+    assert result.returncode == 1
+    assert "mystery" in result.stderr
+
+
+def test_render_md_rejects_missing_figure(tmp_path: Path) -> None:
+    payload = _content_payload()
+    payload["blocks"].append(
+        {"type": "figure", "src": "figures/missing.svg", "caption": "图 1", "source": "来源"}
+    )
+    content = tmp_path / "content.json"
+    content.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    result = _run(SCRIPTS / "render_md.py", content, "--out", tmp_path / "out")
+    assert result.returncode == 1
+    assert "图形不存在" in result.stderr
+
+
+def test_html_applies_the_same_numbering_as_docx(tmp_path: Path) -> None:
+    pytest.importorskip("docx")
+    content = _write_numbered_content(tmp_path)
+    out = tmp_path / "out"
+
+    result = _run(SCRIPTS / "render.py", content, "--out", out, "--formats", "html,docx", "--skip-check")
+    assert result.returncode == 0, result.stderr
+
+    page = (out / "编号一致性.html").read_text(encoding="utf-8")
+    assert '<h1 id="sec-1">摘要</h1>' in page
+    assert '<h1 id="sec-2">一、整体表现</h1>' in page
+    assert '<h2 id="sec-3">1.1 核心指标</h2>' in page
+    assert '<h1 id="sec-4">结论</h1>' in page
+    assert "@media (max-width: 480px)" in page
+    assert "overflow-x: auto" in page
+
+    from docx import Document
+
+    texts = [paragraph.text for paragraph in Document(out / "编号一致性.docx").paragraphs]
+    for expected in ("摘要", "一、整体表现", "1.1 核心指标", "结论"):
+        assert expected in texts
+
+
+def test_docx_parity_counts_libreoffice_contents_heading() -> None:
+    import importlib.util
+
+    scripts = str(SCRIPTS)
+    sys.path.insert(0, scripts)
+    try:
+        spec = importlib.util.spec_from_file_location("cecemate_check_artifact", SCRIPTS / "check_artifact.py")
+        assert spec and spec.loader
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(scripts)
+    assert "ContentsHeading" in module.DOCX_HEADING_STYLES
+
+
+def test_check_artifact_accepts_a_consistent_multi_format_delivery(tmp_path: Path) -> None:
+    pytest.importorskip("docx")
+    content = _write_numbered_content(tmp_path)
+    out = tmp_path / "out"
+
+    render = _run(SCRIPTS / "render.py", content, "--out", out, "--formats", "md,html,docx")
+    assert render.returncode == 0, render.stderr
+
+    result = _run(SCRIPTS / "check_artifact.py", content, "--out", out, "--formats", "md,html,docx")
+    assert result.returncode == 0, result.stderr
+    report = json.loads((out / "artifact_check.json").read_text(encoding="utf-8"))
+    assert report["ok"] is True
+    assert report["expected"]["headings"] == 4
+    assert report["expected"]["tables"] == 1
+    assert report["expected"]["figures"] == 1
+    for fmt in ("md", "html", "docx"):
+        assert report["artifacts"][fmt]["counts"] == {"headings": 4, "tables": 1, "figures": 1}
+        assert report["artifacts"][fmt]["title_found"] is True
+
+
+def test_check_artifact_reports_missing_artifact(tmp_path: Path) -> None:
+    content = _write_numbered_content(tmp_path)
+    out = tmp_path / "out"
+    assert _run(SCRIPTS / "render_md.py", content, "--out", out).returncode == 0
+
+    result = _run(SCRIPTS / "check_artifact.py", content, "--out", out, "--formats", "md,docx")
+    assert result.returncode == 1
+    assert "A-FILE" in result.stderr
+    report = json.loads((out / "artifact_check.json").read_text(encoding="utf-8"))
+    assert report["ok"] is False
+    assert report["artifacts"]["docx"]["exists"] is False
+
+
+def test_check_artifact_reports_schema_essentials(tmp_path: Path) -> None:
+    payload = _content_payload()
+    payload["meta"].pop("date")
+    content = tmp_path / "content.json"
+    content.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    result = _run(SCRIPTS / "check_artifact.py", content, "--out", tmp_path / "out", "--formats", "md")
+    assert result.returncode == 1
+    assert "A-SCHEMA-DATE" in result.stderr
+
+
+def test_check_artifact_reports_parity_and_placeholder_drift(tmp_path: Path) -> None:
+    content = _write_numbered_content(tmp_path, with_toc=True)
+    out = tmp_path / "out"
+    assert _run(SCRIPTS / "render_md.py", content, "--out", out).returncode == 0
+    page = out / "编号一致性.md"
+    page.write_text(
+        page.read_text(encoding="utf-8")
+        .replace("  - 1.1 核心指标\n", "")
+        .replace("### 1.1 核心指标\n\n", "")
+        + "\n{{CONTENT}}\n",
+        encoding="utf-8",
+    )
+
+    result = _run(SCRIPTS / "check_artifact.py", content, "--out", out, "--formats", "md")
+    assert result.returncode == 1
+    assert "A-PARITY-HEADINGS" in result.stderr
+    assert "A-PLACEHOLDER" in result.stderr
+
+
+def test_check_artifact_reports_remote_html_resources(tmp_path: Path) -> None:
+    content = _write_numbered_content(tmp_path)
+    out = tmp_path / "out"
+    assert _run(SCRIPTS / "content_blocks.py", content, "--out", out).returncode == 0
+    page = out / "编号一致性.html"
+    page.write_text(
+        page.read_text(encoding="utf-8").replace(
+            "</head>",
+            '<script src="https://example.com/x.js"></script>'
+            '<link rel="stylesheet" href="theme.css"></head>',
+        ),
+        encoding="utf-8",
+    )
+
+    result = _run(SCRIPTS / "check_artifact.py", content, "--out", out, "--formats", "html")
+    assert result.returncode == 1
+    assert "A-REMOTE-HTML" in result.stderr
+    assert "A-HTML-SELF" in result.stderr
+
+
+def test_check_artifact_rejects_unknown_format(tmp_path: Path) -> None:
+    content = _write_numbered_content(tmp_path)
+    result = _run(SCRIPTS / "check_artifact.py", content, "--out", tmp_path / "out", "--formats", "pptx")
+    assert result.returncode == 1
+    assert "pptx" in result.stderr

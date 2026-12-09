@@ -1,4 +1,9 @@
-"""S3.5 数据校验：L1 schema / L2 一致性 / L3 文稿数字回溯。退出码 0=pass 1=fail。"""
+"""S3.5 数据校验：L1 schema / L2 一致性 / L3 文稿数字回溯。退出码 0=pass 1=fail。
+
+L3 针对 cecemate-format 渲染出的规范 MD；框架性文字（qual / 重点分析方向 /
+meta 字面量）不再用 HTML 注释标记，而是由 build_content.py 写入 exemptions.json，
+本脚本按片段精确剔除，不改动被校验的 MD 本身。
+"""
 from __future__ import annotations
 
 import argparse
@@ -11,6 +16,7 @@ P0_DATASETS = {"score", "chain", "ent_trend"}
 EXEMPT_YEARS = set(range(1900, 2101))
 EXEMPT_CONSTS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 100, 1000, 10000, 0.0}
 HEADER = ["dataset", "as_of", "source_cmd", "fetched_at", "unit", "rows"]
+_SEPARATORS = set(" \t\r\n*`|\\")
 
 
 def _f(v):
@@ -158,7 +164,61 @@ def derived_values(data):
     return out
 
 
-def l3_check(md_text, data, failures, max_seq=0):
+def load_exempt(path):
+    """exemptions.json → 片段列表；文件缺失视为无豁免。"""
+    if not path:
+        return []
+    p = Path(path)
+    if not p.is_file():
+        return []
+    doc = json.loads(p.read_text(encoding="utf-8"))
+    fragments = doc.get("fragments") if isinstance(doc, dict) else doc
+    return [str(item) for item in (fragments or []) if str(item).strip()]
+
+
+def _norm_map(text):
+    """去掉空白/强调/表格分隔符后的文本，及其在原文中的下标映射。"""
+    chars, index = [], []
+    for position, char in enumerate(text):
+        if char in _SEPARATORS:
+            continue
+        chars.append(char)
+        index.append(position)
+    return "".join(chars), index
+
+
+def remove_fragments(text, fragments):
+    """按片段剔除豁免文字；按原文下标切回，避免相邻数字被拼接。"""
+    if not fragments:
+        return text
+    norm, index = _norm_map(text)
+    spans = []
+    for fragment in fragments:
+        needle = "".join(ch for ch in str(fragment) if ch not in _SEPARATORS)
+        if len(needle) < 4:
+            continue
+        start = 0
+        while True:
+            found = norm.find(needle, start)
+            if found < 0:
+                break
+            spans.append((index[found], index[found + len(needle) - 1] + 1))
+            start = found + len(needle)
+    if not spans:
+        return text
+    spans.sort()
+    out, last = [], 0
+    for begin, end in spans:
+        if begin < last:
+            continue
+        out.append(text[last:begin])
+        out.append(" ")
+        last = end
+    out.append(text[last:])
+    return "".join(out)
+
+
+def l3_check(md_text, data, failures, max_seq=0, fragments=()):
     allowed = derived_values(data)
     for d in data.values():
         rows = d.get("rows", [])
@@ -186,6 +246,8 @@ def l3_check(md_text, data, failures, max_seq=0):
     cleaned = re.sub(r"<!-- exempt-start -->.*?<!-- exempt-end -->", " ", cleaned, flags=re.S)
     cleaned = re.sub(r"\d{4}-\d{1,2}(?:-\d{1,2})?", " ", cleaned)
     cleaned = re.sub(r"\d{4} 年 \d{1,2} 月 \d{1,2} 日", " ", cleaned)
+    cleaned = re.sub(r"(\]\()[^)]*(\))", r"\1\2", cleaned)  # 图片/链接目标（figures/figure-01.svg）不是报告数字
+    cleaned = remove_fragments(cleaned, fragments)
     tokens = re.findall(r"\d[\d,]*(?:\.\d+)?%?", cleaned)
     for t in tokens:
         pct = t.endswith("%")
@@ -212,6 +274,7 @@ def main():
     ap.add_argument("--md", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--max-seq", type=int, default=0)
+    ap.add_argument("--exempt", default="", help="exemptions.json：L3 豁免片段（qual/focus/meta）")
     a = ap.parse_args()
     data_dir, md = Path(a.data_dir), Path(a.md)
     data, _ = load_data(data_dir)
@@ -219,7 +282,7 @@ def main():
     l1_checks(data, failures)
     l2_checks(data, failures)
     if md.exists():
-        l3_check(md.read_text(encoding="utf-8"), data, failures, a.max_seq)
+        l3_check(md.read_text(encoding="utf-8"), data, failures, a.max_seq, load_exempt(a.exempt))
     blocking = [f for f in failures if f["level"] == "L3" or
                 (f["level"] in ("L1", "L2") and f["dataset"] in P0_DATASETS)]
     report = {"passed": not blocking, "checks": sorted({f["rule"] for f in failures}) or ["all"],

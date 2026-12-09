@@ -1,56 +1,40 @@
-# HTML 渲染标准规则（分页 / 封面 / 页眉页脚 / 图表 / 表格）
+# 制品渲染规则（content.json → cecemate-format 四件套）
 
-页面：A4 210×297mm；`.page` 固定尺寸容器，`page-break-after: always`；`@page { size: A4; margin: 0 }`。
-正文页内容盒：宽 178mm（左右边距各 16mm），高 243mm（上 18mm 含页眉、下 16mm 含页脚之间）。
-页眉/页脚/页码作为每页重复 DOM 渲染（不依赖 running elements），封面与封底不渲染页眉页脚页码。
+版式、封面、页眉页脚、目录、编号、免责声明与品牌 Logo **全部由 `cecemate-format` 负责**，
+本技能不再自建 HTML/PDF 流水线（旧 `build_html.py` / `check_html.py` / `make_pdf.py` 已下线）。
 
-## 1. 封面版式（cover）
+## 1. 唯一渲染入口
 
-背景色 `#F5F7FA`。坐标以页面左上为原点，单位 mm：
+```bash
+python ../cecemate-format/scripts/render.py <run-dir>/artifact/content.json \
+  --out <run-dir> --formats md,html,docx,pdf
+```
 
-| 元素 | 位置/尺寸 | 样式 |
-| --- | --- | --- |
-| logo 方块 | (16, 16)，16×16mm，圆角 2.5mm | 蓝色渐变 `#1B7FD4→#0FA0E0`，内嵌白色"新华社/XINHUA NEWS"与网络节点图（`assets/logo.svg`） |
-| 平台名"行业洞察" | (36, 18.5) | 24pt 加粗，`#333E48` |
-| 平台副题"产业数据服务平台" | (36, 27) | 11pt，`#9AA5B1`，字距 1.2mm |
-| 报告名"产业洞察报告" | (16, 52) | 40pt 加粗，`#0B5CAD` |
-| 主题"<地区><产业>" | (16, 80) | 20pt，`#333333` |
-| 章节导航条 | (16, 93) | 12pt，`#9AA5B1`，章名间 6mm 间距（产业评分 产业图谱 企业画像 产业创新 产业发展） |
-| 左侧短横线 | y=100，x 0→120mm | 0.8mm 实线，`#D9DDE3` |
-| 波浪背景 | 右侧中部起笔 sweeping 至左下 | 三条贝塞尔带：`#EDF1F6`（宽）、`#C7DAEC`、`#A9C6E4`（窄），见 `assets/cover_wave.svg` |
-| 免责句 | (16, 214)，宽 178mm | 11pt，`#6B7280`："本报告生成时间为 <YYYY 年 M 月 D 日>，报告内容基于合法取得的信息编制而成，仅供参考使用。" |
+`scripts/render_artifacts.py` 负责编排与门禁：逐格式确认 `<标题>.md/.html/.docx/.pdf` 落盘可用
+（HTML 闭合、DOCX 是有效 zip、PDF 有 `%PDF` 头），再读取 cecemate 写出的 `artifact_check.json`
+（`ok` 与 `issues`）判定通过；缺 WeasyPrint 等可选引擎时降级交付其余格式，其余缺失一律失败。
 
-## 2. 页眉（正文每页）
+## 2. 输入侧硬约束（保证四件套一致）
 
-高 12mm，顶边距 10mm，左右对齐 16mm 边线：
-- 左：logo 8mm 方块 + "行业洞察" 10.5pt 加粗 `#333E48` + 其下"产业数据服务平台" 6.5pt `#9AA5B1`（字距 0.6mm）；
-- 右："产业洞察报告" 10.5pt `#8A94A6`，与 logo 垂直居中对齐；
-- 页眉下不留分割线，与正文首块间距 6mm。
+- 标题**不写**手写编号（“一、”“1.1”），由渲染器按 `meta.numbering` 统一编号；
+  不参与编号的标题（执行摘要、附录）标 `numbered: false`。
+- 表格必须给 `caption`、`source`、`columns[].label/align/width_cm`，每行单元格数等于列数；
+- 图必须是 `figures/` 下相对 `content.json` 的静态 SVG/PNG/JPG/WEBP，
+  不得含 `<script>`、`foreignObject`、事件属性或外链（`charts_svg.py` 产出的 SVG 已满足）；
+- 只用 `**加粗**` 一种行内语法；表格单元格保持纯文本；
+- 不写目录 `toc` 块（避免 DOCX 目录页码更新依赖 LibreOffice/UNO，离线环境不可用）。
 
-## 3. 页脚（正文每页）
+## 3. 图表与表格样式
 
-页码居中，距底 8mm，9pt `#333333`；正文首页编 1；封面/封底无页码。
+- 图表为内联 SVG（`render_charts.py` 生成，`charts/charts.json` 存档 spec 便于复渲染）；
+  色板与字体 tokens 见 `assets/theme.json`，打印友好、色盲可辨；图例置底、标签防重叠（>8 类合并"其他"）。
+- 图题与表题由渲染器按 Caption 样式落版；每图每表带“截至：YYYY-MM-DD　数据来源：<source>”。
+- 数值列右对齐、千分位英文逗号；单位入表头；表注（来源/口径）置于表下。
 
-## 4. 封底（back cover）
+## 4. 自包含与校验
 
-- 波浪带置于右上（封面波浪的镜像简化版）；
-- 居中：logo 20mm + "行业洞察" 22pt `#333E48` + "产业数据服务平台" 12pt `#9AA5B1` + 网址 14pt `#9C27B0` 下划线；
-- 底部信息条：左侧二维码占位 22mm（`assets/qr_placeholder.svg`，有授权资产后替换），右侧"中国经济信息社上海总部" 12pt 加粗 + 细分割线 + 地址/邮箱 10pt `#333333` 双栏。
-
-## 5. 分页装箱规则（build_html）
-
-- block 类型：`h1/h2/h3/para/scope/chart/table/note`；高度估算：para = ceil(字数/47)×6.7mm；h1=14mm、h2=11mm、h3=9mm（含间距）；scope=6mm；chart = 图高+标题 10mm+scope 6mm；table = 表头 8mm + Σ行高（行高 = 7mm × ceil(最长单元格字数/该列字数上限)）。
-- 贪心装箱：块不可跨页（table 除外）；`h2/h3` 必须与后继块同页（widow 控制）；table 按行切分跨页且每页重复 `<thead>`，切分不落在单元格内部（超长单元格先截断+附录全文）。
-- 单图高度 ≤120mm、宽 ≤178mm；一页最多 2 图；图与表不混排同页（除非剩余空间足够整块）。
-
-## 6. 图表与表格样式
-
-- 图表为内联 SVG（`render_charts.py` 生成），无外部 JS/CSS/图片；`charts.json` 存档 spec 便于复渲染。
-- 图题居中 11pt `#333` 置于图上；数据范围块（`截至：YYYY-MM-DD　数据来源：<source>`）9pt `#8A94A6` 居中置于图题下。
-- 表题居中 11pt 置于表上；表头底色 `#EFF3F8`、10pt 加粗；正文 10pt；数值列右对齐、千分位英文逗号；单位入表头；表注（来源/口径）9pt `#8A94A6` 置于表下。
-- 强调色：事实强调 `#1667B8`；风险/异动 `#E64545`；章标题 `#1667B8` 加粗；节标题同色小一号。
-- 色板与字体 tokens 见 `assets/theme.json`；打印友好、色盲可辨；图例置底、标签防重叠（>8 类合并"其他"）。
-
-## 7. 单文件自包含
-
-`report.html` 必须内联全部 CSS/SVG；禁止外链 css/js/img/font；禁止 `NaN/undefined/None` 文本泄漏（check_html 硬门）。
+- HTML 由 cecemate 内联 CSS/SVG/Logo，不引用外链资源；`check_web_required.py` 校验 Logo 与免责声明；
+- DOCX/PDF 由各自 checker 校验品牌与交付完整性；`check_artifact.py` 做跨格式一致性
+  （标题、表格、图形数量与关键标题）并写出 `artifact_check.json`；
+- 本技能不再产出 `check_report.json` / `pdf_check.json`；交付校验只看 `artifact_gate.json`
+  与 `artifact_check.json`。

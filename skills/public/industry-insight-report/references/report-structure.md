@@ -4,9 +4,9 @@
 
 ## 0. 封面 / 执行摘要 / 封底
 
-1. 封面：见 `html-rules.md §1`；增强项：报告编号 `<industry_code>-<region_code>-<as_of>` 与版本 v1 置于免责句上一行 9pt。
-2. 执行摘要（1 页，新增）：评分结论一句话 + 3–5 条关键发现（每条=事实数字+含义）+ 数据范围一句话（as_of、来源、口径）。
-3. 封底：见 `html-rules.md §4`。
+1. 封面：由 cecemate-format 按 `meta`（title/subtitle/report_id/period/scope/author/date/version）落版，本技能不排版。
+2. 执行摘要（1 页）：评分结论一句话 + 3–5 条关键发现（每条=事实数字+含义）+ 数据范围一句话（as_of、来源、口径）。
+3. 封底与免责声明：cecemate-format 模板固定，输入不得重复。
 
 ## 1. 正文五章与展示点
 
@@ -38,22 +38,39 @@
 - 七 结论与建议：3–5 条核心结论（评分、结构、区域、创新、资本）；按政府/企业/投资机构提出建议；附风险提示与下一步监测指标。仅由校验过数据支撑，事实与推断分句。
 - 附录 A 指标定义。数据未获取到的章节不生成，不保留空标题或“暂缺”占位段。
 
-## 3. 数据范围块（强制）
+## 3. blocks → content.json 映射（S4）
+
+`scripts/build_content.py` 把 `blocks.json` 归一成 cecemate 的 `content.json`：
+
+| block | content.json | 说明 |
+| --- | --- | --- |
+| `h1/h2/h3` | `heading`（level 1/2/3） | 去掉手写编号；`执行摘要` 标 `region: summary` 且 `numbered: false`，正文首个一级标题标 `region: body`，`附录` 开头标题 `numbered: false`；章内没有 h2 时 h3 按 level 2 落版（避免渲染出 "6.0.1"） |
+| `para` | `paragraph` | `[[b:…]]` / `[[r:…]]` → `**…**`（content.json 只支持加粗） |
+| `scope` | `data_note` | 保留 `来源` 与 `截至` 时间范围 |
+| `chart` | `figure` | `src=figures/<chart_id>.svg`（复制到 `artifact/figures/`），带 caption 与“截至/数据来源” source |
+| `table` | `table` | caption=表题，source=表注，columns 带 `label/align/width_cm`（合计 17.18cm），单元格去掉强调标记保持纯文本 |
+| `note` | `callout`（tone=info） | 口径提示 |
+
+`qual` 与“重点分析方向”段落的豁免**不写进制品**：build_content 把这些文本片段写进
+`artifact/exemptions.json`，`validate_data.py --exempt` 按片段剔除后再做 L3 回溯。
+
+## 4. 数据范围块（强制）
 
 每图每表必带：`截至：YYYY-MM-DD　数据来源：<source>`（source 取自 `data_manifest.json`）。
 
-## 4. 表格规范
+## 5. 表格规范
 
-跨页重复表头；数值右对齐千分位；单位入表头；表题上、表注下；长文本列限宽换行，单元格超 6 行截断并在表注说明。
+数值列 `align: right`（千分位英文逗号）、文本列 `left`；单位入表头；长文本列按内容宽度分配 `width_cm`；
+跨页重复表头、行不跨页由 cecemate-format 落版。
 
-## 5. 分析推理规范（每节三段）
+## 6. 分析推理规范（每节三段）
 
 1. 观察（What）：只引用数据包数字的模板事实段（槽位插值，话术对齐样张）。
 2. 归因（Why）：分析段，须标注依据或列为假设；禁止无源因果。
 3. 含义（So What）：条件式含义/建议；风险与异动用红色强调，事实强调用蓝色。
 事实句与推断句不得混在同一句；未获取到数据的章节直接跳过，不用“数据暂缺”占位，不推测填充。
 
-## 6. 数字与文本规范
+## 7. 数字与文本规范
 
 千分位英文逗号；百分比两位小数；金额统一展示单位（万元/亿元）并存元值；日期 `YYYY-MM-DD`；
-章标题"一、二、…"、节"3.1"、子节"(1)"；禁用"章节/部分"前缀与夸张词（解码、DNA、秘诀等）。
+章节编号由渲染器生成（章"一、二、…"、节"3.1"、子节"(1)"），输入不写编号；禁用"章节/部分"前缀与夸张词（解码、DNA、秘诀等）。

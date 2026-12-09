@@ -17,6 +17,6 @@
 | 融资趋势/创投趋势 | dual_bar_line | render_dual_bar_line | 左轴金额(亿元)柱、右轴件数线；轴单位标注 |
 | 财务指数 | line_index | render_line_index | 基线 100 参考线；总/平均双线 |
 | 融资区域/关键技术等 Top10 | hbar / table | render_hbar | 降序、值标签外置；文本长表优先 table |
-| 龙头/申请人/园区/事件/政策 | table | build_html 表格 | 跨页重复表头；长文本截断并在表注说明 |
+| 龙头/申请人/园区/事件/政策 | table | content.json `table`（cecemate 落版） | 跨页重复表头；长文本截断并在表注说明 |
 
 通用规则：色板取 `assets/theme.json`；标签防重叠（自动旋转/抽稀）；数值轴自动 ticks；所有图带图题+数据范围块；图高默认 90mm（tree 120mm、score_bar 60mm）。
