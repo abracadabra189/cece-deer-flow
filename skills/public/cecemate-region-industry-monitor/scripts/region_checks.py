@@ -134,7 +134,9 @@ def run_checks(bundle: dict[str, Any]) -> dict[str, Any]:
 
     fin_ov = bundle.get("financing_overview") or {}
     fin_tr = bundle.get("financing_trend") or {}
-    if not fin_ov.get("事件数") and not (fin_tr.get("历年趋势") or []):
+    fin_ev = bundle.get("financing_events") or []
+    act_inv = bundle.get("active_investors") or []
+    if not fin_ov.get("事件数") and not (fin_tr.get("历年趋势") or []) and not fin_ev and not act_inv:
         deleted_sections.append("ch2_financing")
         missing_modules.append({"module": "资金活跃度", "section": "ch2_financing", "reason": "平台未返回有效融资数据"})
 

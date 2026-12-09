@@ -227,7 +227,20 @@ def test_render_weekly_preserves_brand_visuals_and_delivers_next_action(tmp_path
         "rounds": ["天使轮", "Pre-A轮", "A轮", "A+轮"],
         "tech_only": True,
     }
-    norm = wb.process_financing([raw_event()], scope)
+    norm = wb.process_financing(
+        [
+            raw_event(),
+            raw_event(
+                {
+                    "融资方": ["星图视觉科技有限公司"],
+                    "投资方": ["北京新一代人工智能科技产业投资基金合伙企业"],
+                    "融资金额（万元）": "1000",
+                    "新华产业": "AI SaaS",
+                }
+            ),
+        ],
+        scope,
+    )
     selected = wb.rank_candidate_pool(norm["events"], norm["rankings"], norm["raw_events"], Decimal(10000))[:1]
     bundle = {
         "basic": {"成立日期": "2026-03-01", "注册资本": "5000万元", "企业简介": "专注高性能集成电路设计。"},
@@ -312,6 +325,16 @@ def test_render_weekly_preserves_brand_visuals_and_delivers_next_action(tmp_path
 
     html = full_html.read_text(encoding="utf8")
     assert "本期融资情况速览" in html
+    industry_groups = re.findall(
+        r'<div class="industry-group"><h3 class="group">.*?</h3>'
+        r'<div class="tbl-wrap"><table class="tbl wk">',
+        html,
+    )
+    assert len(industry_groups) == 2
+    assert html.index("融资 TOP10 产业") < html.index("数据说明") < html.index("本期融资情况速览")
+    assert "hero-wave-near 6s linear infinite" in html
+    assert "hero-wave-far 6s linear -3s infinite" in html
+    assert "prefers-reduced-motion: no-preference" in html
     assert "14 类科技赛道" in html
     assert "口径：左为产业链分类，右为信源原始产业节点。" in html
     assert "直接持股 40%" in html and "合计控制比例 65%" in html

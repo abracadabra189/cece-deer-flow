@@ -278,6 +278,13 @@ skills:
       notification_required_tools: [bash, present_files]
       notification_task: region-industry-collection
       notification_recursion_limit: 1000
+    cecemate-marketing-financial-analysis:
+      required_tools: [marketing_submit_collection]
+      allowed_tools: [read_file, marketing_resolve_scope, ask_clarification]
+      notification_tools: [read_file, write_file, bash, present_files]
+      notification_required_tools: [bash, present_files]
+      notification_task: marketing-financial-collection
+      notification_recursion_limit: 1000
 
 mcp_tasks:
   enabled: true
@@ -382,7 +389,7 @@ sandbox:
   prewarm: true
   prewarm_max_concurrent: 1
   container_prefix: cece-harness-sandbox
-  replicas: 8
+  replicas: 12
   idle_timeout: 600
   ownership:
     type: redis

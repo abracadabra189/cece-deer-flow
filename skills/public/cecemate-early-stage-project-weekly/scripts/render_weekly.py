@@ -117,14 +117,25 @@ def event_tables(events: list[dict], verified_controllers: dict[str, str]) -> st
                 )
             )
         groups.append(
-            f'<div class="group"><span class="g-ic" aria-hidden="true"></span><b>{h(chain)}</b></div>'
+            '<div class="industry-group">'
+            f'<h3 class="group"><span class="g-ic" aria-hidden="true"></span>{h(chain)}</h3>'
             + table(
                 "wk",
                 ["序号", "项目", "轮次", "金额", "产业节点", "实控人", "投资机构", "地区"],
                 rows,
             )
+            + "</div>"
         )
     return "".join(groups)
+
+
+def _strip_md(text: str) -> str:
+    """Strip inline Markdown markers (**, __, `, leading # headings) so raw syntax never leaks into HTML."""
+    s = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
+    s = re.sub(r"__(.+?)__", r"\1", s)
+    s = re.sub(r"`([^`]+)`", r"\1", s)
+    s = re.sub(r"^\s*#{1,6}\s+", "", s)
+    return s.replace("**", "").strip(" \u3000")
 
 
 def _resolve_editorial_text(text, facts: dict[str, str], structured: bool, field_name: str) -> str:
@@ -135,6 +146,7 @@ def _resolve_editorial_text(text, facts: dict[str, str], structured: bool, field
 
     if not isinstance(text, str):
         raise ValueError(f"{field_name} 的条目须为文本")
+    text = _strip_md(text)
     if structured and re.search(r"(?:均值|中位数|平均(?:金额)?)[为约是\s]*(?:人民币)?\d+(?:\.\d+)?\s*(?:亿|万)元", text):
         raise ValueError(f"{field_name} 本期汇总均值和中位数请引用 {{{{metric:disclosed}}}}、{{{{metric:after_top1}}}} 或 {{{{metric:after_top3}}}}")
     if structured:
@@ -150,14 +162,39 @@ def _resolve_editorial_text(text, facts: dict[str, str], structured: bool, field
     return re.sub(r"\{\{metric:([^{}]+)\}\}", resolve, text)
 
 
+def _split_long_insight_title(title: str, max_len: int = 28) -> tuple[str, str]:
+    """If an insight title exceeds max_len, split cleanly at punctuation so overflow moves into 现象."""
+    if len(title) <= max_len:
+        return title, ""
+    for sep_re in (r"[。；;]", r"[，,：:、]"):
+        for m in re.finditer(sep_re, title):
+            if 6 <= m.start() <= max_len:
+                head = title[: m.start()].strip(" \u3000：:；;，,")
+                tail = title[m.end() :].strip(" \u3000")
+                if head:
+                    return head, tail
+    return title, ""
+
+
 def insight_cards(lines: list[str]) -> str:
     cards = []
     for i, line in enumerate(lines, 1):
-        parts = re.split(r"(现象|解读|线索)[：:]", line)
-        title = parts[0].strip(" \n：:；;")
-        rows = [(label, value.strip(" \n；;")) for label, value in zip(parts[1::2], parts[2::2])]
+        cleaned = _strip_md(line)
+        parts = re.split(r"(现象|解读|线索)[：:]", cleaned)
+        title = _strip_md(parts[0]).strip(" \u3000\n：:；;*")
+        rows = [(label, _strip_md(value).strip(" \u3000\n；;")) for label, value in zip(parts[1::2], parts[2::2])]
         if not rows:
-            title, rows = "", [("现象", line)]
+            title, rows = "", [("现象", cleaned)]
+        elif len(title) > 28:
+            short_title, overflow = _split_long_insight_title(title, max_len=28)
+            title = short_title
+            if overflow:
+                for idx, (lbl, val) in enumerate(rows):
+                    if lbl == "现象":
+                        rows[idx] = (lbl, f"{overflow}；{val}" if val else overflow)
+                        break
+                else:
+                    rows.insert(0, ("现象", overflow))
         heading = f"<h3>{h(title)}</h3>" if title else ""
         cards.append(f'<div class="insight"><div class="insight-h">{badge(i)}{heading}</div>{key_values(rows, "insight-kv")}</div>')
     return "".join(cards)
@@ -232,27 +269,27 @@ def project_card(proj_facts: dict, event: dict, editorial_proj: dict | None) -> 
     tags = "".join(f'<span class="tag">{h(tag)}</span>' for tag in (event["industry_chain"], event["industry_node"] or "待核"))
 
     # Team: deterministic graphy baseline + optional editorial team_note
-    team_text = str(ed.get("team") or "").strip()
+    team_text = _strip_md(str(ed.get("team") or ""))
     if not team_text:
         base_team = proj_facts.get("team_default") or "未公开"
-        note = str(ed.get("team_note") or "").strip()
+        note = _strip_md(str(ed.get("team_note") or ""))
         team_text = f"{base_team} {note}".strip() if note else base_team
     team_html = key_values([("实控人与团队", team_text)])
 
     # 6-row relations: deterministic from Python, optional editorial override if non-empty
     det_relations = proj_facts.get("relations") or {}
     ed_relations = ed.get("relations") if isinstance(ed.get("relations"), dict) else {}
-    rel_rows = [(k, str(ed_relations.get(k) or "").strip() or det_relations.get(k) or "未公开") for k in RELATIONS]
+    rel_rows = [(k, _strip_md(str(ed_relations.get(k) or "")) or det_relations.get(k) or "未公开") for k in RELATIONS]
     relations_html = key_values(rel_rows, "kv2")
 
     # Financing supplemental line
-    fin_note = str(ed.get("financing") or "").strip()
+    fin_note = _strip_md(str(ed.get("financing") or ""))
     if not fin_note:
         fin_note = f"入选依据：{proj_facts.get('reason', '本期重点样本')}。本轮出让比例：{proj_facts.get('equity_transfer_pct') or '未公开'}。"
 
     # Investment rationale (Block 5)
-    facts_text = str(ed.get("facts") or "").strip() or f"本期完成{event['finance_round']}融资，披露金额{event['amount_display']}。"
-    obs_text = str(ed.get("observation") or "").strip() or "后续持续跟踪商业化落地与产品交付进度。"
+    facts_text = _strip_md(str(ed.get("facts") or "")) or f"本期完成{event['finance_round']}融资，披露金额{event['amount_display']}。"
+    obs_text = _strip_md(str(ed.get("observation") or "")) or "后续持续跟踪商业化落地与产品交付进度。"
 
     # Peers (Block 6): Python-locked company/round/amount + editorial comparison text
     peer_rows = []
@@ -487,7 +524,16 @@ def render_page(report_data_path: Path, output: Path, editorial: Path | None):
         pending_text = f"待核节点 {len(pending)} 起，其中已披露合计 {amount(pending_sum)}"
     else:
         pending_text = f"待核节点 {len(pending)} 起（均未披露金额）"
-    nodes_html += paragraphs([f"{rest_text}；{pending_text}。"])
+    nodes_html += (
+        '<aside class="ranking-note"><h3><span class="ranking-note-icon" aria-hidden="true"></span>数据说明</h3>'
+        + paragraphs(
+            [
+                f"本期 {s['event_count']} 起融资事件覆盖 {len(chains)} 个产业，"
+                f"其中 {s['undisclosed_count']} 起未披露金额。{rest_text}；{pending_text}。"
+            ]
+        )
+        + "</aside>"
+    )
 
     region_scope_label = (
         "、".join(scope["regions"])

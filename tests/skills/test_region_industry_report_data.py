@@ -375,9 +375,46 @@ def test_full_collection_render_and_compliance_gate(tmp_path):
                 "状态码": "查询成功",
                 "数据": {"历年趋势": [{"年份": "2025", "事件数": 450, "金额": 1000000.0}, {"年份": "2026", "事件数": 500, "金额": 1200000.0}]},
             }),
+            "get_industry_financing_events": _wrap({
+                "状态码": "查询成功",
+                "数据": {
+                    "总条数": 2,
+                    "融资事件列表": [
+                        {
+                            "子类型": "A轮",
+                            "金额": "2500.00",
+                            "折人民币金额": "2500.00",
+                            "融资日期": "2026-12-01",
+                            "融资方": [{"企业": "上海示例芯片有限公司"}],
+                            "投资方": [{"企业": "机构甲"}, {"企业": "机构乙"}, {"企业": "机构丙"}],
+                            "持股比例": "21.77",
+                        },
+                        {
+                            "子类型": "战略投资",
+                            "金额": None,
+                            "折人民币金额": None,
+                            "融资日期": "2026-11-15",
+                            "融资方": [{"企业": "上海二号微电子有限公司"}],
+                            "投资方": [{"企业": "机构丁"}],
+                            "持股比例": None,
+                        },
+                    ],
+                },
+            }),
             "get_industry_investors": _wrap({
                 "状态码": "查询成功",
-                "数据": {"投资方": [{"投资方名称": "示例资本", "投资金额": 50000.0, "投资金额单位": "万元", "事件数": 3, "首次投资日期": "2026-05-01"}]},
+                "数据": {
+                    "机构总数": 100,
+                    "投资机构列表": [
+                        {
+                            "机构序号": 1,
+                            "机构名称": "深创投集团",
+                            "机构类型": "VC",
+                            "最近投资日期": "2026-12-04",
+                            "投资事件数": 59,
+                        }
+                    ],
+                },
             }),
             "get_industry_policy_list": _wrap({
                 "状态码": "查询成功",
@@ -458,10 +495,28 @@ def test_full_collection_render_and_compliance_gate(tmp_path):
     assert "行业洞察新华产业链" in html_text
     # Mod 8: 占比 instead of 产业密度
     assert "产业密度" not in html_text
-    # Mod 12: 口径说明 callout
+    # Mod 11: find_companies sorted by industry relevance (匹配度)
+    comp_calls = [args for alias, args in disp.calls if alias == "find_companies"]
+    assert comp_calls and comp_calls[0]["sort_by"] == "匹配度"
+    # Mod 16: get_industry_investors uses Tool 2-12-v2 schema (singular industry_code, national scope)
+    inv_calls = [args for alias, args in disp.calls if alias == "get_industry_investors"]
+    assert inv_calls and inv_calls[0]["industry_code"] == "XHICC005006"
+    assert "region_code" not in inv_calls[0]
+    assert inv_calls[0]["sort_by"] == "投资事件数"
+    # Mod 12: 口径说明 callout with national investor scope
     assert '<div class="callout-hd">口径说明</div>' in html_text
+    assert "2026 年累计投资全国企业次数" in html_text
     # Mod 13: 5-year VC dual-axis trend
     assert "近 5 年创投融资趋势" in html_text
+    # Mod 15: 7-column financing events table
+    assert "融资事件明细（近 10 条）" in html_text
+    assert "<th>融资企业</th>" in html_text and "投资持股比例" in html_text
+    assert "机构甲、机构乙等 3 家" in html_text
+    assert "21.77%" in html_text
+    assert "未披露" in html_text
+    # Mod 16: 5-column active investors table
+    assert "活跃投资机构（2026 年累计投资全国企业次数）" in html_text
+    assert "<th>投资机构</th>" in html_text and "59 次" in html_text
     # Mod 17 & 18: 10 full-name cols & deleted old 分维度对标 section
     assert "产业评分及分维度对标分析" in html_text
     assert "分维度对标</h3>" not in html_text

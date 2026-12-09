@@ -10,7 +10,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from report_data import read_json, write_json
+from report_data import extract_investors, read_json, write_json
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 CSS_PATH = SKILL_ROOT / "assets" / "visuals" / "report.css"
@@ -105,6 +105,16 @@ def _fmt_tags(tags: list[Any] | None) -> str:
         return "—"
     if len(cleaned) > 3:
         return "、".join(cleaned[:3]) + "等"
+    return "、".join(cleaned)
+
+
+def _fmt_investors(investors: list[Any] | None) -> str:
+    """Mod 15: Full names; show first 2 + '等 N 家' when > 2."""
+    cleaned = [str(x).strip() for x in (investors or []) if str(x).strip()]
+    if not cleaned:
+        return "—"
+    if len(cleaned) > 2:
+        return f"{cleaned[0]}、{cleaned[1]}等 {len(cleaned)} 家"
     return "、".join(cleaned)
 
 
@@ -404,11 +414,20 @@ def _check_compliance(
     return violations
 
 
+def _strip_md(text: str) -> str:
+    """Strip inline Markdown markers (**, __, `, leading # headings) so raw syntax never leaks into HTML."""
+    s = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
+    s = re.sub(r"__(.+?)__", r"\1", s)
+    s = re.sub(r"`([^`]+)`", r"\1", s)
+    s = re.sub(r"^\s*#{1,6}\s+", "", s)
+    return s.replace("**", "").strip(" \u3000")
+
+
 def _pick_ed(editorial: dict[str, Any], *keys: str, default: str = "") -> str:
     for k in keys:
         val = editorial.get(k)
         if isinstance(val, str) and val.strip():
-            return val.strip()
+            return _strip_md(val)
     return default
 
 
@@ -590,10 +609,13 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
             cnt = int(r.get("count") or 0)
             bar_w = max(2.0, min(100.0, cnt / max_rcnt * 100.0)) if cnt > 0 and not r.get("is_other") else 0.0
             sg = "—" if r.get("is_other") else _fmt_score_grade(r.get("score"), r.get("grade"))
+            bar_span = (
+                f'<span class="mb-tr"><i style="width:{bar_w:.1f}%"></i></span>'
+                if not r.get("is_other")
+                else ""
+            )
             ratio_cell = (
-                f'<div class="mini-bar">'
-                f'{(f"<span class=\'mb-tr\'><i style=\'width:{bar_w:.1f}%\'></i></span>") if not r.get("is_other") else ""}'
-                f'<span>{_fmt_pct(r.get("ratio_pct"))}</span></div>'
+                f'<div class="mini-bar">{bar_span}<span>{_fmt_pct(r.get("ratio_pct"))}</span></div>'
             )
             r_rows_html.append(
                 f'<tr class="{"grp" if r.get("is_other") else ""}">'
@@ -686,9 +708,9 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
         if nat_pols:
             p_rows.append('<tr class="grp"><td colspan="5">国家层面</td></tr>')
             for p in nat_pols:
-                core = p.get("core_summary") or f"{p.get('issuer') or ''}印发《{p.get('title') or ''}》，明确产业发展支持方向。"
+                core = _strip_md(str(p.get("core_summary") or "")) or f"{p.get('issuer') or ''}印发《{p.get('title') or ''}》，明确产业发展支持方向。"
                 p_rows.append(
-                    f'<tr><td class="n">{idx}</td><td>{_esc(p.get("title"))}</td>'
+                    f'<tr><td class="n">{idx}</td><td>{_esc(_strip_md(str(p.get("title") or "")))}</td>'
                     f'<td class="nw">{_esc(p.get("date") or "—")}</td>'
                     f'<td>{_esc(p.get("issuer") or "—")}</td>'
                     f'<td>{_esc(core)}</td></tr>'
@@ -697,9 +719,9 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
         if loc_pols:
             p_rows.append('<tr class="grp"><td colspan="5">地方层面</td></tr>')
             for p in loc_pols:
-                core = p.get("core_summary") or f"{p.get('issuer') or ''}印发《{p.get('title') or ''}》，推进本地产业链协同发展。"
+                core = _strip_md(str(p.get("core_summary") or "")) or f"{p.get('issuer') or ''}印发《{p.get('title') or ''}》，推进本地产业链协同发展。"
                 p_rows.append(
-                    f'<tr><td class="n">{idx}</td><td>{_esc(p.get("title"))}</td>'
+                    f'<tr><td class="n">{idx}</td><td>{_esc(_strip_md(str(p.get("title") or "")))}</td>'
                     f'<td class="nw">{_esc(p.get("date") or "—")}</td>'
                     f'<td>{_esc(p.get("issuer") or "—")}</td>'
                     f'<td>{_esc(core)}</td></tr>'
@@ -806,7 +828,7 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
         '<div class="fig-src">资料来源：中经社行业洞察系统（科技资质均为有效口径，按本地企业数降序，各类互不排斥、不设合计行）</div></div>'
     )
 
-    # Mod 11 (partial): Rename 主要资质 -> 优质标签, truncate >3 tags to 前3个+等; keep existing sort
+    # Mod 11: Rename 主要资质 -> 优质标签, truncate >3 tags to 前3个+等, sorted by industry relevance (匹配度)
     companies = ch03.get("companies") or []
     if companies:
         comp_lead = _pick_ed(editorial, "ch3_company_lead", "ch2_company_judgment")
@@ -829,7 +851,7 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
             '<div class="tbl-wrap"><table><thead><tr>'
             '<th class="n">序号</th><th>企业名称</th><th>所在区</th><th class="n">注册资本</th><th class="n">成立年份</th><th>优质标签</th>'
             f"</tr></thead><tbody>{comp_rows}</tbody></table></div>"
-            '<div class="fig-src">资料来源：中经社行业洞察系统（优质标签超过 3 项时展示前 3 项）</div></div>'
+            '<div class="fig-src">资料来源：中经社行业洞察系统（按产业相关度降序取前 20 家，优质标签超过 3 项时展示前 3 项）</div></div>'
         )
 
     # Structure (capital & age side-by-side)
@@ -902,11 +924,13 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
             "</div>"
         )
 
-    # 3(4) 资金活跃度 (G1: text + Mod 12 callout -> Chart 13 -> Chart 14 dual-axis 5y VC -> Investors)
+    # 3(4) 资金活跃度 (G1: text + Mod 12 callout -> Chart 13 -> Chart 14 dual-axis 5y VC -> Mod 15 events -> Mod 16 active investors)
     fin_ov = ch03.get("financing_overview") or {}
     fin_tr = ch03.get("financing_trend") or {}
+    fin_events = ch03.get("financing_events") or []
     inv = ch03.get("investors") or {}
-    if "ch2_financing" not in deleted and (fin_ov.get("事件数") or fin_tr.get("历年趋势")):
+    active_inv_rows = ch03.get("active_investors") or extract_investors(inv)
+    if "ch2_financing" not in deleted and (fin_ov.get("事件数") or fin_tr.get("历年趋势") or fin_events or active_inv_rows):
         c3_parts.append(f"<h3>{_cn_sub(c3_sub)}资金活跃度</h3>")
         c3_sub += 1
         fin_year = str(fin_ov.get("年份") or d.year)
@@ -929,7 +953,7 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
             "<li><strong>事件口径</strong>：仅统计已公开披露的融资事件；未披露金额的事件计入事件数、不计入金额。</li>"
             "<li><strong>金额口径</strong>：原始单位为万元，正文与趋势图折算为亿元，保留 1—2 位小数。</li>"
             "<li><strong>类型口径</strong>：融资类型含创投、股票、债券、应收账款、租赁、信托、银行借款、其他；近 5 年趋势图仅统计创投类事件。</li>"
-            "<li><strong>主体口径</strong>：融资企业按注册地归属本地；活跃投资机构为已披露融资事件参与资方统计。</li>"
+            f"<li><strong>主体口径</strong>：融资企业按注册地归属本地；活跃投资机构按「{fin_year} 年累计投资全国企业次数」统计，不限本地。</li>"
             "<li><strong>交叉提示</strong>：同一事件可对应多个投资方，事件数与金额不按投资方拆分累加。</li>"
             "</ul></div>"
         )
@@ -967,24 +991,49 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
                 f"{_svg_combo_bar_line_chart(combo_pts)}"
                 '<div class="fig-src">资料来源：中经社行业洞察系统（仅统计创投类事件；金额按折人民币汇总，单位亿元；未过完年度不计同比）</div></div>'
             )
-        inv_rows = inv.get("投资方") or []
-        if inv_rows:
-            _, ft_inv = figs.next(f"{region_name}{industry_name}活跃投资机构与资方清单")
+        # Mod 15: Recent 10 financing events (7 columns)
+        if fin_events:
+            _, ft_ev = figs.next(f"{region_name}{industry_name}融资事件明细（近 10 条）")
+            ev_html = "".join(
+                "<tr>"
+                f'<td class="n">{idx}</td>'
+                f"<td>{_esc(e.get('company'))}</td>"
+                f'<td class="nw">{_esc(e.get("round") or "—")}</td>'
+                f'<td class="nw">{_esc(e.get("date") or "—")}</td>'
+                f'<td class="n">{_fmt_num(e.get("amount_wan"), digits=2) if isinstance(e.get("amount_wan"), (int, float)) and e.get("amount_wan") > 0 else "未披露"}</td>'
+                f"<td>{_esc(_fmt_investors(e.get('investors')))}</td>"
+                f'<td class="n">{_fmt_pct(e.get("equity_ratio"), digits=2) if isinstance(e.get("equity_ratio"), (int, float)) else "—"}</td>'
+                "</tr>"
+                for idx, e in enumerate(fin_events[:10], 1)
+            )
+            c3_parts.append(
+                f'<div class="fig"><div class="fig-title">{ft_ev}</div>'
+                '<div class="tbl-wrap"><table><thead><tr>'
+                '<th class="n">序号</th><th>融资企业</th><th class="nw">融资轮次</th><th class="nw">融资日期</th>'
+                '<th class="n">融资金额（万元）</th><th>投资方</th><th class="n">投资持股比例</th>'
+                f"</tr></thead><tbody>{ev_html}</tbody></table></div>"
+                '<div class="fig-src">资料来源：中经社行业洞察系统（按融资日期降序取近 10 条，同日按融资金额降序；金额单位为万元）</div></div>'
+            )
+        # Mod 16: Active investors (5 columns, national scope, sorted by event count desc)
+        if active_inv_rows:
+            _, ft_inv = figs.next(f"活跃投资机构（{fin_year} 年累计投资全国企业次数）")
             i_html = "".join(
                 "<tr>"
-                f"<td>{_esc(x.get('投资方名称'))}</td>"
-                f'<td class="n">{_fmt_num(x.get("投资金额"), digits=2)} {_esc(x.get("投资金额单位") or "万元")}</td>'
-                f'<td class="n">{_fmt_num(x.get("事件数"))}</td>'
-                f"<td>{_esc(x.get('首次投资日期'))}</td>"
+                f'<td class="n">{idx}</td>'
+                f"<td>{_esc(x.get('name'))}</td>"
+                f'<td class="nw">{_esc(x.get("type") or "其他")}</td>'
+                f'<td class="nw">{_esc(x.get("latest_date") or "—")}</td>'
+                f'<td class="n">{(_fmt_num(x.get("event_count")) + " 次") if isinstance(x.get("event_count"), (int, float)) else "—"}</td>'
                 "</tr>"
-                for x in inv_rows[:10]
+                for idx, x in enumerate(active_inv_rows[:10], 1)
             )
             c3_parts.append(
                 f'<div class="fig"><div class="fig-title">{ft_inv}</div>'
                 '<div class="tbl-wrap"><table><thead><tr>'
-                '<th>机构名称</th><th class="n">披露金额</th><th class="n">事件数</th><th>首次投资日期</th>'
+                '<th class="n">序号</th><th>投资机构</th><th class="nw">机构类型</th>'
+                '<th class="nw">最新投资时间</th><th class="n">投资事件数</th>'
                 f"</tr></thead><tbody>{i_html}</tbody></table></div>"
-                '<div class="fig-src">资料来源：中经社行业洞察系统</div></div>'
+                f'<div class="fig-src">资料来源：中经社行业洞察系统（按 {fin_year} 年累计投资全国企业次数降序取前 10 位）</div></div>'
             )
 
     c3_parts.append("</section>")
@@ -1150,8 +1199,8 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
         _, ft_op = figs.next(f"{region_name}{industry_name}重点企业近一年动态清单")
         op_rows = "".join(
             f'<tr><td class="n">{i}</td><td class="nw">{_esc(o.get("date") or "—")}</td>'
-            f"<td>{_esc(o.get('title'))}</td>"
-            f'<td>{_esc(o.get("core_summary") or o.get("summary") or "")}'
+            f"<td>{_esc(_strip_md(str(o.get('title') or '')))}</td>"
+            f'<td>{_esc(_strip_md(str(o.get("core_summary") or o.get("summary") or "")))}'
             f'{("（" + _esc(o.get("source")) + "）") if o.get("source") and o.get("source") not in str(o.get("core_summary") or "") else ""}</td></tr>'
             for i, o in enumerate(sel_ops, 1)
         )

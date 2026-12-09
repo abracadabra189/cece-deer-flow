@@ -1,0 +1,901 @@
+"""Dual-source programmatic collector (14 MCP tools + uploaded/pasted 3-statement parser)."""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import csv
+from datetime import date, datetime, timezone
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+import threading
+from typing import Any, Callable
+
+from marketing_brief import build_materials
+from marketing_client import UpstreamDispatcher
+
+RECORDS_FILE = "取数记录.json"
+
+# Canonical Chinese financial line-item -> normalize_financials standard field mapping
+LINE_ITEM_MAP: dict[str, str] = {
+    # Balance sheet (instant)
+    "货币资金": "cash",
+    "受限货币资金": "restricted_cash",
+    "应收票据及应收账款": "accounts_receivable_combined",
+    "应收账款": "accounts_receivable",
+    "应收款项融资": "receivables_financing",
+    "预付款项": "prepayments",
+    "预付账款": "prepayments",
+    "其他应收款": "other_receivables",
+    "存货": "inventory",
+    "流动资产合计": "current_assets",
+    "流动资产": "current_assets",
+    "固定资产": "fixed_assets",
+    "在建工程": "construction_in_progress",
+    "商誉": "goodwill",
+    "资产总计": "total_assets",
+    "总资产": "total_assets",
+    "短期借款": "short_term_borrowings",
+    "应付票据": "notes_payable",
+    "应付账款": "accounts_payable",
+    "合同负债": "contract_liabilities",
+    "预收款项": "advances_from_customers",
+    "其他应付款": "other_payables",
+    "一年内到期的非流动负债": "current_portion_long_term_debt",
+    "一年内到期非流动负债": "current_portion_long_term_debt",
+    "流动负债合计": "current_liabilities",
+    "流动负债": "current_liabilities",
+    "长期借款": "long_term_borrowings",
+    "应付债券": "bonds_payable",
+    "租赁负债": "lease_liabilities",
+    "负债合计": "total_liabilities",
+    "总负债": "total_liabilities",
+    "所有者权益合计": "total_equity",
+    "股东权益合计": "total_equity",
+    "净资产": "total_equity",
+    "归属于母公司所有者权益合计": "total_equity",
+    "资本公积": "capital_reserve",
+    # Income statement (duration)
+    "营业总收入": "revenue",
+    "营业收入": "revenue",
+    "营业成本": "operating_cost",
+    "税金及附加": "taxes_surcharges",
+    "销售费用": "selling_expense",
+    "管理费用": "admin_expense",
+    "研发费用": "rd_expense",
+    "财务费用": "finance_expense",
+    "利息费用": "interest_expense",
+    "利息收入": "interest_income",
+    "其他收益": "other_income_government_grant_mainly",
+    "投资收益": "investment_income",
+    "公允价值变动收益": "fair_value_change",
+    "信用减值损失": "credit_impairment_loss",
+    "资产减值损失": "asset_impairment_loss",
+    "资产处置收益": "asset_disposal_income",
+    "营业利润": "operating_profit",
+    "营业外收入": "non_operating_income",
+    "营业外支出": "non_operating_expense",
+    "利润总额": "profit_before_tax",
+    "所得税费用": "income_tax",
+    "净利润": "net_profit",
+    "归属于母公司所有者的净利润": "parent_net_profit",
+    "归母净利润": "parent_net_profit",
+    "扣非净利润": "non_recurring_net_gains",
+    # Cash flow statement (duration)
+    "销售商品、提供劳务收到的现金": "cash_received_from_sales",
+    "销售商品提供劳务收到的现金": "cash_received_from_sales",
+    "经营活动现金流入小计": "operating_cash_inflow",
+    "购买商品、接受劳务支付的现金": "cash_paid_for_goods",
+    "购买商品接受劳务支付的现金": "cash_paid_for_goods",
+    "支付给职工以及为职工支付的现金": "employee_cash_paid",
+    "支付的各项税费": "taxes_cash_paid",
+    "经营活动现金流出小计": "operating_cash_outflow",
+    "经营活动产生的现金流量净额": "operating_cash_flow",
+    "经营现金流净额": "operating_cash_flow",
+    "购建固定资产、无形资产和其他长期资产支付的现金": "capital_expenditure",
+    "资本开支": "capital_expenditure",
+    "投资活动现金流入小计": "investing_cash_inflow",
+    "投资活动现金流出小计": "investing_cash_outflow",
+    "投资活动产生的现金流量净额": "investing_cash_flow",
+    "取得借款收到的现金": "borrowings_received",
+    "发行债券收到的现金": "bonds_issued",
+    "吸收投资收到的现金": "equity_investment_received",
+    "筹资活动现金流入小计": "financing_cash_inflow",
+    "偿还债务支付的现金": "debt_repaid",
+    "分配股利、利润或偿付利息支付的现金": "dividends_interest_paid",
+    "筹资活动现金流出小计": "financing_cash_outflow",
+    "筹资活动产生的现金流量净额": "financing_cash_flow",
+    "现金及现金等价物净增加额": "net_cash_increase",
+    "期末现金及现金等价物余额": "ending_cash_equivalents",
+    "期初现金及现金等价物余额": "beginning_cash_equivalents",
+}
+
+INSTANT_FIELD_SET = {
+    "total_assets", "total_liabilities", "total_equity", "current_assets",
+    "current_liabilities", "cash", "restricted_cash", "cash_equivalents",
+    "inventory", "accounts_receivable", "other_receivables", "other_payables",
+    "advances_from_customers", "short_term_borrowings",
+    "current_portion_long_term_debt", "long_term_borrowings", "bonds_payable",
+    "accounts_receivable_combined", "receivables_financing", "prepayments",
+    "construction_in_progress", "goodwill", "lease_liabilities", "capital_reserve",
+    "equity_instruments", "notes_payable", "accounts_payable", "contract_liabilities", "fixed_assets",
+}
+
+
+class NeedsClarification(Exception):
+    """Raised when the target enterprise cannot be uniquely resolved."""
+
+    def __init__(self, payload: dict[str, Any]) -> None:
+        super().__init__(payload.get("message") or "needs clarification")
+        self.payload = payload
+
+
+def read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def write_json(path: Path, value: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, delete=False
+        ) as stream:
+            tmp = Path(stream.name)
+            json.dump(value, stream, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+
+
+def query_hash(tool: str, arguments: dict[str, Any]) -> str:
+    identity = json.dumps([tool, arguments], ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+
+def unwrap(value: Any) -> dict[str, Any]:
+    if isinstance(value, dict) and isinstance(value.get("content"), list):
+        if value.get("isError"):
+            raise ValueError("MCP 响应标记 isError")
+        return unwrap(value["content"])
+    if (
+        isinstance(value, list)
+        and value
+        and all(isinstance(item, dict) and item.get("type") == "text" for item in value)
+    ):
+        if len(value) != 1:
+            raise ValueError("多个文本块响应")
+        return unwrap(json.loads(value[0]["text"]))
+    if not isinstance(value, dict):
+        raise ValueError("需要 JSON 对象形式的 MCP 响应")
+    return value
+
+
+def _extract_enterprise_candidates(envelope: dict[str, Any]) -> list[dict[str, Any]]:
+    """Normalize search_enterprise_by_name results across live dev172 & fallback shapes.
+
+    Live dev172 shape:
+      {
+        "状态码": "查询成功",
+        "企业名称": "东方财富信息股份有限公司",
+        "企业统一社会信用代码": "913100007714584745",
+        "其他候选企业列表": [
+          {"企业名称": "...", "企业统一社会信用代码": "..."}
+        ]
+      }
+    """
+    rows: list[tuple[dict[str, Any], bool]] = []
+    data = envelope.get("数据") if isinstance(envelope.get("数据"), dict) else envelope
+
+    # 1. Live dev172 top-level primary match
+    if isinstance(data, dict) and (data.get("企业名称") or data.get("名称")):
+        rows.append((data, True))
+
+    # 2. Nested primary match shapes
+    for key in ("匹配企业", "最优匹配", "企业信息"):
+        item = data.get(key) if isinstance(data, dict) else None
+        if isinstance(item, dict) and (item.get("企业名称") or item.get("名称")):
+            rows.append((item, True))
+
+    # 3. Live dev172 & fallback candidate lists
+    for key in ("其他候选企业列表", "候选企业", "匹配列表", "列表", "结果"):
+        items = data.get(key) if isinstance(data, dict) else None
+        if isinstance(items, list):
+            for it in items:
+                if isinstance(it, dict) and (it.get("企业名称") or it.get("名称")):
+                    rows.append((it, False))
+
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for r, is_primary in rows:
+        name = str(r.get("企业名称") or r.get("名称") or "").strip()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        credit_code = str(
+            r.get("企业统一社会信用代码") or r.get("统一社会信用代码") or r.get("信用代码") or ""
+        ).strip()
+        status = str(r.get("经营状态") or r.get("状态") or "").strip()
+        parts: list[str] = []
+        if is_primary:
+            parts.append("推荐")
+        if status:
+            parts.append(status)
+        label = f"{name}（{'｜'.join(parts)}）" if parts else name
+        out.append(
+            {
+                "name": name,
+                "credit_code": credit_code,
+                "status": status,
+                "is_primary": is_primary,
+                "label": label,
+            }
+        )
+    return out[:6]
+
+
+def _clean_search_variants(raw_query: str) -> list[str]:
+    """Generate cleaned query variants (strip parens/stock codes/generic suffixes) for fallback recall."""
+    kw = raw_query.strip()
+    variants = [kw]
+    no_paren = re.sub(r"[（(][^）)]*[）)]", "", kw).strip()
+    if no_paren and no_paren not in variants:
+        variants.append(no_paren)
+    stripped = re.sub(r"(?:股份有限公司|有限责任公司|集团有限公司|有限公司|集团|股份|公司)$", "", no_paren or kw).strip()
+    if len(stripped) >= 2 and stripped not in variants:
+        variants.append(stripped)
+    return variants
+
+
+def inspect_scope(dispatcher: Any, company_name: str) -> dict[str, Any]:
+    """Resolve enterprise short/full name via entity_resolve.search_enterprise_by_name(query=...)."""
+    kw = (company_name or "").strip()
+    if not kw:
+        raise ValueError("company_name 不能为空")
+
+    candidates: list[dict[str, Any]] = []
+    last_error: str | None = None
+    for variant in _clean_search_variants(kw):
+        try:
+            raw = unwrap(dispatcher.call("search_enterprise_by_name", {"query": variant}))
+            candidates = _extract_enterprise_candidates(raw)
+            if candidates:
+                break
+        except Exception as exc:  # noqa: BLE001
+            last_error = str(exc)
+
+    # Fallback: direct exact lookup via get_enterprise_basic if NER returned empty
+    if not candidates:
+        try:
+            basic_raw = unwrap(dispatcher.call("get_enterprise_basic", {"company_name": kw}))
+            bdata = basic_raw.get("数据") if isinstance(basic_raw.get("数据"), dict) else basic_raw
+            bname = str(bdata.get("企业名称") or "").strip() if isinstance(bdata, dict) else ""
+            if bname:
+                bcode = str(bdata.get("统一社会信用代码") or "").strip()
+                bstatus = str(bdata.get("经营状态") or "").strip()
+                candidates = [
+                    {
+                        "name": bname,
+                        "credit_code": bcode,
+                        "status": bstatus,
+                        "is_primary": True,
+                        "label": f"{bname}（{bstatus}）" if bstatus else bname,
+                    }
+                ]
+        except Exception:  # noqa: BLE001
+            pass
+
+    if not candidates:
+        if last_error:
+            return {
+                "status": "error",
+                "query": kw,
+                "error": last_error,
+                "candidates": [],
+            }
+        return {
+            "status": "not_found",
+            "query": kw,
+            "candidates": [],
+            "hint": "行业洞察暂未检索到该企业。请勿要求用户手输18位统一社会信用代码；若用户已上传三表，可提供“直接仅按上传三表分析”选项，否则请提示用户换一个企业简称/品牌名或上传财务三表。",
+        }
+
+    exact = [c for c in candidates if c["name"] == kw]
+    if len(exact) == 1:
+        chosen = exact[0]
+        return {
+            "status": "unique",
+            "query": kw,
+            "selected": chosen,
+            "submit_args": {
+                "company_name": chosen["name"],
+                **({"credit_code": chosen["credit_code"]} if chosen.get("credit_code") else {}),
+            },
+        }
+    if len(candidates) == 1:
+        chosen = candidates[0]
+        return {
+            "status": "unique",
+            "query": kw,
+            "selected": chosen,
+            "submit_args": {
+                "company_name": chosen["name"],
+                **({"credit_code": chosen["credit_code"]} if chosen.get("credit_code") else {}),
+            },
+        }
+    return {
+        "status": "ambiguous",
+        "query": kw,
+        "candidates": candidates,
+        "options": [c["label"] for c in candidates],
+        "hint": "命中多家候选企业（首项为推荐主匹配），请调用 ask_clarification 展示中文 options 供用户点选，禁止让用户手动输入全称或统一社会信用代码。",
+    }
+
+
+def _clean_line_label(raw: str) -> str:
+    text = str(raw or "").strip()
+    text = re.sub(r"^[一二三四五六七八九十\d]+[、.．)）\s]+", "", text)
+    text = re.sub(r"^(?:其中|减|加)[：:\s]*", "", text)
+    text = re.sub(r"[（(][^）)]*[）)]$", "", text).strip()
+    return text
+
+
+def _normalize_period_header(raw: str, *, is_instant: bool = False) -> tuple[str, str] | None:
+    """Parse common Chinese financial report column headers into (period, period_type)."""
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    # Exact ISO date e.g. 2025-12-31
+    m_date = re.search(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})", text)
+    if m_date:
+        yr, mo, dy = int(m_date.group(1)), int(m_date.group(2)), int(m_date.group(3))
+        if is_instant:
+            return f"{yr:04d}-{mo:02d}-{dy:02d}", "instant"
+        if mo == 12:
+            return f"{yr:04d}", "annual"
+        q_map = {3: 1, 6: 2, 9: 3}
+        if mo in q_map:
+            return f"{yr:04d}Q1-Q{q_map[mo]}", "cumulative"
+        return f"{yr:04d}-{mo:02d}-{dy:02d}", "cumulative"
+    # Cumulative Q1-Q3 / Q1-3累计 / H1累计 / Q1累计
+    m_cum = re.search(r"(\d{4})\s*年?\s*Q1[-~—]Q?([2-4])", text, re.I)
+    if m_cum:
+        q_end = m_cum.group(2)
+        end_md = {"2": "06-30", "3": "09-30", "4": "12-31"}[q_end]
+        return (f"{m_cum.group(1)}-{end_md}", "instant") if is_instant else (f"{m_cum.group(1)}Q1-Q{q_end}", "cumulative")
+    m_h1 = re.search(r"(\d{4})\s*年?\s*H1(?:累计)?", text, re.I)
+    if m_h1:
+        yr = m_h1.group(1)
+        return (f"{yr}-06-30", "instant") if is_instant else (f"{yr}Q1-Q2", "cumulative")
+    m_q1c = re.search(r"(\d{4})\s*年?\s*Q1累计", text, re.I)
+    if m_q1c:
+        yr = m_q1c.group(1)
+        return (f"{yr}-03-31", "instant") if is_instant else (f"{yr}Q1", "cumulative")
+    # Single quarter e.g. 2026Q3 / 2026三季报 / 2026中报 / 2026一季报
+    m_q = re.search(r"(\d{4})\s*年?\s*(?:Q([1-4])|(一季报|中报|半年报|三季报|年报))", text, re.I)
+    if m_q:
+        yr = m_q.group(1)
+        qnum = m_q.group(2)
+        cn = m_q.group(3)
+        if cn == "年报":
+            return (f"{yr}-12-31", "instant") if is_instant else (yr, "annual")
+        if cn in ("中报", "半年报"):
+            return (f"{yr}-06-30", "instant") if is_instant else (f"{yr}Q1-Q2", "cumulative")
+        if cn == "三季报":
+            return (f"{yr}-09-30", "instant") if is_instant else (f"{yr}Q1-Q3", "cumulative")
+        if cn == "一季报":
+            return (f"{yr}-03-31", "instant") if is_instant else (f"{yr}Q1", "single_quarter")
+        if qnum:
+            end_md = {"1": "03-31", "2": "06-30", "3": "09-30", "4": "12-31"}[qnum]
+            return (f"{yr}-{end_md}", "instant") if is_instant else (f"{yr}Q{qnum}", "single_quarter")
+    # Plain 4-digit year
+    m_yr = re.fullmatch(r"(\d{4})年?", text)
+    if m_yr:
+        yr = m_yr.group(1)
+        return (f"{yr}-12-31", "instant") if is_instant else (yr, "annual")
+    return None
+
+
+def _detect_unit(text: str) -> str:
+    if "亿元" in text:
+        return "亿元"
+    if "万元" in text:
+        return "万元"
+    if "元" in text:
+        return "元"
+    return "万元"
+
+
+def _parse_numeric_cell(val: Any) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = str(val).strip().replace(",", "").replace("，", "").replace(" ", "")
+    if not s or s in ("-", "—", "--", "N/A", "无", "空"):
+        return None
+    neg = s.startswith("(") and s.endswith(")")
+    if neg:
+        s = "-" + s[1:-1]
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def _extract_rows_from_matrix(
+    matrix: list[list[Any]],
+    source_name: str,
+    sheet_name: str = "",
+) -> list[dict[str, Any]]:
+    """Extract normalized input records from a 2D table (supports multi-section sheets)."""
+    records: list[dict[str, Any]] = []
+    if not matrix:
+        return records
+
+    doc_id = f"doc-{hashlib.sha256(source_name.encode('utf-8')).hexdigest()[:8]}"
+    header_blob = " ".join(str(c or "") for row in matrix[:4] for c in row)
+    unit = _detect_unit(header_blob)
+    current_cols: dict[int, str] = {}
+
+    for r_idx, row in enumerate(matrix):
+        if not row:
+            continue
+        row_text = " ".join(str(c or "") for c in row)
+        # Update unit if a section header explicitly states unit
+        if any(tok in row_text for tok in ("单位：", "单位:", "（亿元）", "(亿元)", "（万元）", "(万元)", "（元）", "(元)")):
+            unit = _detect_unit(row_text)
+
+        # Detect new period header row (enables multi-section sheets with distinct period columns)
+        cand_cols: dict[int, str] = {}
+        for c_idx, cell in enumerate(row):
+            if _normalize_period_header(str(cell or ""), is_instant=False) is not None:
+                cand_cols[c_idx] = str(cell).strip()
+        first_cell = _clean_line_label(str(row[0] or ""))
+        if cand_cols and first_cell not in LINE_ITEM_MAP and (len(cand_cols) >= 2 or not current_cols):
+            current_cols = cand_cols
+            continue
+
+        if not current_cols:
+            continue
+
+        raw_label = str(row[0] or "").strip()
+        if not raw_label and len(row) > 1:
+            raw_label = str(row[1] or "").strip()
+        cleaned = _clean_line_label(raw_label)
+        std_field = LINE_ITEM_MAP.get(cleaned)
+        if not std_field:
+            continue
+        is_inst = std_field in INSTANT_FIELD_SET
+        for c_idx, raw_hdr in current_cols.items():
+            if c_idx >= len(row):
+                continue
+            num = _parse_numeric_cell(row[c_idx])
+            if num is None:
+                continue
+            parsed_p = _normalize_period_header(raw_hdr, is_instant=is_inst)
+            if not parsed_p:
+                continue
+            period_str, period_type = parsed_p
+            loc = f"{source_name}" + (f"!{sheet_name}" if sheet_name else "") + f" R{r_idx + 1}"
+            records.append(
+                {
+                    "field": std_field,
+                    "original_label": raw_label,
+                    "period": period_str,
+                    "period_type": period_type,
+                    "value": num,
+                    "original_value": num,
+                    "unit": unit,
+                    "original_unit": unit,
+                    "currency": "CNY",
+                    "scope": "consolidated",
+                    "adjustment_status": "as_reported",
+                    "source_type": "user_upload",
+                    "document_id": doc_id,
+                    "source_location": loc,
+                    "value_origin": "original",
+                }
+            )
+    return records
+
+
+def _resolve_upload_path(raw_path: str, workspace_dir: Path | None) -> Path | None:
+    """Safely resolve an uploaded file path within the thread's user-data directory."""
+    s = str(raw_path or "").strip()
+    if not s:
+        return None
+    p = Path(s)
+    if p.is_file():
+        return p.resolve()
+    if workspace_dir is None:
+        return None
+    user_data = workspace_dir.parent.resolve()
+    # Map /mnt/user-data/uploads/foo.xlsx -> <user_data>/uploads/foo.xlsx
+    for prefix in ("/mnt/user-data/", "mnt/user-data/"):
+        if s.startswith(prefix):
+            cand = (user_data / s[len(prefix) :]).resolve()
+            if cand.is_relative_to(user_data) and cand.is_file():
+                return cand
+    for base in (user_data / "uploads", workspace_dir):
+        cand = (base / p.name).resolve()
+        if cand.is_relative_to(user_data) and cand.is_file():
+            return cand
+    return None
+
+
+def parse_user_financial_inputs(
+    uploaded_files: list[str] | None,
+    pasted_financials: str | None,
+    workspace_dir: Path | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Parse uploaded Excel/CSV/JSON files and pasted financial text into standard records + inventory."""
+    all_records: list[dict[str, Any]] = []
+    inventory: list[dict[str, Any]] = []
+
+    for raw_path in uploaded_files or []:
+        resolved = _resolve_upload_path(raw_path, workspace_dir)
+        if resolved is None:
+            inventory.append(
+                {
+                    "source": raw_path,
+                    "kind": "user_upload",
+                    "status": "not_found",
+                    "record_count": 0,
+                }
+            )
+            continue
+        suffix = resolved.suffix.lower()
+        file_records: list[dict[str, Any]] = []
+        status = "parsed"
+        note = ""
+        try:
+            if suffix == ".json":
+                obj = read_json(resolved)
+                raw_list = obj.get("records") if isinstance(obj, dict) else (obj if isinstance(obj, list) else [])
+                file_records = [r for r in raw_list if isinstance(r, dict) and r.get("field")]
+            elif suffix in (".csv", ".tsv"):
+                delim = "\t" if suffix == ".tsv" else ","
+                text = resolved.read_text(encoding="utf-8-sig", errors="replace")
+                matrix = list(csv.reader(io.StringIO(text), delimiter=delim))
+                file_records = _extract_rows_from_matrix(matrix, resolved.name)
+            elif suffix in (".xlsx", ".xlsm"):
+                try:
+                    from openpyxl import load_workbook
+
+                    wb = load_workbook(resolved, data_only=True, read_only=True)
+                    for sname in wb.sheetnames:
+                        ws = wb[sname]
+                        matrix = [list(r) for r in ws.iter_rows(values_only=True)]
+                        file_records.extend(_extract_rows_from_matrix(matrix, resolved.name, sname))
+                    wb.close()
+                except ImportError:
+                    status = "unsupported_missing_openpyxl"
+                    note = "环境未安装 openpyxl，无法解析 xlsx"
+            else:
+                status = "unsupported_format"
+                note = f"暂不支持自动解析 {suffix}，需转换为 xlsx/csv/json 或粘贴主表数据"
+        except Exception as exc:  # noqa: BLE001
+            status = "parse_error"
+            note = str(exc)
+
+        all_records.extend(file_records)
+        inventory.append(
+            {
+                "source": resolved.name,
+                "kind": "user_upload",
+                "status": status,
+                "record_count": len(file_records),
+                **({"note": note} if note else {}),
+            }
+        )
+
+    if pasted_financials and pasted_financials.strip():
+        pasted = pasted_financials.strip()
+        pasted_records: list[dict[str, Any]] = []
+        try:
+            if pasted.startswith("{") or pasted.startswith("["):
+                obj = json.loads(pasted)
+                raw_list = obj.get("records") if isinstance(obj, dict) else (obj if isinstance(obj, list) else [])
+                pasted_records = [r for r in raw_list if isinstance(r, dict) and r.get("field")]
+            else:
+                # Parse Markdown pipe table or TSV/CSV text
+                lines = [ln.strip() for ln in pasted.splitlines() if ln.strip()]
+                matrix = []
+                for ln in lines:
+                    if re.fullmatch(r"[\s|:\-]+", ln):
+                        continue
+                    if "|" in ln:
+                        cells = [c.strip() for c in ln.strip("|").split("|")]
+                    elif "\t" in ln:
+                        cells = [c.strip() for c in ln.split("\t")]
+                    else:
+                        cells = [c.strip() for c in ln.split(",")]
+                    matrix.append(cells)
+                pasted_records = _extract_rows_from_matrix(matrix, "用户粘贴财务三表")
+        except Exception:  # noqa: BLE001
+            pasted_records = []
+        all_records.extend(pasted_records)
+        inventory.append(
+            {
+                "source": "用户粘贴财务资料",
+                "kind": "user_pasted",
+                "status": "parsed" if pasted_records else "no_records",
+                "record_count": len(pasted_records),
+            }
+        )
+
+    return all_records, inventory
+
+
+def convert_public_finance_report(finance_data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Convert get_enterprise_finance_report annual indicators into standard records (CNY 亿元)."""
+    if not isinstance(finance_data, dict):
+        return []
+    ind_map = {
+        "营业收入": ("revenue", False),
+        "净利润": ("net_profit", False),
+        "总资产": ("total_assets", True),
+        "净资产": ("total_equity", True),
+        "总负债": ("total_liabilities", True),
+    }
+    records: list[dict[str, Any]] = []
+    for item in finance_data.get("财务指标") or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("指标名称") or "").strip()
+        if name not in ind_map:
+            continue
+        std_field, is_instant = ind_map[name]
+        unit = str(item.get("单位") or "亿元").strip() or "亿元"
+        for pt in item.get("数据") or []:
+            if not isinstance(pt, dict):
+                continue
+            yr = str(pt.get("报告年度") or "").strip()
+            val = pt.get("值")
+            if not re.fullmatch(r"\d{4}", yr) or not isinstance(val, (int, float)):
+                continue
+            records.append(
+                {
+                    "field": std_field,
+                    "original_label": name,
+                    "period": f"{yr}-12-31" if is_instant else yr,
+                    "period_type": "instant" if is_instant else "annual",
+                    "value": float(val),
+                    "original_value": float(val),
+                    "unit": unit,
+                    "original_unit": unit,
+                    "currency": "CNY",
+                    "scope": "consolidated",
+                    "adjustment_status": "as_reported",
+                    "source_type": "public_annual_report",
+                    "document_id": "mcp-finance-report",
+                    "source_location": f"行业洞察·get_enterprise_finance_report({yr}年报)",
+                    "value_origin": "original",
+                }
+            )
+    return records
+
+
+class QueryRunner:
+    """Thread-safe durable query runner with on-disk evidence archival."""
+
+    def __init__(self, work_dir: Path, scope: dict[str, Any], dispatcher: Any, check_cancel: Callable[[], None]) -> None:
+        self.work_dir = work_dir
+        self.scope = scope
+        self.dispatcher = dispatcher
+        self.check_cancel = check_cancel
+        self._lock = threading.Lock()
+        self.records_path = work_dir / RECORDS_FILE
+        if self.records_path.is_file():
+            self.journal = read_json(self.records_path)
+        else:
+            self.journal = {"scope": scope, "queries": []}
+        self._by_id: dict[str, dict[str, Any]] = {
+            r["id"]: r for r in self.journal.get("queries", []) if isinstance(r, dict) and r.get("id")
+        }
+
+    def call(self, alias: str, arguments: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
+        self.check_cancel()
+        qid = query_hash(alias, arguments)
+        with self._lock:
+            existing = self._by_id.get(qid)
+            if existing and existing.get("snapshot") and (self.work_dir / existing["snapshot"]).is_file():
+                return read_json(self.work_dir / existing["snapshot"]), None
+
+        record: dict[str, Any] = {
+            "id": qid,
+            "tool": alias,
+            "arguments": arguments,
+            "collected_at": datetime.now(timezone.utc).isoformat(),
+        }
+        try:
+            raw = self.dispatcher.call(alias, arguments)
+            envelope = unwrap(raw)
+            status = envelope.get("状态码")
+            if status and status not in {"查询成功", "查询无数据"}:
+                raise ValueError(f"服务返回未确认状态：{status}")
+            snap_rel = f"evidence/{qid}.raw.json"
+            write_json(self.work_dir / snap_rel, envelope)
+            record["snapshot"] = snap_rel
+            record["status"] = "empty" if status == "查询无数据" else "ok"
+            with self._lock:
+                self._by_id[qid] = record
+                self.journal["queries"] = list(self._by_id.values())
+                write_json(self.records_path, self.journal)
+            return envelope, None
+        except Exception as exc:  # noqa: BLE001
+            record["status"] = "failed"
+            record["issue"] = str(exc)
+            with self._lock:
+                self._by_id[qid] = record
+                self.journal["queries"] = list(self._by_id.values())
+                write_json(self.records_path, self.journal)
+            return None, str(exc)
+
+
+def run_collection(
+    work_dir: Path,
+    params: dict[str, Any],
+    check_cancel: Callable[[], None],
+    *,
+    dispatcher: Any | None = None,
+    workspace_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Execute full dual-source collection (14 MCP tools + uploaded/pasted 3-statement parsing)."""
+    check_cancel()
+    disp = dispatcher or UpstreamDispatcher()
+    as_of = params.get("as_of") or date.today().isoformat()
+    raw_name = (params.get("company_name") or "").strip()
+    credit_code = (params.get("credit_code") or "").strip()
+    allow_unverified = bool(params.get("allow_unverified_entity"))
+    entity_verified = bool(credit_code)
+
+    # Resolve entity via NER if credit_code not provided and not explicitly unverified
+    if not credit_code and not allow_unverified:
+        inspected = inspect_scope(disp, raw_name)
+        if inspected["status"] == "unique":
+            raw_name = inspected["selected"]["name"]
+            credit_code = inspected["selected"].get("credit_code") or ""
+            entity_verified = True
+        elif inspected["status"] == "ambiguous":
+            raise NeedsClarification(
+                {
+                    "field": "company_name",
+                    "message": f"企业「{raw_name}」命中多家候选，请从列表中选择：",
+                    "candidates": inspected["candidates"],
+                }
+            )
+        elif inspected["status"] == "not_found":
+            if not (params.get("uploaded_files") or params.get("pasted_financials")):
+                raise NeedsClarification(
+                    {
+                        "field": "company_name",
+                        "message": f"行业洞察未找到企业「{raw_name}」，请提供工商全称或统一社会信用代码，或上传财务三表文件。",
+                        "candidates": [],
+                    }
+                )
+            entity_verified = False
+
+    scope: dict[str, Any] = {
+        "company_name": raw_name,
+        "credit_code": credit_code or None,
+        "entity_verified": entity_verified,
+        "as_of": as_of,
+    }
+
+    # Parse user-uploaded / pasted financial statements first (highest priority)
+    user_records, upload_inventory = parse_user_financial_inputs(
+        params.get("uploaded_files"),
+        params.get("pasted_financials"),
+        workspace_dir,
+    )
+
+    # Concurrently call all 14 enterprise MCP tools; pass credit_code where supported
+    runner = QueryRunner(work_dir, scope, disp, check_cancel)
+    cc_arg = {"credit_code": credit_code} if credit_code else {}
+    mcp_tasks: dict[str, tuple[str, dict[str, Any]]] = {
+        "basic": ("get_enterprise_basic", {"company_name": raw_name, **cc_arg}),
+        "tags": ("get_enterprise_tags", {"company_name": raw_name, **cc_arg}),
+        "shareholders": ("get_enterprise_shareholders", {"company_name": raw_name, **cc_arg}),
+        "management": ("get_enterprise_management", {"company_name": raw_name, **cc_arg}),
+        "controller": ("get_enterprise_controller_beneficial", {"company_name": raw_name}),
+        "graphy": ("get_company_graphy", {"company_name": raw_name, "depth": 2, **cc_arg}),
+        "finance_report": ("get_enterprise_finance_report", {"company_name": raw_name}),
+        "supply_chain": ("get_enterprise_supply_chain", {"company_name": raw_name}),
+        "credit_line": ("get_enterprise_credit_line", {"company_name": raw_name}),
+        "credit_rating": ("get_enterprise_credit_rating", {"company_name": raw_name}),
+        "financing_stats": ("get_enterprise_financing_stats", {"company_name": raw_name}),
+        "risk": ("get_enterprise_risk", {"company_name": raw_name}),
+        "announcement": ("get_enterprise_announcement", {"company_name": raw_name}),
+        "opinion": ("get_enterprise_opinion", {"company_name": raw_name}),
+    }
+
+    mcp_results: dict[str, dict[str, Any] | None] = {}
+    mcp_errors: dict[str, str] = {}
+    if raw_name:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            fmap = {
+                pool.submit(runner.call, alias, args): key
+                for key, (alias, args) in mcp_tasks.items()
+            }
+            for fut in as_completed(fmap):
+                check_cancel()
+                key = fmap[fut]
+                resp, err = fut.result()
+                mcp_results[key] = resp
+                if err:
+                    mcp_errors[key] = err
+
+    def data_of(key: str) -> dict[str, Any]:
+        r = mcp_results.get(key)
+        if not isinstance(r, dict):
+            return {}
+        d = r.get("数据")
+        return d if isinstance(d, dict) else {}
+
+    # Backfill credit_code from get_enterprise_basic if missing
+    basic_data = data_of("basic")
+    if not scope["credit_code"] and basic_data.get("统一社会信用代码"):
+        scope["credit_code"] = str(basic_data["统一社会信用代码"])
+        scope["entity_verified"] = True
+
+    finance_report_data = data_of("finance_report")
+    public_records = convert_public_finance_report(finance_report_data)
+
+    if user_records:
+        scope["data_mode"] = "dual_source" if (public_records or scope["entity_verified"]) else "upload_only"
+    elif public_records:
+        scope["data_mode"] = "public_only"
+    else:
+        scope["data_mode"] = "limited_no_financials"
+
+    bundle: dict[str, Any] = {
+        "scope": scope,
+        "user_records": user_records,
+        "public_records": public_records,
+        "upload_inventory": upload_inventory,
+        "mcp_errors": mcp_errors,
+        "mcp_status": {
+            key: (
+                "failed"
+                if key in mcp_errors
+                else ("ok" if data_of(key) else ("empty" if mcp_results.get(key) else "not_queried"))
+            )
+            for key in mcp_tasks
+        },
+        "basic": basic_data,
+        "tags": data_of("tags"),
+        "shareholders": data_of("shareholders"),
+        "management": data_of("management"),
+        "controller": data_of("controller"),
+        "graphy": data_of("graphy"),
+        "finance_report": finance_report_data,
+        "supply_chain": data_of("supply_chain"),
+        "credit_line": data_of("credit_line"),
+        "credit_rating": data_of("credit_rating"),
+        "financing_stats": data_of("financing_stats"),
+        "risk": data_of("risk"),
+        "announcement": data_of("announcement"),
+        "opinion": data_of("opinion"),
+    }
+
+    materials = build_materials(work_dir, bundle)
+    return {
+        "scope": scope,
+        "materials": materials,
+        "summary": {
+            "company_name": scope["company_name"],
+            "credit_code": scope.get("credit_code"),
+            "data_mode": scope["data_mode"],
+            "user_record_count": len(user_records),
+            "public_record_count": len(public_records),
+            "mcp_ok_count": sum(1 for v in bundle["mcp_status"].values() if v == "ok"),
+            "mcp_failed_count": len(mcp_errors),
+        },
+    }
