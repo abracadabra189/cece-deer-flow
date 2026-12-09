@@ -269,6 +269,19 @@ function htmlScrollRestorationScript(messageKey: string) {
     restore(data.x, data.y);
   });
   window.addEventListener("scroll", save, { passive: true });
+  // The asset base points at the authenticated artifact directory. Fragment
+  // links must scroll locally instead of navigating the sandbox to that API.
+  document.addEventListener("click", (event) => {
+    const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
+    const href = anchor?.getAttribute("href");
+    if (!href || !href.startsWith("#") || event.defaultPrevented) return;
+    event.preventDefault();
+    let id = href.slice(1);
+    try { id = decodeURIComponent(id); } catch {}
+    if (!id) { window.scrollTo(0, 0); return; }
+    const target = document.getElementById(id) || Array.from(document.getElementsByName(id))[0];
+    target?.scrollIntoView();
+  });
   window.addEventListener("pagehide", save);
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", () => post("restore-request"), { once: true });

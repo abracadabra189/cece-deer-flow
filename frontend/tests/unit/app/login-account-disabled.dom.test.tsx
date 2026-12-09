@@ -1,158 +1,107 @@
 import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 
 import LoginPage from "@/app/(auth)/login/page";
 import type * as AuthProviderModule from "@/core/auth/AuthProvider";
 import { AuthDisabledContext, useAuth } from "@/core/auth/AuthProvider";
-import type * as Setup from "@/core/auth/setup";
-import { enUS } from "@/core/i18n/locales/en-US";
 
-// Keep the real module (AuthDisabledContext must be the same object the
-// page consumes); override only the hook.
+const navigation = rs.hoisted(() => ({ search: "", replace: rs.fn() }));
+rs.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: navigation.replace }),
+  useSearchParams: () => new URLSearchParams(navigation.search),
+}));
 rs.mock("@/core/auth/AuthProvider", () => ({
   ...(rs.requireActual<typeof AuthProviderModule>(
     "@/core/auth/AuthProvider",
   ) as object),
   useAuth: rs.fn(),
 }));
-rs.mock("@/core/i18n/hooks", () => ({ useI18n: () => ({ t: enUS }) }));
-rs.mock("next/navigation", () => ({
-  useRouter: () => ({ push: rs.fn() }),
-  useSearchParams: () => new URLSearchParams(),
-}));
-rs.mock("next-themes", () => ({
-  useTheme: () => ({ theme: "light", resolvedTheme: "light" }),
-}));
-rs.mock("@/components/ui/flickering-grid", () => ({
-  FlickeringGrid: () => null,
-}));
-rs.mock("@/core/auth/setup", () => ({
-  ...(rs.requireActual<typeof Setup>("@/core/auth/setup") as object),
-  fetchSetupStatus: rs.fn(async () => ({
-    needs_setup: false,
-    registration_enabled: true,
-  })),
-}));
-
-const jsonResponse = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-
 beforeEach(() => {
-  rs.mocked(useAuth).mockReturnValue({
-    isAuthenticated: false,
-  } as ReturnType<typeof useAuth>);
-  globalThis.fetch = rs.fn(async () =>
-    jsonResponse({ providers: [] }),
-  ) as unknown as typeof globalThis.fetch;
+  rs.mocked(useAuth).mockReturnValue({ isAuthenticated: false } as ReturnType<
+    typeof useAuth
+  >);
 });
 afterEach(() => {
   cleanup();
   rs.clearAllMocks();
+  navigation.search = "";
 });
 
-function fillAndSubmit() {
-  fireEvent.change(screen.getByLabelText(enUS.login.email), {
-    target: { value: "suspended@example.com" },
-  });
-  fireEvent.change(
-    screen.getByLabelText<HTMLInputElement>(enUS.login.password),
-    {
-      target: { value: "correct-horse-battery" },
-    },
-  );
-  fireEvent.click(screen.getByRole("button", { name: enUS.login.signIn }));
-}
-
-test("an account_disabled rejection shows the localized reason", async () => {
-  globalThis.fetch = rs.fn(async () =>
-    jsonResponse(
-      { detail: { code: "account_disabled", message: "Account disabled" } },
-      401,
-    ),
-  ) as unknown as typeof globalThis.fetch;
-  render(<LoginPage />);
-
-  await waitFor(() => screen.getByRole("button", { name: enUS.login.signIn }));
-  fillAndSubmit();
-
+test("login is an external entry notice without local sign-in or registration", () => {
+  const { container } = render(<LoginPage />);
   expect(
-    await screen.findByText(enUS.login.errors.account_disabled),
+    screen.getByRole("heading", { name: "请从业务系统进入" }),
   ).toBeTruthy();
-});
-
-test("other rejections keep showing the backend message", async () => {
-  globalThis.fetch = rs.fn(async () =>
-    jsonResponse(
-      {
-        detail: {
-          code: "invalid_credentials",
-          message: "Incorrect email or password",
-        },
-      },
-      401,
+  expect(container.querySelector("form,input,button")).toBeNull();
+  expect(
+    screen.getByText(
+      "本页面不提供账号密码登录。请返回业务系统，通过 CeCeMate 入口进入。",
     ),
-  ) as unknown as typeof globalThis.fetch;
-  render(<LoginPage />);
-
-  await waitFor(() => screen.getByRole("button", { name: enUS.login.signIn }));
-  fillAndSubmit();
-
-  expect(await screen.findByText("Incorrect email or password")).toBeTruthy();
+  ).toBeTruthy();
+  expect(screen.getByText(/刷新此页面不会重新获取登录凭证/)).toBeTruthy();
+  expect(container.textContent).not.toMatch(/\?{2,}|\uFFFD/);
+  expect(navigation.replace).not.toHaveBeenCalled();
 });
-
-test("a direct /login visit with a suspended session states the reason", () => {
+test("an expired session explains re-entry without redirecting to next", () => {
+  navigation.search = "?next=%2Fworkspace";
+  render(<LoginPage />);
+  expect(
+    screen.getByRole("heading", { name: "需要重新进入 CeCeMate" }),
+  ).toBeTruthy();
+  expect(navigation.replace).not.toHaveBeenCalled();
+});
+test("failed external login explains the one-time credential failure", () => {
+  navigation.search = "?error=external_login_failed";
+  render(<LoginPage />);
+  expect(screen.getByRole("heading", { name: "本次登录未成功" })).toBeTruthy();
+});
+test("a direct visit with a suspended session states the reason", () => {
   render(
     <AuthDisabledContext.Provider value={true}>
       <LoginPage />
     </AuthDisabledContext.Provider>,
   );
-
-  // SSR verdict, not a login attempt: the message is present on mount.
-  expect(screen.getByText(enUS.login.errors.account_disabled)).toBeTruthy();
+  expect(
+    screen.getByRole("heading", { name: "当前账号暂不可用" }),
+  ).toBeTruthy();
 });
-
-test("an ordinary /login visit shows no suspension note", () => {
+test("account_disabled in the URL states the reason", () => {
+  navigation.search = "?error=account_disabled";
   render(<LoginPage />);
-
-  expect(screen.queryByText(enUS.login.errors.account_disabled)).toBeNull();
+  expect(
+    screen.getByRole("heading", { name: "当前账号暂不可用" }),
+  ).toBeTruthy();
 });
-
-test("sign-up keeps the backend message so a disabled account cannot be probed", async () => {
-  globalThis.fetch = rs.fn(async () =>
-    jsonResponse(
-      { detail: { code: "account_disabled", message: "Account disabled" } },
-      401,
+test.each(["__proto__", "constructor", "%3Cscript%3E"])(
+  "untrusted error %s is not rendered",
+  (code) => {
+    navigation.search = `?error=${code}`;
+    render(<LoginPage />);
+    expect(
+      screen.getByRole("heading", { name: "本次登录未成功" }),
+    ).toBeTruthy();
+    expect(screen.queryByText(decodeURIComponent(code))).toBeNull();
+  },
+);
+test("an authenticated visit preserves safe next-path navigation", async () => {
+  rs.mocked(useAuth).mockReturnValue({ isAuthenticated: true } as ReturnType<
+    typeof useAuth
+  >);
+  navigation.search = "?next=%2Fworkspace%2Fchats%2Fthread-1";
+  render(<LoginPage />);
+  await waitFor(() =>
+    expect(navigation.replace).toHaveBeenCalledWith(
+      "/workspace/chats/thread-1",
     ),
-  ) as unknown as typeof globalThis.fetch;
+  );
+});
+test("authenticated visitors cannot be redirected to an external next URL", async () => {
+  rs.mocked(useAuth).mockReturnValue({ isAuthenticated: true } as ReturnType<
+    typeof useAuth
+  >);
+  navigation.search = "?next=https%3A%2F%2Fevil.example";
   render(<LoginPage />);
-
-  await waitFor(() => screen.getByRole("button", { name: enUS.login.signIn }));
-  // Switch to the register form, then submit against the same 401 code.
-  fireEvent.click(
-    screen.getByRole("button", { name: enUS.login.noAccountSignUp }),
+  await waitFor(() =>
+    expect(navigation.replace).toHaveBeenCalledWith("/workspace"),
   );
-  fireEvent.change(screen.getByLabelText(enUS.login.email), {
-    target: { value: "suspended@example.com" },
-  });
-  fireEvent.change(
-    screen.getByLabelText<HTMLInputElement>(enUS.login.password),
-    {
-      target: { value: "correct-horse-battery" },
-    },
-  );
-  fireEvent.click(
-    screen.getByRole("button", { name: enUS.login.createAccount }),
-  );
-
-  expect(await screen.findByText("Account disabled")).toBeTruthy();
-  expect(screen.queryByText(enUS.login.errors.account_disabled)).toBeNull();
 });

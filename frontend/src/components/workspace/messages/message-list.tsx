@@ -181,6 +181,40 @@ function useStableMessageGroups(
   }, [isLoading, messages]);
 }
 
+function placePresentFilesAfterTurnContent(
+  groups: ThreadMessageGroup[],
+): ThreadMessageGroup[] {
+  const orderedGroups: ThreadMessageGroup[] = [];
+  let currentTurnGroups: ThreadMessageGroup[] = [];
+
+  const flushCurrentTurn = () => {
+    if (currentTurnGroups.length === 0) return;
+    orderedGroups.push(
+      ...currentTurnGroups.filter(
+        (group) => group.type !== "assistant:present-files",
+      ),
+      ...currentTurnGroups.filter(
+        (group) => group.type === "assistant:present-files",
+      ),
+    );
+    currentTurnGroups = [];
+  };
+
+  for (const group of groups) {
+    if (group.type === "human") {
+      flushCurrentTurn();
+      orderedGroups.push(group);
+    } else {
+      currentTurnGroups.push(group);
+    }
+  }
+  flushCurrentTurn();
+
+  return orderedGroups.every((group, index) => group === groups[index])
+    ? groups
+    : orderedGroups;
+}
+
 export const MESSAGE_LIST_DEFAULT_PADDING_BOTTOM = 24;
 
 function getRenderedReasoningMessages(group: ThreadMessageGroup): Message[] {
@@ -440,7 +474,21 @@ export function MessageList({
     previousKnowledgeSnapshotsRef.current = nextSnapshots;
     return byMessage;
   }, [messages, readMessageKnowledgeSources]);
-  const groupedMessages = useStableMessageGroups(messages, thread.isLoading);
+  const chronologicalGroups = useStableMessageGroups(
+    messages,
+    thread.isLoading,
+  );
+  // Keep present_files visible as soon as it arrives, but render it after all
+  // text currently available in the same turn. As more answer text streams in,
+  // the existing file card naturally moves below that text instead of staying
+  // above the answer.
+  const groupedMessages = useMemo(
+    () => placePresentFilesAfterTurnContent(chronologicalGroups),
+    [chronologicalGroups],
+  );
+  const activeChronologicalGroup = thread.isLoading
+    ? chronologicalGroups[chronologicalGroups.length - 1]
+    : undefined;
   const isSteeredRun = useCallback(
     (message: Message) => {
       const runId =
@@ -618,14 +666,13 @@ export function MessageList({
       .some((g) => g.type === "assistant");
   }, [groupedMessages]);
   const updateSubtask = useUpdateSubtask();
-  const lastGroupIndex = groupedMessages.length - 1;
   const renderedSubtasks = useMemo(
     () =>
       collectRenderedSubtasks(
         groupedMessages,
         (groupIndex) =>
           thread.isLoading &&
-          (groupIndex === lastGroupIndex ||
+          (groupedMessages[groupIndex] === activeChronologicalGroup ||
             (!!activeRunId &&
               Boolean(
                 groupedMessages[groupIndex]?.messages.some(
@@ -639,8 +686,8 @@ export function MessageList({
       ),
     [
       groupedMessages,
+      activeChronologicalGroup,
       activeRunId,
-      lastGroupIndex,
       t.subtasks.failed,
       t.subtasks.subtask,
       thread.isLoading,
@@ -851,12 +898,12 @@ export function MessageList({
     return null;
   }, [groupedMessages, thread.isLoading]);
   const branchableAssistantGroupIds = useMemo(
-    () => getBranchableAssistantGroupIds(groupedMessages, thread.isLoading),
-    [groupedMessages, thread.isLoading],
+    () => getBranchableAssistantGroupIds(chronologicalGroups, thread.isLoading),
+    [chronologicalGroups, thread.isLoading],
   );
   const latestEditableTurn = useMemo(
-    () => getLatestEditableTurn(groupedMessages, thread.isLoading),
-    [groupedMessages, thread.isLoading],
+    () => getLatestEditableTurn(chronologicalGroups, thread.isLoading),
+    [chronologicalGroups, thread.isLoading],
   );
   const latestEditableHumanMessageId = latestEditableTurn?.humanMessage.id;
   const replayActionBusy =
@@ -1276,7 +1323,7 @@ export function MessageList({
               const turnUsageMessages =
                 turnUsageMessagesByGroupIndex[groupIndex];
               const groupIsLoading =
-                thread.isLoading && groupIndex === lastGroupIndex;
+                thread.isLoading && group === activeChronologicalGroup;
 
               const reasoningDurations = new Map<Message, RunDurationDisplay>();
               const displays = groupIsLoading
@@ -1335,7 +1382,7 @@ export function MessageList({
                           knowledgeSources={knowledgeSourcesByMessage.get(msg)}
                           isLoading={
                             thread.isLoading &&
-                            groupIndex === groupedMessages.length - 1
+                            group === activeChronologicalGroup
                           }
                           threadId={threadId}
                           artifactPaths={artifactPaths}
@@ -1438,7 +1485,7 @@ export function MessageList({
                       )}
                     {group.type === "assistant" &&
                     approvalRequests.length > 0 &&
-                    groupIndex === lastGroupIndex ? (
+                    group === activeChronologicalGroup ? (
                       <p
                         className="text-muted-foreground flex items-center gap-1.5 text-sm"
                         data-testid="awaiting-approval"
@@ -1542,8 +1589,10 @@ export function MessageList({
                 const files = new Set<string>();
                 for (const message of group.messages) {
                   if (hasPresentFiles(message)) {
-                    const presentFiles =
-                      extractPresentFilesFromMessage(message);
+                    const presentFiles = extractPresentFilesFromMessage(
+                      message,
+                      group.messages,
+                    );
                     for (const file of presentFiles) files.add(file);
                   }
                 }
@@ -1700,7 +1749,7 @@ export function MessageList({
                       toolArtifacts={thread.values?.tool_artifacts}
                       awaitingApproval={
                         approvalRequests.length > 0 &&
-                        groupIndex === lastGroupIndex
+                        group === activeChronologicalGroup
                       }
                     />
                   </MessageArtifactPathsContext.Provider>

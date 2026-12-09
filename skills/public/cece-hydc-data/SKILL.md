@@ -1,12 +1,30 @@
 ---
 name: cece-hydc-data
+catalog_category: general_tool
+reference_cases: []
+starter_prompt: 请检索指定企业的基本信息、融资动态和主要经营风险，并注明数据来源。
+starter_references: []
+display_description: display_description_cece-hydc-data_ABC
+example_queries:
+  - "上海人工智能产业有哪些重点企业？主要分布在哪些园区？"
+  - cece-hydc-data_query2
+  - cece-hydc-data_query3
 display_name: CECE 产业数据
-description: 当需要通过 HYDC 数据服务获取企业、行业、市场、政策、公告、融资或区域事实数据时使用。
+description: 当需要宏观经济、国别贸易、行情、通用行业资讯等当前 MCP 未覆盖的数据，或需要补充 MCP 缺少的业务字段时使用；已由 MCP 满足的事实不重复查询。
+icon_path: /images/skills/cece-hydc-data.svg
 ---
 
 # CECE HYDC 产业数据
 
-本技能是 CECE 环境中唯一的业务事实数据来源。它通过固定封装调用 CECE 管理的 HYDC 服务；凭据、服务地址和超时时间由运维配置，不属于模型输入。
+本技能是 CeCeMate 的补充业务数据源，已接入的 MCP 为优先数据源。它通过固定封装调用 CECE 管理的 HYDC 服务；凭据、服务地址和超时时间由运维配置，不属于模型输入。
+
+## 数据源选择
+
+- 企业、产业、园区、人物、人才、基金、融资事件、政策、研报及企业舆情优先发现和使用当前可用的 MCP 工具；已经满足的事实不再通过本技能重复查询。
+- 宏观、国别贸易、行情、图表参数、区域综合经济画像、通用行业资讯与快讯及 MCP 未覆盖的财务报表，可直接使用本技能。
+- MCP 空结果先核对主体、条件和时间范围，不自动改查 HYDC。明确缺少能力或字段、或调用故障时才按任务需要补缺，注明来源和限制。业务技能规定主检索失败中止时，不用 HYDC 静默替代。
+- 不同来源的主体标识分别解析，不能直接复用；统计口径和时间窗不一致时分别呈现，不拼成完整统计。
+- 命令清单仅用于发现能力，不改变上述来源优先规则；本次未禁用任何 HYDC 命令。
 
 ## Invocation
 

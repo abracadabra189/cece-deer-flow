@@ -6,7 +6,7 @@ Pure-logic validation of SKILL.md frontmatter — no FastAPI or HTTP dependencie
 import re
 from pathlib import Path
 
-from deerflow.skills.frontmatter import ALLOWED_FRONTMATTER_PROPERTIES, parse_display_name, split_skill_markdown
+from deerflow.skills.frontmatter import ALLOWED_FRONTMATTER_PROPERTIES, parse_catalog_metadata, parse_display_name, parse_example_queries, parse_optional_display_text, split_skill_markdown
 from deerflow.skills.parser import parse_allowed_tools
 from deerflow.skills.types import SKILL_MD_FILE
 
@@ -23,6 +23,10 @@ def _validate_skill_frontmatter(skill_dir: Path) -> tuple[bool, str, str | None]
     skill_md = skill_dir / SKILL_MD_FILE
     if not skill_md.exists():
         return False, f"{SKILL_MD_FILE} not found", None
+    # An archive can carry a SKILL.md directory; reading it would raise an
+    # OSError that the install route reports as a 500 with the temp path.
+    if not skill_md.is_file():
+        return False, f"{SKILL_MD_FILE} must be a file", None
 
     content = skill_md.read_text(encoding="utf-8")
     return validate_skill_frontmatter_text(content)
@@ -81,6 +85,14 @@ def validate_skill_frontmatter_text(content: str) -> tuple[bool, str, str | None
 
     try:
         parse_display_name(frontmatter.get("display_name"))
+    except ValueError as e:
+        return False, str(e), None
+
+    try:
+        parse_example_queries(frontmatter.get("example_queries"))
+        parse_optional_display_text(frontmatter.get("display_description"), "display_description")
+        parse_optional_display_text(frontmatter.get("icon_path"), "icon_path")
+        parse_catalog_metadata(frontmatter)
     except ValueError as e:
         return False, str(e), None
 

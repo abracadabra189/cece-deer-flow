@@ -995,7 +995,7 @@ test.describe("Chat workspace", () => {
     });
   });
 
-  test("blocks suggestion template placeholders until replaced", async ({
+  test("blocks empty suggestion template placeholders until replaced", async ({
     page,
   }) => {
     let streamCalled = false;
@@ -1028,9 +1028,8 @@ test.describe("Chat workspace", () => {
     const textarea = page.getByPlaceholder(/how can i assist you/i);
     await expect(textarea).toBeVisible({ timeout: 15_000 });
 
-    await page.getByRole("button", { name: /research/i }).click();
-    await expect(textarea).toHaveValue(
-      "Conduct a deep dive research on [topic], and summarize the findings.",
+    await textarea.fill(
+      "Conduct a deep dive research on [], and summarize the findings.",
     );
 
     await textarea.press("Enter");
@@ -1038,7 +1037,7 @@ test.describe("Chat workspace", () => {
 
     expect(streamCalled).toBe(false);
     await expect(textarea).toHaveValue(
-      "Conduct a deep dive research on [topic], and summarize the findings.",
+      "Conduct a deep dive research on [], and summarize the findings.",
     );
     await expect
       .poll(
@@ -1049,7 +1048,7 @@ test.describe("Chat workspace", () => {
           }),
         { timeout: 5_000 },
       )
-      .toBe("[topic]");
+      .toBe("[]");
 
     await textarea.pressSequentially("AI agents");
     await expect(textarea).toHaveValue(

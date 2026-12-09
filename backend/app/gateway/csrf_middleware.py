@@ -220,6 +220,19 @@ def auth_csrf_cookie_settings(request: Request) -> tuple[bool, int | None]:
     return secure, max_age
 
 
+MCP_PLATFORM_LOGIN_PATH = "/api/mcp/login"
+
+
+def csrf_token_error(request: Request) -> str | None:
+    cookie_token = request.cookies.get(CSRF_COOKIE_NAME)
+    header_token = request.headers.get(CSRF_HEADER_NAME)
+    if not cookie_token or not header_token:
+        return "CSRF token missing. Include X-CSRF-Token header."
+    if not constant_time_equals(cookie_token, header_token):
+        return "CSRF token mismatch."
+    return None
+
+
 class CSRFMiddleware(BaseHTTPMiddleware):
     """Middleware that implements CSRF protection using Double Submit Cookie pattern."""
 
@@ -227,6 +240,11 @@ class CSRFMiddleware(BaseHTTPMiddleware):
         super().__init__(app)
 
     async def dispatch(self, request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+        # This route checks the same CSRF pair after authenticating the session
+        # so a missing or expired session returns its documented 401.
+        if request.method == "POST" and get_request_route_path(request).rstrip("/") == MCP_PLATFORM_LOGIN_PATH:
+            return await call_next(request)
+
         _is_auth = is_auth_endpoint(request)
 
         if should_check_csrf(request) and _is_auth and not is_allowed_auth_origin(request):
@@ -244,20 +262,8 @@ class CSRFMiddleware(BaseHTTPMiddleware):
             # victim's cookie by padding a garbage Authorization header, and a
             # cross-site request carrying a custom Authorization header at all
             # requires a CORS preflight the attacker cannot obtain.
-            cookie_token = request.cookies.get(CSRF_COOKIE_NAME)
-            header_token = request.headers.get(CSRF_HEADER_NAME)
-
-            if not cookie_token or not header_token:
-                return JSONResponse(
-                    status_code=403,
-                    content={"detail": "CSRF token missing. Include X-CSRF-Token header."},
-                )
-
-            if not constant_time_equals(cookie_token, header_token):
-                return JSONResponse(
-                    status_code=403,
-                    content={"detail": "CSRF token mismatch."},
-                )
+            if error := csrf_token_error(request):
+                return JSONResponse(status_code=403, content={"detail": error})
 
         response = await call_next(request)
 

@@ -82,12 +82,25 @@ import { PluginArtifactPreview } from "./plugin-artifact-preview";
 import { useArtifactSelection } from "./use-artifact-selection";
 
 const WRITE_FILE_PREVIEW_REFRESH_INTERVAL_MS = 3000;
+const CECE_IMAGE_EXTENSIONS = new Set([
+  "apng",
+  "avif",
+  "bmp",
+  "gif",
+  "ico",
+  "jpg",
+  "jpeg",
+  "png",
+  "webp",
+]);
 
 export function ArtifactFileDetail({
+  ceceMate = false,
   className,
   filepath: filepathFromProps,
   threadId,
 }: {
+  ceceMate?: boolean;
   className?: string;
   filepath: string;
   threadId: string;
@@ -118,7 +131,9 @@ export function ArtifactFileDetail({
     [filepathFromProps, isWriteFile],
   );
   const filepath = parsedWriteFile?.path ?? filepathFromProps;
-  const { match: pluginPreview } = useArtifactPreviewRenderer(filepath);
+  const filename = getFileName(filepath);
+  const { match: pluginPreview, isLoading: pluginPreviewLoading } =
+    useArtifactPreviewRenderer(filepath);
   // Keep these local because ChatBox replaces context artifacts with thread state.
   const [openedPresentedFilepaths, setOpenedPresentedFilepaths] = useState<
     string[]
@@ -180,6 +195,10 @@ export function ArtifactFileDetail({
   const canPreviewInBrowser = useMemo(() => {
     return canBrowserPreviewFile(filepath);
   }, [filepath]);
+  const isCeceImage = useMemo(
+    () => ceceMate && CECE_IMAGE_EXTENSIONS.has(getFileExtension(filepath)),
+    [ceceMate, filepath],
+  );
   const isTabular = getTabularDelimiter(language) !== null;
   const isSupportPreview =
     language === "html" || language === "markdown" || isTabular;
@@ -472,11 +491,16 @@ export function ArtifactFileDetail({
         className,
       )}
     >
-      <ArtifactHeader className="border-b border-[#e5eaf5] bg-[#fbfcff] px-2">
+      <ArtifactHeader
+        className={cn(
+          "border-b border-[#e5eaf5] bg-[#fbfcff] px-2",
+          ceceMate && "hidden",
+        )}
+      >
         <div className="flex items-center gap-2">
           <ArtifactTitle>
             {isWriteFile ? (
-              <div className="px-2">{getFileName(filepath)}</div>
+              <div className="px-2 wrap-anywhere">{filename}</div>
             ) : (
               <Select
                 value={filepath}
@@ -489,7 +513,10 @@ export function ArtifactFileDetail({
                   }
                 }}
               >
-                <SelectTrigger className="border-none bg-transparent! shadow-none select-none focus:outline-0 active:outline-0">
+                <SelectTrigger
+                  title={filename}
+                  className="max-w-full border-none bg-transparent! shadow-none select-none focus:outline-0 active:outline-0 *:data-[slot=select-value]:block *:data-[slot=select-value]:truncate"
+                >
                   <SelectValue placeholder="Select a file" />
                 </SelectTrigger>
                 <SelectContent className="border-[#dfe6f3] bg-white text-[#26324a] shadow-[0_8px_24px_rgb(20_32_64_/_0.12)] select-none">
@@ -509,10 +536,9 @@ export function ArtifactFileDetail({
             )}
           </ArtifactTitle>
         </div>
-        <div className="flex min-w-0 grow items-center justify-center gap-2">
+        <div className="flex max-w-full flex-wrap items-center gap-2 empty:hidden">
           {artifactViewState.canPreview && (!truncated || isTabular) && (
             <ToggleGroup
-              className="mx-auto"
               type="single"
               variant="outline"
               size="sm"
@@ -555,8 +581,8 @@ export function ArtifactFileDetail({
             </span>
           )}
         </div>
-        <div className="flex items-center gap-2">
-          <ArtifactActions>
+        <div className="ml-auto min-w-0 @lg/artifact:col-start-3">
+          <ArtifactActions className="flex-wrap justify-end">
             {canEdit && !isEditing && (
               <ArtifactAction
                 icon={PencilIcon}
@@ -801,9 +827,22 @@ export function ArtifactFileDetail({
                 {visibleContent}
               </pre>
             )}
-          {!isCodeFile && canPreviewInBrowser && (
+          {!isCodeFile && canPreviewInBrowser && isCeceImage && (
+            <div className="cecemate-artifact-image-preview">
+              {/* Generated artifact URLs are dynamic and must render at their natural aspect ratio. */}
+              {}
+              <img
+                alt={getFileName(filepath)}
+                src={urlOfArtifact({ filepath, threadId, isMock })}
+              />
+            </div>
+          )}
+          {!isCodeFile && canPreviewInBrowser && !isCeceImage && (
             <iframe
-              className="size-full"
+              className={cn(
+                "size-full",
+                ceceMate && "cecemate-artifact-browser-preview",
+              )}
               // PDFs render WITHOUT the sandbox attribute: Chromium blocks
               // its built-in PDF viewer inside ``sandbox=""``. This is safe
               // because the endpoint declares ``application/pdf`` and sends
@@ -816,17 +855,29 @@ export function ArtifactFileDetail({
               src={urlOfArtifact({ filepath, threadId, isMock })}
               // Accessible name for the frame (WCAG frame titles); the PDF
               // branch must not be located by a bare ``iframe:not([title])``.
-              title={getFileName(filepath)}
+              title={filename}
             />
           )}
-          {!isCodeFile && !canPreviewInBrowser && (
-            <PluginArtifactPreview
-              filepath={filepath}
-              threadId={threadId}
-              isMock={isMock}
-              isRunning={thread.isLoading}
-            />
-          )}
+          {!isCodeFile &&
+            !canPreviewInBrowser &&
+            (!ceceMate || Boolean(pluginPreview) || pluginPreviewLoading) && (
+              <PluginArtifactPreview
+                filepath={filepath}
+                threadId={threadId}
+                isMock={isMock}
+                isRunning={thread.isLoading}
+              />
+            )}
+          {!isCodeFile &&
+            !canPreviewInBrowser &&
+            ceceMate &&
+            !pluginPreview &&
+            !pluginPreviewLoading && (
+              <div className="cecemate-artifact-unsupported">
+                <span aria-hidden="true" />
+                <p>文件格式不支持预览</p>
+              </div>
+            )}
         </div>
       </ArtifactContent>
     </Artifact>

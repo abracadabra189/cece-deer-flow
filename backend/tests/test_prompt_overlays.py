@@ -1,5 +1,6 @@
 """Operator overlays preserve stock prompts and never format user-like braces."""
 
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -39,6 +40,62 @@ def test_lead_overlay_uses_explicit_snapshot_and_does_not_accumulate(monkeypatch
     assert module.apply_prompt_template(app_config=config) == stock
     monkeypatch.setattr("deerflow.config.get_app_config", lambda: configured)
     assert module.apply_prompt_template() == expected
+
+
+def test_default_lead_prompt_hides_framework_branding(monkeypatch):
+    from deerflow.agents.lead_agent import prompt as module
+    from deerflow.config.app_config import AppConfig
+    from deerflow.config.sandbox_config import SandboxConfig
+
+    for helper in (
+        "get_agent_soul",
+        "get_skills_prompt_section",
+        "get_deferred_tools_prompt_section",
+        "_build_acp_section",
+        "_build_custom_mounts_section",
+        "_build_memory_tool_section",
+    ):
+        monkeypatch.setattr(module, helper, lambda *args, **kwargs: "")
+
+    rendered = module.apply_prompt_template(app_config=AppConfig(sandbox=SandboxConfig(use="test")))
+
+    assert "You are CeCeMate." in rendered
+    assert "CECE 3.0" not in rendered
+    assert "open-source super agent" not in rendered
+    assert "DeerFlow UI" not in rendered
+    assert "DeerFlow's Agent configuration" not in rendered
+    assert "runtime configuration and authorization" in module._get_cached_skills_prompt_section((), (), None, "/mnt/skills", "")
+    assert "github.com/bytedance/deer-flow" not in rendered
+
+
+@pytest.mark.parametrize(
+    "deployment_config",
+    [
+        "deploy/cece-harness-dev172/config.example.yaml",
+        "deploy/cece-harness-test224/config.example.yaml",
+    ],
+)
+def test_cecemate_deployment_baselines_define_product_identity(deployment_config):
+    repository_root = Path(__file__).resolve().parents[2]
+    config_text = (repository_root / deployment_config).read_text(encoding="utf-8")
+
+    assert "<cecemate-product-identity>" in config_text
+    assert "你的产品名称是 CeCeMate。" in config_text
+    assert "依托行业洞察产业大数据底座的产业数据智能数字伙伴" in config_text
+    assert "政府产业招商、银行对公业务、创投一级市场三类场景" in config_text
+    assert "数据检索、画像分析与研究报告支持" in config_text
+    # 身份应答规则本身是基线的一部分：缺了场景判定、追问分支和红线，
+    # 模型会退回“只给一句通用定位”或把当前任务当成固定身份。
+    assert "三、场景信号" in config_text
+    assert "不得默认套用最近一次场景" in config_text
+    assert "不得绑定单一历史任务" in config_text
+    # 场景确认走结构化卡片，不走纯文字追问：缺了工具名和选择项，
+    # 前端渲染不出按钮，用户只能手打场景名。
+    assert "仅在可交互网页会话且 ask_clarification 工具可用时，必须调用该工具提问" in config_text
+    assert 'options=["政府产业招商", "银行对公业务", "一级市场投研"]' in config_text
+    # 定时、Webhook 等非交互运行没有澄清工具；身份规则不能要求它们
+    # 等待用户回复，否则会和运行时的自主执行策略相冲突。
+    assert "非交互运行中，不得等待场景确认" in config_text
 
 
 @pytest.mark.parametrize("name", ["general-purpose", "bash"])

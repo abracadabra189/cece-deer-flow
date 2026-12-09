@@ -1,14 +1,11 @@
 # Authentication state and recovery
 
-Login-page gating reads `/api/v1/auth/setup-status` through `core/auth/setup.ts`:
-`canCreateRegularAccount` owns the signup entry and `isPasswordLoginDisabled` owns the
-password form (`auth.local.password_login_enabled: false` closes password sign-in on an
-externally provisioned deployment). Both treat an absent flag as permitted, so an older
-Gateway — or a probe still in flight — can never hide sign-in on a deployment that allows
-it; only an explicit `false` closes anything. With password login closed, one notice
-replaces the form and the signup toggle and also carries `?error=…`, because a failed
-external hand-off lands on `/login?error=external_login_failed` and would otherwise render
-no reason at all.
+`/login` is an external-entry notice without local sign-in or registration forms.
+Preserve disabled-account and external hand-off failure explanations because
+ticket failures land on `/login?error=external_login_failed`. Unauthenticated
+visitors stay on the notice; authenticated visitors resume only a validated local
+destination. Backend password/registration policy remains independent of this UI.
+See [page behavior](../../../docs/external-entry-login.md).
 
 `AuthProvider` publishes the query owner: user ID, confirmed logout (`null`), or
 unknown auth (`undefined`). Keep auth outside `QueryClientProvider`. Its mount-local

@@ -14,6 +14,7 @@ import { PromptInputProvider } from "@/components/ai-elements/prompt-input";
 import { InputBox } from "@/components/workspace/input-box";
 import {
   focusReferenceAt,
+  INLINE_REFERENCE_CLIPBOARD_TYPE,
   readReferenceEditor,
   referenceCaret,
   referenceToken,
@@ -184,6 +185,7 @@ rs.mock("@/core/projects/hooks", () => ({
   }),
 }));
 rs.mock("@/core/threads/hooks", () => ({
+  useThreadTokenUsage: () => ({ data: undefined }),
   useInfiniteThreads: () => ({
     data: {
       pages: [
@@ -282,6 +284,95 @@ function holdAnimationFrames() {
 }
 
 describe("mention selection focus", () => {
+  it("selects a sole skill chip for copying on primary mouse down", () => {
+    const token = referenceToken("skill", "research", "research");
+    saveDraft("sole-reference-copy", token);
+    renderComposer("sole-reference-copy");
+    const chip = screen.getByTestId("inline-skill-reference");
+
+    fireEvent.mouseDown(chip, { button: 0 });
+
+    const selection = window.getSelection()!;
+    expect(selection.isCollapsed).toBe(false);
+    expect(readReferenceEditor(selection.getRangeAt(0).cloneContents())).toBe(
+      token,
+    );
+  });
+
+  it("restores copied reference chips while keeping plain clipboard text readable", async () => {
+    const token = referenceToken("skill", "research", "research");
+    const original = `Prompt ${token} end`;
+    saveDraft("reference-copy-paste", original);
+    const { container } = renderComposer("reference-copy-paste");
+    const editor = container.querySelector<HTMLElement>(
+      '[contenteditable="true"]',
+    )!;
+    const values = new Map<string, string>();
+    const clipboardData = {
+      items: [],
+      getData: (type: string) => values.get(type) ?? "",
+      setData: (type: string, value: string) => {
+        values.set(type, value);
+      },
+    };
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+
+    fireEvent.copy(editor, { clipboardData });
+
+    expect(values.get("text/plain")).toBe("Prompt @research end");
+    expect(values.get(INLINE_REFERENCE_CLIPBOARD_TYPE)).toBe(original);
+
+    editor.replaceChildren();
+    fireEvent.input(editor);
+    act(() => focusReferenceAt(editor, 0));
+    fireEvent.paste(editor, { clipboardData });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("inline-skill-reference")).toBeTruthy(),
+    );
+    expect(readReferenceEditor(editor)).toBe(original);
+  });
+
+  it("restores cut reference chips from the custom clipboard payload", async () => {
+    const token = referenceToken("skill", "research", "research");
+    const original = `Prompt ${token} end`;
+    saveDraft("reference-cut-paste", original);
+    const { container } = renderComposer("reference-cut-paste");
+    const editor = container.querySelector<HTMLElement>(
+      '[contenteditable="true"]',
+    )!;
+    const values = new Map<string, string>();
+    const clipboardData = {
+      items: [],
+      getData: (type: string) => values.get(type) ?? "",
+      setData: (type: string, value: string) => {
+        values.set(type, value);
+      },
+    };
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+
+    fireEvent.cut(editor, { clipboardData });
+
+    expect(values.get("text/plain")).toBe("Prompt @research end");
+    expect(values.get(INLINE_REFERENCE_CLIPBOARD_TYPE)).toBe(original);
+    await waitFor(() => expect(readReferenceEditor(editor)).toBe(""));
+    expect(screen.queryByTestId("inline-skill-reference")).toBeNull();
+
+    act(() => focusReferenceAt(editor, 0));
+    fireEvent.paste(editor, { clipboardData });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("inline-skill-reference")).toBeTruthy(),
+    );
+    expect(readReferenceEditor(editor)).toBe(original);
+  });
+
   it("focuses the replacement editor at the canonical insertion caret before the next animation frame", () => {
     const { container } = renderComposer("mention-focus-before-frame");
     const input = enterMention(container, "Use @res carefully", 8);
@@ -578,7 +669,7 @@ describe("unified composer mentions", () => {
     );
     const editor = container.querySelector('[contenteditable="true"]')!;
     await waitFor(() =>
-      expect(editor.textContent).toBe("Use ✦research  carefully"),
+      expect(editor.textContent).toBe("Use research  carefully"),
     );
     fireEvent.keyDown(editor, { key: "Enter" });
     await waitFor(() => expect(submit).toHaveBeenCalled());
@@ -903,7 +994,7 @@ describe("reference review regressions", () => {
       artifact_url: "/artifact",
     });
     await waitFor(() => expect(materialized).toHaveBeenCalledTimes(1));
-    expect(container.textContent).toContain("✦research");
+    expect(container.textContent).toContain("research");
   });
 });
 
@@ -1060,7 +1151,7 @@ describe("reference discovery failures and polish round trips", () => {
     await waitFor(() =>
       expect(
         container.querySelector('[contenteditable="true"]')?.textContent,
-      ).toBe("Use ✦research-tools first, then ✦research."),
+      ).toBe("Use research-tools first, then research."),
     );
     expect(
       screen
@@ -1093,4 +1184,20 @@ describe("reference discovery failures and polish round trips", () => {
       "research",
     ]);
   });
+});
+
+it("keeps cancellation available while approvals lock new input", async () => {
+  const stop = rs.fn();
+  renderComposer("approval-stop", rs.fn(), rs.fn(), {
+    status: "streaming",
+    inputLocked: true,
+    onStop: stop,
+  });
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox").disabled).toBe(true);
+  const submit = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Stop current task",
+  });
+  expect(submit.disabled).toBe(false);
+  fireEvent.click(submit);
+  expect(stop).toHaveBeenCalledOnce();
 });

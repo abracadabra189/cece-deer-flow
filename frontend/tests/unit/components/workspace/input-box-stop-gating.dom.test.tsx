@@ -4,6 +4,7 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
 } from "@testing-library/react";
@@ -15,6 +16,7 @@ import { ThreadContext } from "@/components/workspace/messages/context";
 import { AuthProvider } from "@/core/auth/AuthProvider";
 import { DEFAULT_LOCALE } from "@/core/i18n";
 import { I18nProvider } from "@/core/i18n/context";
+import { useRunTokenUsage } from "@/core/threads/use-run-token-usage";
 
 rs.mock("next/navigation", () => ({
   useRouter: () => ({ push: rs.fn(), replace: rs.fn(), refresh: rs.fn() }),
@@ -51,7 +53,11 @@ function renderComposer({
 }: {
   canStopStreaming?: boolean;
   onStop: () => void;
-  onBusySubmit?: (text: string, mode: "queue" | "steer") => Promise<unknown>;
+  onBusySubmit?: (
+    text: string,
+    mode: "queue" | "steer",
+    files: File[],
+  ) => Promise<unknown>;
   canCreateRuns?: boolean;
 }) {
   const queryClient = new QueryClient({
@@ -105,7 +111,7 @@ describe("InputBox stop gating (runs:cancel)", () => {
     fireEvent.change(input, { target: { value: "Include 2025" } });
     fireEvent.click(screen.getByRole("button", { name: "Send update" }));
     await waitFor(() =>
-      expect(onBusySubmit).toHaveBeenCalledWith("Include 2025", "queue"),
+      expect(onBusySubmit).toHaveBeenCalledWith("Include 2025", "queue", []),
     );
     fireEvent.click(screen.getByRole("button", { name: "Stop current task" }));
     expect(onStop).toHaveBeenCalledTimes(1);
@@ -155,27 +161,352 @@ describe("InputBox stop gating (runs:cancel)", () => {
 
   it("keeps stop enabled for an unresolved permission list (default)", () => {
     const onStop = rs.fn();
-    const { container } = renderComposer({ onStop });
+    renderComposer({ onStop });
 
-    const submit = getSubmitButton(container);
-    expect(submit.disabled).toBe(false);
+    const stop = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Stop current task",
+    });
+    expect(stop.disabled).toBe(false);
 
-    fireEvent.click(submit);
+    fireEvent.click(stop);
     expect(onStop).toHaveBeenCalledTimes(1);
   });
+});
 
-  it("keeps the base Submit accessible name when stop is not denied", () => {
-    // Regression: passing an explicitly-undefined aria-label clobbered
-    // PromptInputSubmit's default aria-label="Submit" via JSX spread,
-    // stripping the submit control's accessible name in every
-    // non-denied state (e2e locates the button by that name). Query by
-    // role + name so the assertion resolves the accessible name the
-    // same way e2e and assistive tech do, not via the raw attribute.
-    renderComposer({ onStop: rs.fn() });
+describe("composer run token usage lifecycle", () => {
+  const record = (
+    runId: string,
+    threadId = "thread-1",
+    status = "success",
+    tokens = 123,
+  ) => ({
+    run_id: runId,
+    thread_id: threadId,
+    status,
+    total_input_tokens: tokens,
+    total_output_tokens: 0,
+    total_tokens: tokens,
+  });
+  function setup(
+    initial: {
+      threadId: string;
+      ownerId: string;
+      running: boolean;
+      enabled: boolean;
+      submissionKey?: number;
+    } = {
+      threadId: "thread-1",
+      ownerId: "user-1",
+      running: false,
+      enabled: true,
+    },
+  ) {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const hook = renderHook(
+      (props: typeof initial) => useRunTokenUsage(props),
+      {
+        initialProps: initial,
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+    return { ...hook, client };
+  }
 
-    // getByRole throws when no button exposes the "Submit" accessible
-    // name, which is exactly the regression being guarded.
-    const submit = screen.getByRole("button", { name: "Submit" });
-    expect(submit.tagName).toBe("BUTTON");
+  it("clears the previous turn on submit and retains a new terminal run", async () => {
+    let run = record("old");
+    const fetchMock = rs
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(
+        async () => new Response(JSON.stringify({ data: [run] })),
+      );
+    const hook = setup();
+    await waitFor(() => expect(hook.result.current.run?.run_id).toBe("old"));
+    hook.rerender({
+      threadId: "thread-1",
+      ownerId: "user-1",
+      running: true,
+      enabled: true,
+      submissionKey: 1,
+    });
+    expect(hook.result.current.run).toBeNull();
+    expect(hook.result.current.starting).toBe(true);
+    run = record("new", "thread-1", "running", 345);
+    await hook.client.invalidateQueries({
+      queryKey: ["composer-run-token-usage"],
+    });
+    await waitFor(() =>
+      expect(hook.result.current.run?.total_tokens).toBe(345),
+    );
+    run = record("new", "thread-1", "success", 456);
+    hook.rerender({
+      threadId: "thread-1",
+      ownerId: "user-1",
+      running: false,
+      enabled: true,
+      submissionKey: 1,
+    });
+    await waitFor(() =>
+      expect(hook.result.current.run?.total_tokens).toBe(456),
+    );
+    expect(fetchMock.mock.calls[0]?.[0]).toContain("/runs/page?limit=1");
+    hook.unmount();
+    hook.client.clear();
+  });
+
+  it("cancels obsolete thread reads and never borrows another thread or owner totals", async () => {
+    let firstSignal: AbortSignal | null = null;
+    let finishFirst!: (response: Response) => void;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      const path =
+        typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+      if (path.includes("thread-1")) {
+        firstSignal = init?.signal ?? null;
+        return new Promise<Response>((resolve) => {
+          finishFirst = resolve;
+        });
+      }
+      return new Response(
+        JSON.stringify({ data: [record("second", "thread-2")] }),
+      );
+    });
+    const hook = setup();
+    await waitFor(() => expect(firstSignal).not.toBeNull());
+    hook.rerender({
+      threadId: "thread-2",
+      ownerId: "user-2",
+      running: false,
+      enabled: true,
+    });
+    expect(hook.result.current.run).toBeUndefined();
+    expect(firstSignal!.aborted).toBe(true);
+    await waitFor(() => expect(hook.result.current.run?.run_id).toBe("second"));
+    finishFirst(new Response(JSON.stringify({ data: [record("late")] })));
+    await waitFor(() => expect(hook.result.current.run?.run_id).toBe("second"));
+    hook.unmount();
+    hook.client.clear();
+  });
+
+  it("restores an active run when stream recovery starts after the run read", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({ data: [record("active", "thread-1", "running")] }),
+        ),
+    );
+    const hook = setup();
+    await waitFor(() => expect(hook.result.current.run?.run_id).toBe("active"));
+    hook.rerender({
+      threadId: "thread-1",
+      ownerId: "user-1",
+      running: true,
+      enabled: true,
+    });
+    expect(hook.result.current.run?.run_id).toBe("active");
+    hook.unmount();
+    hook.client.clear();
+  });
+
+  it("polls active runs every three seconds and stops after terminal settlement", async () => {
+    let run = record("active", "thread-1", "running");
+    const fetchMock = rs
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(
+        async () => new Response(JSON.stringify({ data: [run] })),
+      );
+    const hook = setup({
+      threadId: "thread-1",
+      ownerId: "user-1",
+      running: true,
+      enabled: true,
+    });
+    await waitFor(() => expect(hook.result.current.run?.run_id).toBe("active"));
+    const initialCalls = fetchMock.mock.calls.length;
+    run = record("active", "thread-1", "running", 789);
+    await waitFor(
+      () => expect(hook.result.current.run?.total_tokens).toBe(789),
+      { timeout: 4500 },
+    );
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(initialCalls);
+    run = record("active", "thread-1", "error", 900);
+    hook.rerender({
+      threadId: "thread-1",
+      ownerId: "user-1",
+      running: false,
+      enabled: true,
+    });
+    await waitFor(() =>
+      expect(hook.result.current.run?.total_tokens).toBe(900),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 3500));
+    const settledCalls = fetchMock.mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 3500));
+    expect(fetchMock.mock.calls.length).toBe(settledCalls);
+    expect(hook.result.current.run?.total_tokens).toBe(900);
+    hook.unmount();
+    hook.client.clear();
+  }, 15000);
+
+  it("clears even cached active usage immediately when the composer submits a new turn", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            data: [record("stale-active", "thread-1", "running")],
+          }),
+        ),
+    );
+    const hook = setup();
+    await waitFor(() =>
+      expect(hook.result.current.run?.run_id).toBe("stale-active"),
+    );
+    hook.rerender({
+      threadId: "thread-1",
+      ownerId: "user-1",
+      running: true,
+      enabled: true,
+      submissionKey: 1,
+    });
+    expect(hook.result.current.run).toBeNull();
+    expect(hook.result.current.starting).toBe(true);
+    hook.unmount();
+    hook.client.clear();
+  });
+
+  it("preserves terminal counts when recovering the same run", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response(JSON.stringify({ data: [record("finished")] })),
+    );
+    const hook = setup();
+    await waitFor(() =>
+      expect(hook.result.current.run?.run_id).toBe("finished"),
+    );
+    hook.rerender({
+      threadId: "thread-1",
+      ownerId: "user-1",
+      running: true,
+      enabled: true,
+    });
+    expect(hook.result.current.run?.run_id).toBe("finished");
+    hook.rerender({
+      threadId: "thread-1",
+      ownerId: "user-1",
+      running: false,
+      enabled: true,
+    });
+    expect(hook.result.current.run?.total_tokens).toBe(123);
+    hook.unmount();
+    hook.client.clear();
+  });
+
+  it("restores prior counts after a submission was rejected before admission", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response(JSON.stringify({ data: [record("prior")] })),
+    );
+    const hook = setup();
+    await waitFor(() => expect(hook.result.current.run?.run_id).toBe("prior"));
+    hook.rerender({
+      threadId: "thread-1",
+      ownerId: "user-1",
+      running: false,
+      enabled: true,
+      submissionKey: 1,
+    });
+    expect(hook.result.current.run).toBeNull();
+    await waitFor(
+      () => expect(hook.result.current.run?.total_tokens).toBe(123),
+      { timeout: 4500 },
+    );
+    hook.unmount();
+    hook.client.clear();
+  }, 8000);
+
+  it("retries a failed settlement read to recover final counters", async () => {
+    let run = record("final", "thread-1", "running");
+    let fail = false;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      if (fail) throw new Error("temporary offline");
+      return new Response(JSON.stringify({ data: [run] }));
+    });
+    const hook = setup({
+      threadId: "thread-1",
+      ownerId: "user-1",
+      running: true,
+      enabled: true,
+    });
+    await waitFor(() =>
+      expect(hook.result.current.run?.total_tokens).toBe(123),
+    );
+    run = record("final", "thread-1", "success", 456);
+    hook.rerender({
+      threadId: "thread-1",
+      ownerId: "user-1",
+      running: false,
+      enabled: true,
+    });
+    await waitFor(() =>
+      expect(hook.result.current.run?.total_tokens).toBe(456),
+    );
+    fail = true;
+    await new Promise((resolve) => setTimeout(resolve, 3500));
+    fail = false;
+    run = record("final", "thread-1", "success", 789);
+    await waitFor(
+      () => expect(hook.result.current.run?.total_tokens).toBe(789),
+      { timeout: 4500 },
+    );
+    hook.unmount();
+    hook.client.clear();
+  }, 12000);
+
+  it("restores a rejected submission after settlement first observes the prior run still active", async () => {
+    let run = record("prior", "thread-1", "running");
+    rs.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response(JSON.stringify({ data: [run] })),
+    );
+    const hook = setup();
+    await waitFor(() => expect(hook.result.current.run?.run_id).toBe("prior"));
+    hook.rerender({
+      threadId: "thread-1",
+      ownerId: "user-1",
+      running: false,
+      enabled: true,
+      submissionKey: 1,
+    });
+    expect(hook.result.current.run).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 3500));
+    expect(hook.result.current.run).toBeNull();
+    run = record("prior", "thread-1", "success", 789);
+    await hook.client.invalidateQueries({
+      queryKey: ["composer-run-token-usage"],
+    });
+    await waitFor(() =>
+      expect(hook.result.current.run?.total_tokens).toBe(789),
+    );
+    hook.unmount();
+    hook.client.clear();
+  }, 8000);
+
+  it("keeps the last valid counters when a refresh fails", async () => {
+    const fetchMock = rs
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        new Response(JSON.stringify({ data: [record("old")] })),
+      );
+    const hook = setup();
+    await waitFor(() =>
+      expect(hook.result.current.run?.total_tokens).toBe(123),
+    );
+    fetchMock.mockRejectedValue(new Error("offline"));
+    await hook.client.invalidateQueries({
+      queryKey: ["composer-run-token-usage"],
+    });
+    expect(hook.result.current.run?.total_tokens).toBe(123);
+    expect(hook.result.current.unavailable).toBe(false);
+    hook.unmount();
+    hook.client.clear();
   });
 });

@@ -30,7 +30,9 @@ test.describe("workspace login bounce", () => {
     await expect(page).toHaveURL(
       "/login?next=%2Fworkspace%2Fscheduled-tasks%3Ftask_id%3Dtask-1",
     );
-    await expect(page.getByRole("button", { name: "Sign In" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "需要重新进入 CeCeMate" }),
+    ).toBeVisible();
   });
 
   test("keeps a nested workspace path in next", async ({ page }) => {
@@ -64,7 +66,9 @@ test.describe("workspace login bounce", () => {
 
     await page.goto("/workspace/chats/thread-1");
     await expect(page).toHaveURL(/\/login\?next=/);
-    await expect(page.getByRole("button", { name: "Sign In" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "需要重新进入 CeCeMate" }),
+    ).toBeVisible();
 
     expect(workspaceRequests).toEqual([]);
   });

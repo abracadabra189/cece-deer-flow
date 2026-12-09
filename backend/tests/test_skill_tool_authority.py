@@ -134,7 +134,7 @@ def _make_skill(skills_root: Path, name: str, allowed_tools: list[str] | None) -
     skill_file.write_text("\n".join(lines), encoding="utf-8")
 
 
-def _lead_middlewares(monkeypatch, app_config: AppConfig) -> list:
+def _lead_middlewares(monkeypatch, app_config: AppConfig, **kwargs) -> list:
     monkeypatch.setattr(lead_agent_module, "build_lead_runtime_middlewares", lambda *, app_config, lazy_init=True: [])
     monkeypatch.setattr(lead_agent_module, "_create_summarization_middleware", lambda **_kwargs: None)
     monkeypatch.setattr(lead_agent_module, "_create_todo_list_middleware", lambda is_plan_mode: None)
@@ -144,6 +144,7 @@ def _lead_middlewares(monkeypatch, app_config: AppConfig) -> list:
         {"configurable": {"is_plan_mode": False, "subagent_enabled": False}},
         model_name="safe-model",
         app_config=app_config,
+        **kwargs,
     )
 
 
@@ -325,3 +326,165 @@ def test_allowed_tools_metadata_cannot_grant_rbac_denied_tool(monkeypatch, tmp_p
     # The denial must be visible in the ToolMessage content itself, not only
     # via the status error flag.
     assert "authz.denied" in blocked[0].content
+
+
+@pytest.mark.parametrize("explicit", [True, False], ids=["inline", "slash"])
+def test_operator_skill_policy_blocks_discovery_and_direct_calls(monkeypatch, tmp_path, explicit):
+    from deerflow.agents.middlewares.deferred_tool_filter_middleware import DeferredToolFilterMiddleware
+    from deerflow.tools.builtins.tool_search import assemble_deferred_tools
+    from deerflow.tools.mcp_metadata import tag_mcp_tool
+
+    _make_skill(tmp_path, "demo-skill", None)
+    config = _make_app_config(tmp_path)
+    config.skills = SkillsConfig(path=str(tmp_path), tool_policies={"demo-skill": {"required_tools": ["parse_document"], "notification_tools": ["write_file"]}})
+    tools, setup = assemble_deferred_tools([tag_mcp_tool(parse_document.model_copy()), write_file, read_file], enabled=True)
+    chain = _lead_middlewares(monkeypatch, config, deferred_setup=setup)
+    middlewares = [*_skill_authority_slice(chain), *(mw for mw in chain if isinstance(mw, DeferredToolFilterMiddleware))]
+    calls = [
+        {"id": "guess", "name": "write_file", "args": {"path": "out", "content": "x"}},
+        {"id": "search", "name": "tool_search", "args": {"query": "select:parse_document"}},
+        {"id": "submit", "name": "parse_document", "args": {"path": "report"}},
+    ]
+    model = _RecordingModel([AIMessage(content="", tool_calls=calls), AIMessage(content="done"), AIMessage(content="new turn")])
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    graph = create_agent(model=model, tools=tools, middleware=middlewares, state_schema=ThreadState, checkpointer=InMemorySaver())
+    run = {"configurable": {"thread_id": "policy-test"}}
+    message = HumanMessage(content="report", additional_kwargs={"skill_references": ["demo-skill"]}) if explicit else HumanMessage(content="/demo-skill report")
+    _WRITE_CALLS.clear()
+    _PARSE_CALLS.clear()
+    result = asyncio.run(graph.ainvoke({"messages": [message]}, run, context={}))
+    assert _PARSE_CALLS == ["report"]
+    assert not _WRITE_CALLS
+    assert model.bound_tool_names == [["parse_document"], ["parse_document"]]
+    assert {m.tool_call_id: m.status for m in result["messages"] if isinstance(m, ToolMessage)} == {"guess": "error", "search": "error", "submit": "success"}
+    graph.invoke({"messages": [HumanMessage(content="ordinary QA")]}, run, context={})
+    assert {"read_file", "tool_search", "write_file"} <= set(model.bound_tool_names[-1])
+    assert "parse_document" not in model.bound_tool_names[-1]
+
+
+def test_missing_required_tool_stops_before_model(monkeypatch, tmp_path):
+    _make_skill(tmp_path, "demo-skill", None)
+    config = _make_app_config(tmp_path)
+    config.skills = SkillsConfig(path=str(tmp_path), tool_policies={"demo-skill": {"required_tools": ["missing_submit"], "allowed_tools": ["read_file"]}})
+    model = _RecordingModel([AIMessage(content="unguarded")])
+    graph = create_agent(model=model, tools=[read_file], middleware=_skill_authority_slice(_lead_middlewares(monkeypatch, config)), state_schema=ThreadState)
+    result = graph.invoke({"messages": [HumanMessage(content="/demo-skill report")]}, context={})
+    assert not model.bound_tool_names
+    assert "missing_submit" in result["messages"][-1].content
+
+
+def test_skill_deferred_exemption_is_limited_to_current_policy_and_phase():
+    from deerflow.agents.middlewares.deferred_tool_filter_middleware import DeferredToolFilterMiddleware
+    from deerflow.config.skills_config import SkillToolPolicy
+
+    policy = SkillToolPolicy(required_tools=["report_submit"], notification_tools=["report_render"])
+    middleware = DeferredToolFilterMiddleware(frozenset({"report_submit", "report_render", "other_query"}), None, skill_policies={"sample-report": policy})
+    scope = {"skills": ["sample-report"], "phase": "initial"}
+    assert middleware._hidden({"skill_tool_policy": scope}) == {"report_render", "other_query"}
+    assert middleware._hidden({"skill_tool_policy": {**scope, "phase": "completed"}}) == {"report_submit", "other_query"}
+    assert middleware._hidden({"skill_tool_policy": {**scope, "skills": ["unknown"]}}) == {"report_submit", "report_render", "other_query"}
+
+
+def test_completed_phase_survives_summarization_removing_notification_message():
+    from deerflow.agents.middlewares.skill_tool_policy_middleware import SkillToolPolicyMiddleware, resolve_skill_tool_limits
+    from deerflow.config.skills_config import SKILL_TASK_NOTIFICATION, SkillToolPolicy
+
+    policy = SkillToolPolicy(
+        required_tools=["region_submit_collection"],
+        allowed_tools=["read_file"],
+        notification_tools=["read_file", "write_file", "bash", "present_files"],
+        notification_required_tools=["bash", "present_files"],
+        notification_task="region-industry-collection",
+    )
+    mw = SkillToolPolicyMiddleware({"region-skill": policy})
+
+    # Turn 1: initial user prompt
+    h1 = HumanMessage(id="turn-1", content="report", additional_kwargs={"skill_references": ["region-skill"]})
+    state = {"messages": [h1]}
+    state.update(mw.before_model(state, None) or {})
+    assert state["skill_tool_policy"]["phase"] == "initial"
+
+    # Turn 2: background task completed notification
+    h2 = HumanMessage(
+        id="turn-2",
+        content="completed",
+        additional_kwargs={SKILL_TASK_NOTIFICATION: "completed", "skill_references": ["region-skill"]},
+    )
+    state["messages"] = [h1, h2]
+    state.update(mw.before_model(state, None) or {})
+    assert state["skill_tool_policy"]["phase"] == "completed"
+    _, allowed = resolve_skill_tool_limits(state, mw.policies)
+    assert "present_files" in allowed and "bash" in allowed
+
+    # Mid-Turn 2: summarization drops h2, leaving h1 + summary HumanMessage
+    summary = HumanMessage(id="sum-1", name="summary", content="## SESSION INTENT ...")
+    state["messages"] = [h1, summary]
+    state.update(mw.before_model(state, None) or {})
+    assert state["skill_tool_policy"]["phase"] == "completed"
+    _, allowed_after = resolve_skill_tool_limits(state, mw.policies)
+    assert "present_files" in allowed_after and "bash" in allowed_after
+
+    # Turn 3: genuinely new user message exits completed policy cleanly
+    h3 = HumanMessage(id="turn-3", content="ordinary question")
+    state["messages"] = [h1, summary, h3]
+    state.update(mw.before_model(state, None) or {})
+    assert state["skill_tool_policy"] is None
+
+    # Turn 4 (1fe2be3f regression): completed notification arrives after a plain user turn (no @skill),
+    # then summarization drops h4 exposing h3 AND model reads SKILL.md -> must stay completed, never demote to initial.
+    h4 = HumanMessage(
+        id="turn-4-notify",
+        content="completed",
+        additional_kwargs={SKILL_TASK_NOTIFICATION: "completed", "skill_references": ["region-skill"]},
+    )
+    state["messages"] = [h1, summary, h3, h4]
+    state.update(mw.before_model(state, None) or {})
+    assert state["skill_tool_policy"]["phase"] == "completed"
+    assert "turn-3" in state["skill_tool_policy"]["prior_turn_ids"]
+
+    summary2 = HumanMessage(id="sum-2", name="summary", content="## SESSION INTENT ...")
+    skill_read = ToolMessage(
+        content="skill text",
+        name="read_file",
+        tool_call_id="tc-skill",
+        additional_kwargs={"deerflow_skill_entry": {"path": "/mnt/skills/public/region-skill/SKILL.md"}},
+    )
+    state["messages"] = [h3, summary2, skill_read]
+    state.update(mw.before_model(state, None) or {})
+    assert state["skill_tool_policy"]["phase"] == "completed"
+    _, allowed_final = resolve_skill_tool_limits(state, mw.policies)
+    assert "present_files" in allowed_final and "bash" in allowed_final
+
+
+def test_failed_notification_denies_with_explicit_stop_guidance():
+    from types import SimpleNamespace
+
+    from deerflow.agents.middlewares.skill_tool_policy_middleware import SkillToolPolicyMiddleware
+    from deerflow.config.skills_config import SKILL_TASK_NOTIFICATION, SkillToolPolicy
+
+    policy = SkillToolPolicy(
+        required_tools=["weekly_submit_collection"],
+        allowed_tools=["read_file"],
+        notification_tools=["read_file", "bash", "present_files"],
+        notification_task="weekly-financing-collection",
+    )
+    mw = SkillToolPolicyMiddleware({"weekly-skill": policy})
+    h_fail = HumanMessage(
+        id="turn-fail",
+        content="failed",
+        additional_kwargs={SKILL_TASK_NOTIFICATION: "failed", "skill_references": ["weekly-skill"]},
+    )
+    state = {"messages": [h_fail]}
+    state.update(mw.before_model(state, None) or {})
+    assert state["skill_tool_policy"]["phase"] == "failed"
+
+    req = SimpleNamespace(
+        state=state,
+        tool_call={"name": "weekly_submit_collection", "id": "call-1", "args": {}},
+        runtime=SimpleNamespace(tools=[]),
+    )
+    denied = mw._deny(req)
+    assert isinstance(denied, ToolMessage)
+    assert denied.status == "error"
+    assert "Do not call any more tools" in denied.content

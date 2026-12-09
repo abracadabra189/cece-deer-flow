@@ -131,7 +131,7 @@ describe("getResolvedMode", () => {
     expect(getResolvedMode(undefined, legacyPlain)).toBe("flash");
   });
 
-  it("keeps supported modes and downgrades the disabled ultra mode", () => {
+  it("maps a saved ultra mode to pro on models with optional thinking", () => {
     expect(getResolvedMode("flash", legacyThinking)).toBe("flash");
     expect(getResolvedMode("ultra", legacyThinking)).toBe("pro");
     expect(getResolvedMode(undefined, legacyThinking)).toBe("flash");
@@ -149,7 +149,7 @@ describe("reasoningEffortForMode", () => {
     expect(reasoningEffortForMode("flash", legacyThinking)).toBe("minimal");
     expect(reasoningEffortForMode("thinking", legacyThinking)).toBe("low");
     expect(reasoningEffortForMode("pro", legacyThinking)).toBe("medium");
-    expect(reasoningEffortForMode("ultra", legacyThinking)).toBe("medium");
+    expect(reasoningEffortForMode("ultra", legacyThinking)).toBe("high");
   });
 
   it("maps the presets onto a restricted contract", () => {

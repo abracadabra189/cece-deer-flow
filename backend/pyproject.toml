@@ -57,6 +57,7 @@ memory-zh = ["deerflow-harness[memory-zh]"]
 # Keeping them separate from development tooling lets every startup mode sync
 # the same locked runtime set without promoting those packages to core deps.
 extensions = [
+    "deerflow-extension-cecemate-manual",
     "deerflow-extension-office-preview",
 ]
 dev = [
@@ -83,6 +84,9 @@ dev = [
     # TUI runtime dep (also declared as the deerflow-harness[tui] extra); kept in
     # the dev group so the terminal workbench can be run and tested locally / in CI.
     "textual>=0.80",
+    # CeCeMate format skill tests render DOCX and rasterize SVG figures.
+    "python-docx>=1.1,<2",
+    "pymupdf>=1.24,<2",
 ]
 
 [tool.pytest.ini_options]
@@ -92,6 +96,7 @@ markers = [
     "integration: tests that require an external service (e.g. Redis); skipped when unavailable",
     "live: tests that call real external APIs and require explicit opt-in",
     "bundled_extension: behavior tests owned by a bundled extension example; excluded from the core shards and run by the bundled extension CI job",
+    "benchmark: tests for offline benchmark scripts under backend/scripts/benchmark/; excluded from the core shards and run by the benchmark CI job",
 ]
 
 [tool.uv]
@@ -121,3 +126,4 @@ members = ["packages/harness", "packages/extension-api"]
 deerflow-harness = { workspace = true }
 deerflow-extension-api = { workspace = true }
 deerflow-extension-office-preview = { path = "extensions/sources/deerflow-extension-office-preview" }
+deerflow-extension-cecemate-manual = { path = "extensions/sources/deerflow-extension-cecemate-manual" }

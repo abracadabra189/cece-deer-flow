@@ -1,5 +1,15 @@
 ---
 name: deep-research
+catalog_category: general_tool
+reference_cases: []
+starter_prompt: 请围绕我指定的主题开展深度研究，对比多方资料，给出有据可查的结论及不确定性。
+starter_references: []
+display_description: 在明确研究问题后检索多源资料（行业洞察数据、研究报告、政策原文），对关键事实做交叉验证，标注出处与统计口径，最终整理成结构化研究报告。结论与依据分开陈述，缺数据处明确标注，不做推测填充。
+example_queries:
+  - deep-research_query1
+  - deep-research_query2
+  - deep-research_query3
+icon_path: /images/skills/deep-research.svg
 display_name: 深度研究
 description: Use for substantial investigations needing current evidence, source comparison, or synthesis across several dimensions. Scale research to the question and requested depth.
 ---

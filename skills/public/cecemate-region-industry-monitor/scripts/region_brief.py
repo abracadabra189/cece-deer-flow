@@ -1,0 +1,746 @@
+"""Build compact chapter materials, chart data and editorial template for offline HTML rendering."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+from report_data import (
+    QUALIFICATION_ORDER,
+    format_region_fullname,
+    select_core_segment_rows,
+    write_json,
+)
+
+MAX_EDITORIAL_INPUT_BYTES = 12 * 1024
+
+
+def _to_float(val: Any) -> float | None:
+    if isinstance(val, (int, float)):
+        return float(val)
+    if isinstance(val, str):
+        cleaned = val.strip().rstrip("%")
+        try:
+            return float(cleaned)
+        except ValueError:
+            return None
+    return None
+
+
+def _score_to_grade(score: Any) -> str | None:
+    val = _to_float(score)
+    if val is None:
+        return None
+    if val >= 85.0:
+        return "A"
+    if val >= 70.0:
+        return "B"
+    if val >= 60.0:
+        return "C"
+    if val >= 50.0:
+        return "D"
+    return "E"
+
+
+def _normalize_listed_financial(raw: Any) -> list[dict[str, Any]]:
+    """Normalize both real upstream flat-dict ('指标-年份YYYY第Q季度') and list formats."""
+    if isinstance(raw, list):
+        return raw
+    if not isinstance(raw, dict):
+        return []
+    by_period: dict[tuple[int, int], dict[str, Any]] = {}
+    pat = re.compile(r"^(.+)-年份(\d{4})第([1-4])季度$")
+    key_map = {
+        "加总营业总收入": "营业总收入",
+        "营业总收入": "营业总收入",
+        "平均销售毛利率": "平均销售毛利率",
+        "平均销售净利率": "平均销售净利率",
+        "平均总资产周转率": "总资产周转率",
+        "总资产周转率": "总资产周转率",
+        "平均总资产周转率同比": "总资产周转率同比",
+        "平均资产负债率": "平均资产负债率",
+        "平均资产负债率同比": "平均资产负债率同比",
+    }
+    for k, v in raw.items():
+        m = pat.match(str(k))
+        if not m:
+            continue
+        metric_raw, year_s, q_s = m.group(1), m.group(2), m.group(3)
+        mapped = key_map.get(metric_raw)
+        if not mapped:
+            continue
+        pkey = (int(year_s), int(q_s))
+        row = by_period.setdefault(pkey, {"报告期": f"{year_s}Q{q_s}"})
+        row[mapped] = _to_float(v)
+    return [by_period[k] for k in sorted(by_period.keys())]
+
+
+def _pct(part: int | float | None, whole: int | float | None, *, digits: int = 1) -> float | None:
+    if not isinstance(part, (int, float)) or not isinstance(whole, (int, float)) or whole <= 0:
+        return None
+    return round(part / whole * 100.0, digits)
+
+
+def _select_granularity_layer(nodes: list[dict[str, Any]]) -> tuple[int, list[dict[str, Any]], str]:
+    """Legacy granularity helper retained for unit-test compatibility."""
+    by_len: dict[int, list[dict[str, Any]]] = {}
+    for n in nodes:
+        plen = int(n.get("path_length") or 0)
+        by_len.setdefault(plen, []).append(n)
+
+    l3 = by_len.get(4, [])
+    l2 = by_len.get(3, [])
+    l1 = by_len.get(2, [])
+
+    def mostly_layer_names(items: list[dict[str, Any]]) -> bool:
+        if not items:
+            return False
+        cnt = sum(1 for x in items if str(x.get("节点名称") or "").endswith("层"))
+        return cnt * 2 >= len(items)
+
+    if len(l3) >= 8:
+        chosen = sorted(l3, key=lambda x: x.get("企业数量") or 0, reverse=True)
+        if len(chosen) > 30:
+            return 4, chosen[:20], f"L3（共 {len(l3)} 个环节，按本地企业数取前 20）"
+        return 4, chosen, f"L3（共 {len(l3)} 个环节）"
+
+    if l2 and not mostly_layer_names(l2) and len(l2) >= 5:
+        chosen = sorted(l2, key=lambda x: x.get("企业数量") or 0, reverse=True)
+        return 3, chosen[:20], f"L2（L3 仅 {len(l3)} 个，上浮至 L2，共 {len(l2)} 个）"
+
+    if l3:
+        chosen = sorted(l3, key=lambda x: x.get("企业数量") or 0, reverse=True)
+        return 4, chosen, f"L3（上层多为分段名，保留 L3 共 {len(l3)} 个）"
+
+    if l2:
+        chosen = sorted(l2, key=lambda x: x.get("企业数量") or 0, reverse=True)
+        return 3, chosen, f"L2（共 {len(l2)} 个）"
+
+    if l1:
+        chosen = sorted(l1, key=lambda x: x.get("企业数量") or 0, reverse=True)
+        return 2, chosen, f"L1（共 {len(l1)} 个）"
+
+    return 1, [], "所选节点为平台末级，无下级环节"
+
+
+def _build_region_dist_rows(
+    raw_dist: list[dict[str, Any]],
+    sub_contrast: list[dict[str, Any]],
+    local_total: int | None,
+) -> list[dict[str, Any]]:
+    """Mod 6: 4-col sub-region table (区域 / 企业数 / 占比 / 产业评分(评级)), top 10 + 其他区县合计."""
+    if not raw_dist:
+        return []
+    sub_by_code: dict[str, dict[str, Any]] = {}
+    sub_by_name: dict[str, dict[str, Any]] = {}
+    for s in sub_contrast or []:
+        if not isinstance(s, dict):
+            continue
+        code = str(s.get("区域代码") or "")
+        nm = str(s.get("区域名称") or "")
+        if code:
+            sub_by_code[code] = s
+        if nm:
+            sub_by_name[nm] = s
+
+    normalized: list[dict[str, Any]] = []
+    for r in raw_dist:
+        if not isinstance(r, dict):
+            continue
+        code = str(r.get("行政区划代码") or r.get("区域代码") or "")
+        raw_name = str(r.get("区域名称") or r.get("区域") or "").strip()
+        cnt = int(r.get("企业数量") or r.get("企业数") or 0)
+        sc_row = sub_by_code.get(code) or sub_by_name.get(raw_name) or {}
+        display_name = format_region_fullname(raw_name, sc_row.get("地区全称"), code) or raw_name
+        score = _to_float(sc_row.get("产业综合得分"))
+        if score is None:
+            score = _to_float(r.get("综合评分"))
+        grade = sc_row.get("产业等级") or _score_to_grade(score)
+        normalized.append(
+            {
+                "code": code,
+                "name": display_name,
+                "short_name": raw_name,
+                "count": cnt,
+                "raw_ratio": _to_float(r.get("企业数量占比") or r.get("企业数量比例") or r.get("占比")),
+                "score": score,
+                "grade": grade,
+                "is_other": False,
+            }
+        )
+
+    normalized.sort(key=lambda x: x["count"], reverse=True)
+    denom = local_total if isinstance(local_total, int) and local_total > 0 else sum(x["count"] for x in normalized)
+    for row in normalized:
+        row["ratio_pct"] = _pct(row["count"], denom, digits=1) if denom > 0 else row["raw_ratio"]
+
+    if len(normalized) > 10:
+        top10 = normalized[:10]
+        rest = normalized[10:]
+        rest_cnt = sum(x["count"] for x in rest)
+        top10.append(
+            {
+                "code": "",
+                "name": "其他区县合计",
+                "short_name": "其他区县合计",
+                "count": rest_cnt,
+                "ratio_pct": _pct(rest_cnt, denom, digits=1) if denom > 0 else None,
+                "score": None,
+                "grade": None,
+                "is_other": True,
+            }
+        )
+        return top10
+    return normalized
+
+
+def _build_park_rows(raw_parks: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
+    """Mod 8: Normalize park table with 占比 = 本产业企业数 ÷ 园区企业总数 (0.0% when 0/missing)."""
+    if not raw_parks:
+        return [], False
+    rows: list[dict[str, Any]] = []
+    any_ratio_source = False
+    for p in raw_parks[:10]:
+        if not isinstance(p, dict):
+            continue
+        cnt = p.get("本产业企业数") if p.get("本产业企业数") is not None else (
+            p.get("company_count") if p.get("company_count") is not None else p.get("企业数量")
+        )
+        total = p.get("园区企业总数") if p.get("园区企业总数") is not None else p.get("park_total_company_count")
+        raw_ratio = _to_float(p.get("占比") if p.get("占比") is not None else (p.get("产业密度") or p.get("ratio")))
+        if total is not None or raw_ratio is not None:
+            any_ratio_source = True
+        cnt_num = int(cnt) if isinstance(cnt, (int, float)) else None
+        tot_num = int(total) if isinstance(total, (int, float)) else None
+        if cnt_num is not None and tot_num is not None and tot_num > 0:
+            ratio_pct = round(cnt_num / tot_num * 100.0, 1)
+        elif raw_ratio is not None:
+            ratio_pct = round(raw_ratio, 1)
+        else:
+            ratio_pct = 0.0
+        rows.append(
+            {
+                "name": p.get("园区名称") or p.get("park_name") or "",
+                "level": p.get("园区级别") or p.get("park_class") or "—",
+                "count": cnt_num,
+                "park_total": tot_num,
+                "ratio_pct": ratio_pct,
+            }
+        )
+    rows.sort(key=lambda x: x["count"] or 0, reverse=True)
+    hide_ratio = not any_ratio_source
+    return rows, hide_ratio
+
+
+def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, Any]) -> dict[str, Any]:
+    """Write 分章材料/ (new 5-chapter order), chart_data/, 缺项.json, brief.json, editorial.template.json."""
+    scope = bundle["scope"]
+    local_p = bundle.get("portrait_local") or {}
+    prov_p = bundle.get("portrait_provincial") or local_p
+    nat_p = bundle.get("portrait_national") or {}
+    evaluation = bundle.get("evaluation") or {}
+    detail = bundle.get("detail") or {}
+    tree_local = bundle.get("tree_local") or {}
+    tree_prov = bundle.get("tree_provincial") or tree_local
+    tree_nat = bundle.get("tree_national") or {}
+
+    local_total = local_p.get("company_total")
+    prov_total = prov_p.get("company_total") if prov_p.get("company_total") is not None else local_total
+    nat_total = nat_p.get("company_total")
+    nat_share = _pct(local_total, nat_total, digits=1)
+
+    dims = evaluation.get("评分维度明细") or []
+    comp_dim = next((d for d in dims if d.get("维度") == "综合"), {})
+    six_dims = [d for d in dims if d.get("维度") != "综合"]
+
+    # Map provincial & national tree node counts by industry code
+    prov_node_counts: dict[str, int | None] = {}
+    for n in tree_prov.get("nodes") or []:
+        code = n.get("产业编码")
+        if code:
+            prov_node_counts[str(code)] = n.get("企业数量")
+
+    nat_node_counts: dict[str, int | None] = {}
+    for n in tree_nat.get("nodes") or []:
+        code = n.get("产业编码")
+        if code:
+            nat_node_counts[str(code)] = n.get("企业数量")
+
+    # G5 + G4: Core segments & major subnodes (upstream/midstream priority, <= 20 rows, 5-column metrics)
+    local_nodes = tree_local.get("nodes") or []
+    raw_core_rows = select_core_segment_rows(tree_local.get("tree"), max_rows=20)
+    node_scores_by_region: dict[str, dict[str, dict[str, Any]]] = bundle.get("node_scores_by_region") or {}
+    local_rc = str(scope.get("region_code") or "")
+
+    core_segment_rows: list[dict[str, Any]] = []
+    for row in raw_core_rows:
+        ncode = str(row.get("node_code") or "")
+        lcnt = row.get("local_count")
+        pcnt = prov_node_counts.get(ncode, lcnt)
+        ncnt = nat_node_counts.get(ncode)
+        core_segment_rows.append(
+            {
+                **row,
+                "prov_count": pcnt,
+                "prov_share_pct": _pct(lcnt, pcnt, digits=1),
+                "national_count": ncnt,
+                "national_share_pct": _pct(lcnt, ncnt, digits=1),
+            }
+        )
+
+    # Mod 10 (G4): 11 quality entities with 本省企业数 & 占本省比例, sorted by local count desc
+    prov_qual_map = {q["name"]: q.get("count") for q in (prov_p.get("quality_entities") or [])}
+    nat_qual_map = {q["name"]: q.get("count") for q in (nat_p.get("quality_entities") or [])}
+    qual_table = []
+    for q in local_p.get("quality_entities") or [{"name": n, "count": None} for n in QUALIFICATION_ORDER]:
+        lcnt = q.get("count")
+        pcnt = prov_qual_map.get(q["name"], lcnt)
+        ncnt = nat_qual_map.get(q["name"])
+        qual_table.append(
+            {
+                "name": q["name"],
+                "local": lcnt,
+                "prov": pcnt,
+                "prov_share_pct": _pct(lcnt, pcnt, digits=1),
+                "national": ncnt,
+                "share_pct": _pct(lcnt, ncnt, digits=1),
+            }
+        )
+    qual_table.sort(key=lambda x: x["local"] if isinstance(x["local"], (int, float)) else -1, reverse=True)
+
+    # Mod 7 & 4: L1 structure summary (company count + local share %, NO score in Ch1 narrative)
+    l1_nodes = [n for n in local_nodes if n.get("path_length") == 2]
+    l1_summary = [
+        {
+            "code": n.get("产业编码"),
+            "name": n.get("节点名称"),
+            "local_count": n.get("企业数量"),
+            "local_share_pct": _pct(n.get("企业数量"), local_total, digits=1),
+            "national_count": nat_node_counts.get(str(n.get("产业编码") or "")),
+            "segment_order": n.get("链段序号"),
+        }
+        for n in l1_nodes
+    ]
+
+    # Mod 6: Sub-region 4-column distribution
+    region_dist_rows = _build_region_dist_rows(
+        local_p.get("region_distribution") or [],
+        bundle.get("sub_region_contrast") or [],
+        local_total,
+    )
+
+    # Mod 8: Park distribution with 占比
+    park_rows, hide_park_ratio = _build_park_rows(local_p.get("park_distribution") or [])
+
+    # Benchmark table (Mod 17 & G3: 3-level full region names)
+    bench_peers = bundle.get("benchmark_peers") or []
+    region_contrast = bundle.get("region_contrast") or {}
+    raw_contrast_rows = region_contrast.get("对比结果") or []
+    contrast_rows = [
+        {
+            **r,
+            "full_name": format_region_fullname(r.get("区域名称"), r.get("地区全称"), str(r.get("区域代码") or "")),
+        }
+        for r in raw_contrast_rows
+        if isinstance(r, dict)
+    ]
+
+    # Mod 20: 5-region core node contrast (local + 4 peers, formatted score(grade))
+    peer_codes = [str(p.get("region_code") or "") for p in bench_peers[:4] if p.get("region_code")]
+    node_contrast_rows: list[dict[str, Any]] = []
+    for row in core_segment_rows:
+        ncode = str(row.get("node_code") or "")
+        scores_map: dict[str, dict[str, Any]] = {}
+        for rcode in [local_rc] + peer_codes:
+            entry = (node_scores_by_region.get(rcode) or {}).get(ncode)
+            if entry:
+                sc = _to_float(entry.get("score"))
+                gr = entry.get("grade") or _score_to_grade(sc)
+                scores_map[rcode] = {"score": sc, "grade": gr}
+            elif rcode == local_rc and row.get("score") is not None:
+                sc = _to_float(row.get("score"))
+                scores_map[rcode] = {"score": sc, "grade": _score_to_grade(sc)}
+            else:
+                scores_map[rcode] = {"score": None, "grade": None}
+        node_contrast_rows.append(
+            {
+                "group_idx": row["group_idx"],
+                "rowspan": row["rowspan"],
+                "core_name": row["core_name"],
+                "sub_name": row["sub_name"],
+                "node_code": ncode,
+                "region_scores": scores_map,
+            }
+        )
+
+    # Financial & Financing
+    fin_listed = bundle.get("listed_financial") or {}
+    fin_overview = bundle.get("financing_overview") or {}
+    fin_trend = bundle.get("financing_trend") or {}
+    investors = bundle.get("investors") or {}
+
+    # Policies (Mod 21) & Companies & Opinions (Mod 22)
+    policies = bundle.get("policies") or []
+    nat_policies = sorted(
+        [p for p in policies if p.get("group") == "national"],
+        key=lambda x: str(x.get("date") or ""),
+        reverse=True,
+    )[:5]
+    loc_policies = sorted(
+        [p for p in policies if p.get("group") != "national"],
+        key=lambda x: str(x.get("date") or ""),
+        reverse=True,
+    )[:5]
+    has_month_only_policy = any(bool(p.get("date_month_only")) for p in nat_policies + loc_policies)
+
+    companies = bundle.get("companies") or []
+    opinions = bundle.get("opinions") or []
+    innov_local = bundle.get("innovation_local") or {}
+    innov_nat = bundle.get("innovation_national") or {}
+
+    chapters_dir = work_dir / "分章材料"
+    chart_dir = work_dir / "chart_data"
+
+    # New 5-chapter layout (Mod 23):
+    # Ch1: 区域产业概况 | Ch2: 产业政策 | Ch3: 产业活跃度监测 | Ch4: 区域对标分析 | Ch5: 重点企业动向
+    ch01 = {
+        "basic_coords": {
+            "region_name": scope["region_name"],
+            "full_region_name": scope.get("full_region_name") or scope["region_name"],
+            "industry_name": scope["industry_name"],
+            "as_of": scope["as_of"],
+            "local_total": local_total,
+            "prov_total": prov_total,
+            "national_total": nat_total,
+            "national_share_pct": nat_share,
+            "score": comp_dim.get("评分"),
+            "grade": comp_dim.get("等级"),
+            "national_rank": comp_dim.get("全国排名"),
+            "national_denom": comp_dim.get("全国同业数"),
+            "eval_year": evaluation.get("年份"),
+            "drilldown_level": scope.get("drilldown_level"),
+        },
+        "definition_brief": detail.get("产业简介") or "",
+        "l1_segments": l1_summary,
+        "region_distribution": region_dist_rows,
+        "park_distribution": park_rows,
+        "hide_park_ratio": hide_park_ratio,
+        "park_total": local_p.get("park_total"),
+        "park_covered_companies": local_p.get("park_covered_companies"),
+        "scale_stock_trend": local_p.get("scale_stock_trend") or [],
+        "scale_increment_trend": local_p.get("scale_increment_trend") or [],
+    }
+    ch02 = {
+        "national_policies": nat_policies,
+        "local_policies": loc_policies,
+        "has_month_only_date": has_month_only_policy,
+    }
+    ch03 = {
+        "core_segments": core_segment_rows,
+        "quality_entities": qual_table,
+        "companies": companies[:20],
+        "companies_sort_note": bundle.get("companies_sort_note") or "",
+        "nature_distribution": local_p.get("nature_distribution") or [],
+        "capital_distribution": local_p.get("capital_distribution") or [],
+        "age_distribution": local_p.get("age_distribution") or [],
+        "innovation_local": innov_local,
+        "innovation_national": innov_nat,
+        "listed_financial_trend": _normalize_listed_financial(fin_listed.get("上市企业财务趋势")),
+        "listed_financial_note": fin_listed.get("口径说明"),
+        "financing_overview": fin_overview,
+        "financing_trend": fin_trend,
+        "investors": investors,
+    }
+    ch04 = {
+        "contrast_type": region_contrast.get("对比层级"),
+        "contrast_range": region_contrast.get("对比范围"),
+        "total_matched": region_contrast.get("匹配总数"),
+        "ranking_rows": contrast_rows,
+        "local_evaluation": {
+            "composite": comp_dim,
+            "six_dims": six_dims,
+            "strengths": evaluation.get("优势指标") or [],
+        },
+        "benchmark_peers": bench_peers,
+        "core_node_contrast": node_contrast_rows,
+    }
+    ch05 = {
+        "company_opinions": opinions[:10],
+    }
+    meta = {
+        "scope": scope,
+        "checks": checks,
+        "tree_node_count": len(local_nodes),
+        "is_custom_chain": bool(scope.get("is_custom_chain")),
+    }
+
+    write_json(chapters_dir / "ch01.json", ch01)
+    write_json(chapters_dir / "ch02.json", ch02)
+    write_json(chapters_dir / "ch03.json", ch03)
+    write_json(chapters_dir / "ch04.json", ch04)
+    write_json(chapters_dir / "ch05.json", ch05)
+    write_json(chapters_dir / "meta.json", meta)
+
+    # Chart data (directly consumed by render_region.py)
+    write_json(chart_dir / "chain_tree.json", tree_local.get("tree") or {})
+    write_json(chart_dir / "region_dist.json", region_dist_rows)
+    write_json(chart_dir / "park_dist.json", park_rows)
+    write_json(chart_dir / "stock_trend.json", ch01["scale_stock_trend"])
+    write_json(chart_dir / "segments.json", core_segment_rows)
+    write_json(chart_dir / "quality_entities.json", qual_table)
+    write_json(chart_dir / "structure.json", {
+        "nature": ch03["nature_distribution"],
+        "capital": ch03["capital_distribution"],
+        "age": ch03["age_distribution"],
+    })
+    write_json(chart_dir / "listed_financial.json", ch03["listed_financial_trend"])
+    write_json(chart_dir / "financing.json", {
+        "overview": fin_overview,
+        "trend": fin_trend,
+        "investors": investors,
+    })
+    write_json(chart_dir / "benchmark.json", {
+        "contrast_type": ch04["contrast_type"],
+        "contrast_range": ch04["contrast_range"],
+        "total_matched": ch04["total_matched"],
+        "ranking_rows": contrast_rows,
+        "peers": bench_peers,
+        "local_eval": ch04["local_evaluation"],
+        "core_node_contrast": node_contrast_rows,
+    })
+
+    write_json(work_dir / "缺项.json", checks)
+
+    brief = {
+        "scope": scope,
+        "coords": ch01["basic_coords"],
+        "l1_names": [s["name"] for s in l1_summary],
+        "top_core_segments": core_segment_rows[:5],
+        "top_districts": region_dist_rows[:5],
+        "top_parks": park_rows[:5],
+        "benchmark_peers": [p.get("region_name") for p in bench_peers],
+        "policy_counts": {
+            "national": len(nat_policies),
+            "local": len(loc_policies),
+        },
+        "company_count_in_list": len(companies),
+        "opinion_count": len(opinions),
+        "deleted_sections": checks["deleted_sections"],
+        "anomalies": checks["anomalies"],
+    }
+    write_json(work_dir / "brief.json", brief)
+
+    # Compact single-file editorial input (hard-capped <= 12KB) aligned to new 5-chapter order
+    editorial_input: dict[str, Any] = {
+        "scope": {
+            "region_name": scope.get("region_name"),
+            "full_region_name": scope.get("full_region_name") or scope.get("region_name"),
+            "region_level": scope.get("region_level"),
+            "industry_name": scope.get("industry_name"),
+            "as_of": scope.get("as_of"),
+            "is_custom_chain": bool(scope.get("is_custom_chain")),
+            "drilldown_level": scope.get("drilldown_level"),
+        },
+        "coords": ch01["basic_coords"],
+        "deleted_sections": checks["deleted_sections"],
+        "ch1": {
+            "definition_brief": str(ch01["definition_brief"])[:220],
+            # Mod 4: NO score/rank in Ch1 editorial input
+            "l1_segments": [
+                {"name": s["name"], "local": s["local_count"], "share_pct": s["local_share_pct"]}
+                for s in l1_summary[:6]
+            ],
+            "top_districts": [
+                {
+                    "name": r["name"],
+                    "count": r["count"],
+                    "ratio_pct": r["ratio_pct"],
+                    "score": r["score"],
+                    "grade": r["grade"],
+                }
+                for r in region_dist_rows[:6]
+            ],
+            "top_parks": [
+                {
+                    "name": p["name"],
+                    "level": p["level"],
+                    "count": p["count"],
+                    "ratio_pct": p["ratio_pct"],
+                }
+                for p in park_rows[:5]
+            ],
+        },
+        "ch2_policies": [
+            {
+                "id": p.get("policy_id"),
+                "group": p.get("group"),
+                "title": str(p.get("title") or "")[:60],
+                "date": p.get("date"),
+                "issuer": str(p.get("issuer") or "")[:36],
+            }
+            for p in (nat_policies + loc_policies)[:10]
+        ],
+        "ch3": {
+            "core_segments": [
+                {
+                    "core": s["core_name"],
+                    "sub": s["sub_name"],
+                    "local": s["local_count"],
+                    "prov": s["prov_count"],
+                    "prov_pct": s["prov_share_pct"],
+                    "nat": s["national_count"],
+                    "nat_pct": s["national_share_pct"],
+                }
+                for s in core_segment_rows[:10]
+            ],
+            "quality_entities": qual_table,
+            "top_companies": [
+                {
+                    "name": c.get("name"),
+                    "district": c.get("district"),
+                    "cap": c.get("registered_capital"),
+                    "year": c.get("established_year"),
+                    "tags": (c.get("qualifications") or [])[:3],
+                }
+                for c in companies[:8]
+            ],
+            "capital_top": [
+                {"name": x.get("名称"), "count": x.get("数量")}
+                for x in (ch03["capital_distribution"] or [])[:4]
+            ],
+            "age_top": [
+                {"name": x.get("名称"), "count": x.get("数量")}
+                for x in (ch03["age_distribution"] or [])[:4]
+            ],
+            "innovation": {
+                "year": innov_local.get("年份"),
+                "patent": innov_local.get("专利总量"),
+                "software": innov_local.get("软件著作权总量"),
+                "trademark": innov_local.get("商标总量"),
+            },
+            "financial_recent": ch03["listed_financial_trend"][-4:],
+            "financing": {
+                "year": fin_overview.get("年份"),
+                "events": fin_overview.get("事件数"),
+                "dominant_type": fin_overview.get("第一大融资类型"),
+                "top_types": [
+                    {"type": x.get("融资类型"), "count": x.get("事件数"), "pct": x.get("占比")}
+                    for x in (fin_overview.get("融资类型分布") or [])[:4]
+                ],
+                "vc_trend": [
+                    {"year": y.get("年份"), "events": y.get("事件数"), "amt_wan": y.get("金额")}
+                    for y in (fin_trend.get("历年趋势") or [])[-5:]
+                ],
+                "top_investors": [
+                    {"name": x.get("投资方名称"), "amt": x.get("投资金额"), "events": x.get("事件数")}
+                    for x in (investors.get("投资方") or [])[:5]
+                ],
+            },
+        },
+        "ch4": {
+            "contrast": f"{ch04.get('contrast_type') or ''}/{ch04.get('contrast_range') or ''}/{ch04.get('total_matched') or ''}",
+            "top_ranking": [
+                {
+                    "rank": r.get("全国排名"),
+                    "name": r.get("full_name"),
+                    "score": r.get("产业综合得分"),
+                    "grade": r.get("产业等级"),
+                }
+                for r in contrast_rows[:6]
+            ],
+            "six_dims": [
+                {"dim": x.get("维度"), "score": x.get("评分"), "grade": x.get("等级"), "rank": x.get("全国排名")}
+                for x in six_dims
+            ],
+            "strengths": [x.get("指标") for x in (evaluation.get("优势指标") or [])[:3]],
+            "peers": bench_peers[:4],
+            "node_contrast_top": [
+                {
+                    "core": n["core_name"],
+                    "sub": n["sub_name"],
+                    "local": (n["region_scores"].get(local_rc) or {}).get("score"),
+                }
+                for n in node_contrast_rows[:8]
+            ],
+        },
+        "ch5_opinions": [
+            {
+                "company": str(o.get("company") or "")[:24],
+                "title": str(o.get("title") or "")[:50],
+                "date": o.get("date"),
+                "source": str(o.get("source") or "")[:20],
+            }
+            for o in opinions[:10]
+        ],
+    }
+
+    def _encoded_size(obj: Any) -> int:
+        return len(json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+    if _encoded_size(editorial_input) > MAX_EDITORIAL_INPUT_BYTES:
+        editorial_input["ch3"]["top_companies"] = editorial_input["ch3"]["top_companies"][:5]
+        editorial_input["ch3"]["core_segments"] = editorial_input["ch3"]["core_segments"][:6]
+        editorial_input["ch2_policies"] = editorial_input["ch2_policies"][:8]
+        editorial_input["ch5_opinions"] = editorial_input["ch5_opinions"][:8]
+    if _encoded_size(editorial_input) > MAX_EDITORIAL_INPUT_BYTES:
+        editorial_input["ch3"]["financial_recent"] = editorial_input["ch3"]["financial_recent"][-2:]
+        editorial_input["ch4"]["peers"] = editorial_input["ch4"]["peers"][:2]
+
+    write_json(work_dir / "editorial_input.json", editorial_input)
+
+    # Editorial template aligned to G1 (text above chart), G2 (positive/neutral tone), Mod 2/4/7/18/21/22/23
+    editorial_template = {
+        "ch1_lead": "（80-120字产业基本盘，正向中性表述：截至YYYY年M月D日，企业总数、占全国比重、综合评分与等级、全国同层级位次含分母、至少1处亮点与结构特征；禁用偏弱/薄弱/短板/单极/错位等词）",
+        "ch1_definition_comment": "（首次出现必须写「行业洞察新华产业链」，后文可简写「新华产业链」；说明一级结构划分与本地集中环节，不编造外部知识，不写负面定性词）",
+        "ch1_structure_narrative": "（220-350字，只讲三件事：①一级结构下各环节企业数与占比；②本地1-3个核心环节及代表细分节点；③分布形态。严禁出现评分、全国排名、分母、位次）",
+        "ch1_region_lead": "（位于图表3上方，2-3句：说明本地下辖区域整体集聚格局、头部区县企业数与占比及评分亮点，地区写省/市/区三级全称）",
+        "ch1_park_lead": "（位于图表4上方，2-3句：说明园区承载总量、头部园区企业数与占比亮点；无园区数据时留空）",
+        "ch2_policy_narrative": "（220-320字政策脉络：国家层面→地方层面→总体支持方向，正向克制，不出现件数统计）",
+        "ch2_selected_policies": [
+            {
+                "policy_id": p.get("policy_id"),
+                "group": p.get("group"),
+                "title": p.get("title"),
+                "date": p.get("date"),
+                "issuer": p.get("issuer"),
+                "core_summary": "（60-100字核心举措摘要，不再在句末附（来源：××网站），聚焦政策支持重点）",
+            }
+            for p in (nat_policies + loc_policies)[:10]
+        ],
+        "ch3_segment_lead": "（位于图表5上方，2-3句：点出本地主体的核心环节企业数与占本省/全国比重，以及占比最高的1-2个主要细分节点；正向表述）",
+        "ch3_subject_overview": "（位于主体活跃度各图上方，总述1段2-3句：以本地企业总数占全国X%为基准线，突出占比高于基准线的优势优质主体类型）",
+        "ch3_company_lead": "（位于重点企业清单上方，1-2句引导语：点出本地头部企业集聚区域与优质标签特征）",
+        "ch3_structure_lead": "（位于企业结构图上方，1-2句引导语：点出注册资本与经营年限的主力分布区间）",
+        "ch3_innovation_narrative": "（位于主体活跃度末尾，2-3句：专利、软著、商标总量与创新产出亮点）",
+        "ch3_financial_lead": "（位于产业财务分析四图上方，2-3句：总述上市企业营收走势及盈利、营运、偿债三项能力亮点）",
+        "ch3_financing_lead": "（位于口径说明块及资金各图上方，2-3句：总述年度融资事件数、主导融资方式、近5年创投趋势与代表资方特征）",
+        "ch4_score_lead": "（位于图表16上方，2-3句：说明本地区综合评分、等级与全国同层级位次含分母，引用地区统一用省/市/区三级全称）",
+        "ch4_score_post_six_dims": "（位于图表16下方，严格控制在3句以内：写出最高分维度及全国位次、其余重点维度位次与本地区综合分的差异；维度用全称：产业规模/优质企业/创新能力/融资能力/产业效益/成长能力；不下负面判断）",
+        "ch4_metric_lead": "（位于重点指标对标表上方，2-3句：突出本地区在对标五地中的优势指标与规模特征，地区用三级全称；禁用错位/量质错位/短板）",
+        "ch4_node_lead": "（位于重点环节对标表上方，2-3句：先点出本地区领先的2-3个核心环节，再客观陈述1个追赶空间较大的环节数据，不下薄弱类判断）",
+        "ch5_company_news_narrative": "（100-180字，给出本期本地企业经营扩张方向判断，如扩产、新品、订单、合作等，不写股价与资本运作，正向克制收尾）",
+        "ch5_selected_opinions": [
+            {
+                "company": o.get("company"),
+                "title": o.get("title"),
+                "date": o.get("date"),
+                "source": o.get("source"),
+                "core_summary": "（不超过2句的客观经营事实摘要，仅保留扩产/订单/新品/融资/合作/业绩增长/技术获批等正面经营事件）",
+            }
+            for o in opinions[:10]
+        ],
+    }
+    write_json(work_dir / "editorial.template.json", editorial_template)
+
+    return {
+        "editorial_input": "editorial_input.json",
+        "brief": "brief.json",
+        "missing": "缺项.json",
+        "editorial_template": "editorial.template.json",
+        "chapters_dir": "分章材料",
+        "chart_data_dir": "chart_data",
+        "report_data": "报告数据.json",
+        "records": "取数记录.json",
+    }

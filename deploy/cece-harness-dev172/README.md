@@ -28,6 +28,18 @@ docker compose --env-file .env -p cece-harness-dev172 \
   up -d --no-deps --force-recreate gateway
 ```
 
+## CeCe MCP endpoints
+
+Use the [CeCe tool catalog](../../docs/guide/cece-mcp-tools.md) for the current service contracts. The existing Gateway aliases `pevc`, `park`, and `research` resolve to the upstream `finance`, `entity`, and `knowledge` routes. Keeping the aliases preserves tool names used by the Skills. The entity service uses port 18909 from outside its upstream container.
+
+## Weekly financing collection
+
+Deploy the Gateway image built from the same revision as the public skill. Keep the operator mounts for `/app/skills` (read-only) and `/app/backend/.deer-flow` (persistent). Apply the `weekly` server entry to the **active** extensions configuration, and the `mcp_tasks` and weekly skill policy entries to the **active** Gateway configuration. Restart the Gateway workers together after applying the task binding. The task runtime uses the existing PostgreSQL database. Keep the stdio server's cwd unset so Gateway pins each submit, status and cancellation to the correct thread.
+
+The server reads upstream service URLs from `WEEKLY_MCP_CONFIG`. The deployment-private `WEEKLY_TASK_ROOT` holds restartable collection state and must be outside sandbox mounts. Each completed job publishes its materials under the submitting thread's workspace. This integration supports the unauthenticated internal CeCe HTTP endpoints configured in this deployment. Other environments use their own deployment paths and upstream URLs.
+
+Validate through the running Gateway with a new chat explicitly selecting the weekly skill. Check that the first run submits `weekly_submit_collection` once, receives a task ID, and ends. Check the task via the thread's MCP task view. A completion notification starts the editorial run and leads to a presented HTML file. Count tokens across both runs. The Agent event log should contain zero individual `enterprise_`, `pevc_`, `park_` and `entity_resolve_` calls. With the weekly server unavailable, a fresh selected-skill request should end with an unavailable-service message and zero fallback queries. Run failure-injection checks in an isolated test Gateway.
+
 ## External-only sign-in (`auth.local`)
 
 This baseline closes both local-auth gates, so the external user system is the only way in:

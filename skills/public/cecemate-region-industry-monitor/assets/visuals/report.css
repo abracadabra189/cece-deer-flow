@@ -1,0 +1,170 @@
+:root{
+    --ink:#1a2230; --ink2:#465061; --ink3:#8b94a3;
+    --line:#e8ebef; --line2:#f0f2f5;
+    --bg:#fff; --bg2:#f7f8fa; --bg3:#eef1f5;
+    --pri:#1f3a5f; --acc:#2e7d6b; --warn:#b4553f; --mid:#9db0c9;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  body{font-family:"Microsoft YaHei","PingFang SC","Hiragino Sans GB",system-ui,sans-serif;
+    background:var(--bg2);color:var(--ink);line-height:1.72;font-size:14px;-webkit-font-smoothing:antialiased;}
+  .page{max-width:1120px;margin:0 auto;background:var(--bg);padding:0 0 40px;}
+
+  /* 封面 */
+  .cover{padding:56px 64px 40px;border-bottom:1px solid var(--line);}
+  .brand{font-size:12px;color:var(--ink3);letter-spacing:2px;margin-bottom:22px;}
+  .cover h1{font-size:31px;line-height:1.35;font-weight:700;letter-spacing:.5px;}
+  .cover .date{margin-top:10px;font-size:15px;color:var(--pri);font-weight:600;letter-spacing:1px;}
+
+  /* 目录页 */
+  .tocpage{padding:42px 64px 38px;border-bottom:1px solid var(--line);}
+  .tocpage-hd{font-size:16px;font-weight:700;letter-spacing:6px;margin-bottom:18px;
+    display:flex;align-items:baseline;gap:14px;}
+  .tocpage-hd span{font-size:10px;letter-spacing:1.6px;color:var(--ink3);font-weight:400;}
+  .toc-list a{display:grid;grid-template-columns:40px 1fr auto;align-items:baseline;gap:16px;
+    padding:11px 0;border-bottom:1px solid var(--line2);text-decoration:none;}
+  .toc-list a:last-child{border-bottom:none;}
+  .toc-list b{font-size:11px;color:var(--acc);font-weight:700;letter-spacing:.5px;}
+  .toc-list .t{font-size:13.5px;color:var(--ink);font-weight:700;}
+  .toc-list .d{font-size:11.5px;color:var(--ink3);text-align:right;}
+
+  /* 吸顶导航（滚动时快速跳转，与封面后的目录页并存） */
+  .toc{position:sticky;top:0;z-index:9;background:rgba(255,255,255,.96);backdrop-filter:blur(6px);
+    border-bottom:1px solid var(--line);display:flex;gap:26px;padding:11px 64px;font-size:12.5px;}
+  .toc a{color:var(--ink3);text-decoration:none;white-space:nowrap;letter-spacing:.3px;transition:color .15s;}
+  .toc a:hover{color:var(--pri);}
+  .toc a b{color:var(--acc);font-weight:700;margin-right:4px;font-size:11px;}
+
+
+  /* 章节 */
+  .chapter{padding:38px 64px 8px;}
+  .ch-head{display:flex;align-items:flex-end;gap:14px;border-bottom:2px solid var(--pri);padding-bottom:10px;margin-bottom:24px;}
+  .ch-head .num{font-size:34px;line-height:1;font-weight:700;color:var(--bg3);letter-spacing:-1px;}
+  .ch-head h2{font-size:19px;font-weight:700;letter-spacing:.8px;}
+  .ch-head .en{margin-left:auto;font-size:11px;color:var(--ink3);letter-spacing:1px;}
+
+  h3{font-size:15px;font-weight:700;margin:26px 0 12px;padding-left:10px;border-left:3px solid var(--acc);}
+  h4{font-size:13.5px;font-weight:700;color:var(--pri);margin:18px 0 8px;}
+  p{margin-bottom:12px;color:var(--ink2);text-align:justify;}
+  p.lead{color:var(--ink);}
+  strong{color:var(--ink);font-weight:700;}
+  .note{font-size:11.5px;color:var(--ink3);line-height:1.65;margin-top:6px;}
+
+  /* 图表容器 */
+  .fig{margin:16px 0 22px;border:1px solid var(--line);border-radius:4px;padding:18px 20px 14px;background:var(--bg);}
+  .fig-title{font-size:12.5px;font-weight:700;color:var(--ink);margin-bottom:14px;letter-spacing:.3px;}
+  .fig-title i{font-style:normal;color:var(--acc);margin-right:6px;}
+  .fig-src{font-size:11px;color:var(--ink3);margin-top:10px;padding-top:8px;border-top:1px dashed var(--line);}
+
+  /* 条形 */
+  .bar-row{display:grid;grid-template-columns:104px 1fr 132px;align-items:center;gap:12px;padding:4px 0;}
+  .bar-row .lb{font-size:12.5px;color:var(--ink2);white-space:nowrap;}
+  .bar-row .tr{height:15px;background:var(--bg2);border-radius:2px;overflow:hidden;}
+  .bar-row .tr i{display:block;height:100%;background:var(--mid);border-radius:2px;}
+  .bar-row .tr i.p{background:var(--pri);}
+  .bar-row .tr i.a{background:var(--acc);}
+  .bar-row .tr i.w{background:var(--warn);}
+  .bar-row .vl{font-size:12px;color:var(--ink2);text-align:right;white-space:nowrap;}
+  .bar-row .vl b{color:var(--ink);font-weight:700;}
+
+  /* 关键数（修改点 3：保留 3 张卡片三等分等宽） */
+  .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:16px 0 20px;}
+  .kpi{background:var(--bg2);border-radius:4px;padding:14px 16px;}
+  .kpi .k{font-size:11.5px;color:var(--ink3);white-space:nowrap;}
+  .kpi .v{font-size:23px;font-weight:700;color:var(--pri);margin-top:3px;white-space:nowrap;}
+  .kpi .v small{font-size:12px;font-weight:400;color:var(--ink3);margin-left:3px;}
+  .kpi .s{font-size:11px;color:var(--ink2);margin-top:2px;white-space:nowrap;}
+
+  /* 表格 */
+  table{width:100%;border-collapse:collapse;font-size:12.5px;}
+  th{background:var(--bg2);color:var(--ink);font-weight:700;text-align:left;
+    padding:9px 10px;border-bottom:1px solid var(--line);white-space:nowrap;font-size:12px;}
+  td{padding:8px 10px;border-bottom:1px solid var(--line2);color:var(--ink2);}
+  tr:last-child td{border-bottom:none;}
+  td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;}
+  tr.hl td{background:#f3f7f5;color:var(--ink);font-weight:700;}
+  td.hl-col,th.hl-col{background:#f3f7f5;color:var(--ink);font-weight:700;}
+  .tbl-wrap{overflow-x:auto;}
+  /* 清单表的分组行（国家层面／地方层面） */
+  tr.grp td{background:#eef4f2;color:var(--pri);font-weight:700;font-size:11.5px;letter-spacing:.3px;}
+  /* G5 两级分组表：核心环节合并单元格 + 左侧装饰分组色条 */
+  td.core-cell{vertical-align:middle;font-weight:700;color:var(--ink);background:#fafbfc;border-left:3px solid var(--pri);}
+  td.core-cell.cg-0{border-left-color:#1f3a5f;}
+  td.core-cell.cg-1{border-left-color:#2e7d6b;}
+  td.core-cell.cg-2{border-left-color:#4e6e94;}
+  td.core-cell.cg-3{border-left-color:#5c8d89;}
+  /* 修改点 6：区域分布行内占比条 */
+  .mini-bar{display:inline-flex;align-items:center;gap:8px;justify-content:flex-end;width:100%;}
+  .mini-bar .mb-tr{width:72px;height:10px;background:var(--bg2);border-radius:2px;overflow:hidden;flex:none;}
+  .mini-bar .mb-tr i{display:block;height:100%;background:var(--pri);border-radius:2px;}
+  /* 修改点 12：资金活跃度口径说明块 */
+  .callout{margin:12px 0 18px;padding:12px 16px;background:#f7f9fb;border:1px solid var(--line);border-left:3px solid var(--pri);border-radius:4px;}
+  .callout-hd{font-size:12px;font-weight:700;color:var(--pri);margin-bottom:6px;letter-spacing:.3px;}
+  .callout ul{list-style:none;padding:0;margin:0;display:grid;gap:4px;}
+  .callout li{font-size:11.5px;color:var(--ink2);line-height:1.6;padding-left:12px;position:relative;}
+  .callout li::before{content:"·";position:absolute;left:2px;color:var(--acc);font-weight:700;}
+
+  /* 口径说明表：等级划分、维度说明等，不进图表编号 */
+  .def{margin:12px 0 20px;border:1px solid var(--line);border-radius:4px;overflow:hidden;}
+  .def-hd{background:#eef4f2;color:var(--pri);font-size:11.5px;font-weight:700;padding:7px 12px;letter-spacing:.3px;}
+  .def th{font-size:11px;padding:7px 12px;background:var(--bg2);}
+  .def td{font-size:11.5px;padding:6px 12px;}
+  .def td.nw{white-space:nowrap;font-weight:700;color:var(--ink);}
+
+  /* 链条 */
+  /* 分段卡数量随产业链变化（3—6 段），不写死 4 列 */
+  .chain{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:6px 0;}
+  .chain div{background:var(--bg2);border-radius:4px;padding:13px 14px;border-top:2px solid var(--mid);}
+  .chain div.on{border-top-color:var(--acc);background:#f2f7f5;}
+  .chain div h5{font-size:12.5px;margin-bottom:4px;color:var(--ink);}
+  .chain div p{font-size:11.5px;color:var(--ink3);margin:0;line-height:1.55;}
+
+  /* 表格 */
+  td.nw,th.nw{white-space:nowrap;}
+
+  /* 产业链层级树：列＝平台一级分类段数，列数由容器行内 style 指定 */
+  /* 列数＝平台一级分类段数，由容器行内 style 指定；列内为 L2—L4 三层 */
+  .ptree{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line);border-radius:4px;overflow:hidden;}
+  .ptree-col{border-right:1px solid var(--line);min-width:0;}
+  .ptree-col:last-child{border-right:none;}
+  .ptree-hd{background:#eef4f2;padding:7px 10px;font-size:11px;font-weight:700;color:var(--pri);text-align:center;line-height:1.45;}
+  .ptree-hd b{display:block;color:var(--ink3);font-weight:400;font-size:10px;margin-top:1px;font-variant-numeric:tabular-nums;letter-spacing:0;}
+  .ptree-th{display:flex;justify-content:space-between;padding:5px 12px;font-size:10.5px;color:var(--ink3);background:var(--bg2);border-bottom:1px solid var(--line);}
+  .ptree-body{padding:4px 0 8px;}
+  .tn{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:2.8px 10px;font-size:11px;color:var(--ink2);line-height:1.55;}
+  .tn .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;}
+  .tn .num{color:var(--ink3);font-variant-numeric:tabular-nums;flex:none;}
+  .tn .tri{color:var(--ink3);font-size:10px;margin-right:4px;}
+  .tn.d1{padding-left:14px;color:var(--ink);font-weight:600;margin-top:6px;}
+  .tn.d1:first-child{margin-top:0;}
+  .tn.d2{padding-left:34px;}
+  .tn.d3{padding-left:54px;color:var(--ink3);}
+  /* 产业财务分析四图：2×2 网格 */
+  .figgrid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:16px 0 6px;}
+  .figgrid .fig{margin:0;}
+  .figgrid .fig-title{font-size:12px;margin-bottom:10px;}
+  @media (max-width:820px){.figgrid{grid-template-columns:1fr;}}
+  .cols2{display:grid;grid-template-columns:1fr 1fr;gap:38px;}
+  .cols2 .ch{font-size:12px;color:var(--pri);font-weight:700;margin-bottom:7px;
+    padding-bottom:5px;border-bottom:1px solid var(--line);}
+  .cols2 .bar-row{grid-template-columns:112px 1fr 118px;}
+  /* 脚注：正文上标 + 章末注释 */
+  sup{font-size:9px;color:var(--acc);vertical-align:super;margin-left:1px;font-weight:600;}
+  .fn{margin-top:14px;padding-top:9px;border-top:1px solid var(--line2);}
+  .fn p{font-size:10.5px;color:var(--ink3);line-height:1.75;margin-bottom:2px;text-indent:-14px;padding-left:14px;}
+  .fn a{color:var(--acc);text-decoration:none;}
+  .fn a:hover{text-decoration:underline;}
+
+  /* 附录与页脚 */
+  .appendix{padding:34px 64px 10px;border-top:1px solid var(--line);margin-top:30px;}
+  footer{padding:26px 64px 0;border-top:1px solid var(--line);margin-top:26px;font-size:11.5px;color:var(--ink3);line-height:1.9;}
+  footer b{color:var(--ink2);font-weight:600;}
+
+  @media print{body{background:#fff;}.page{max-width:none;}.fig,table{page-break-inside:avoid;}}
+  @media (max-width:820px){
+    .cover,.tocpage,.chapter,.appendix,footer,.toc{padding-left:22px;padding-right:22px;}
+    .kpis{grid-template-columns:1fr;}
+    .toc-list a{grid-template-columns:32px 1fr;}
+    .toc-list .d{display:none;}
+    .chain{grid-template-columns:1fr 1fr;}
+    .bar-row{grid-template-columns:88px 1fr 96px;}
+  }

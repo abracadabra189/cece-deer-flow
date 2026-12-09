@@ -103,32 +103,15 @@ export function shouldRestartSpeechRecognition(
   return lastError === null || lastError === "no_speech";
 }
 
-// Scripts written without spaces between words and the punctuation that
-// surrounds them: Han (Chinese), kana (Japanese), CJK symbols/punctuation,
-// and their full-width/half-width compatibility forms. Korean Hangul is
-// deliberately absent — Korean uses eojeol spaces, so it is joined like any
-// space-delimited script. Boundaries compare single UTF-16 code units, so
-// supplementary-plane Han (CJK Ext B+) never matches; fine for ASR output.
 const NO_SPACE_SCRIPT_BOUNDARY =
   /[\u3000-\u303f\u3040-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uff9f]/;
-
-// These leading marks attach to the preceding text. Keep the rule directional:
-// a sentence-ending mark on the left still needs a space before the next word.
 const NO_SPACE_BEFORE_PUNCTUATION = /[,.;:!?%…)\]}]/;
 
 function joinTranscriptSegments(left: string, right: string): string {
-  if (!left) {
-    return right;
-  }
-  if (!right) {
-    return left;
-  }
+  if (!left) return right;
+  if (!right) return left;
   const lastChar = left.trimEnd().slice(-1);
   const firstChar = right.trimStart().slice(0, 1);
-  // Space-delimited scripts need an explicit separator when a provider does
-  // not pad its results (WebKit trims final transcripts), otherwise the last
-  // finalized word glues onto the next segment. No-space scripts (Chinese,
-  // Japanese) keep the plain concatenation they always had.
   if (
     !lastChar ||
     !firstChar ||
@@ -152,17 +135,13 @@ export function readSpeechRecognitionTranscript(
     (_, index) => results[index],
   )) {
     const transcript = result?.[0]?.transcript ?? "";
-    if (result?.isFinal) {
-      finalParts.push(transcript);
-    } else {
-      interimParts.push(transcript);
-    }
+    if (result?.isFinal) finalParts.push(transcript);
+    else interimParts.push(transcript);
   }
 
   let finalText = "";
-  for (const part of finalParts) {
+  for (const part of finalParts)
     finalText = joinTranscriptSegments(finalText, part);
-  }
   let interimText = "";
   for (const part of interimParts) {
     interimText = joinTranscriptSegments(interimText, part);
@@ -181,16 +160,9 @@ export function readSpeechRecognitionTranscript(
 
 export function appendSpeechTranscript(baseText: string, transcript: string) {
   const cleanTranscript = normalizeSpeechTranscript(transcript);
-  if (!cleanTranscript) {
-    return baseText;
-  }
-
+  if (!cleanTranscript) return baseText;
   const cleanBase = baseText.trimEnd();
-  if (!cleanBase) {
-    return cleanTranscript;
-  }
-
-  return `${cleanBase} ${cleanTranscript}`;
+  return cleanBase ? `${cleanBase} ${cleanTranscript}` : cleanTranscript;
 }
 
 export function normalizeSpeechTranscript(value: string) {
@@ -221,9 +193,7 @@ export function mapSpeechRecognitionError(
 
 function normalizeBCP47Locale(locale: string): string {
   const trimmed = locale.trim();
-  if (!trimmed) {
-    return DEFAULT_SPEECH_RECOGNITION_LANGUAGE;
-  }
+  if (!trimmed) return DEFAULT_SPEECH_RECOGNITION_LANGUAGE;
   try {
     return Intl.getCanonicalLocales(trimmed)[0] ?? trimmed;
   } catch {

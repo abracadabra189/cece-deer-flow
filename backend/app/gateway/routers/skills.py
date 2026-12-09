@@ -2,14 +2,13 @@ import asyncio
 import json
 import logging
 import tempfile
-import threading
-from collections.abc import AsyncGenerator, Callable, Coroutine, Iterator
-from contextlib import contextmanager, suppress
+from collections.abc import AsyncGenerator, Callable, Coroutine
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, BinaryIO, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from starlette.datastructures import FormData, Headers, UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
@@ -44,7 +43,9 @@ from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.skills import Skill
 from deerflow.skills.diagnostics import SkillLoadDiagnostic
 from deerflow.skills.export import SkillExportError, build_skill_export, export_manifest
+from deerflow.skills.frontmatter import ReferenceCase, StarterReference
 from deerflow.skills.installer import SkillAlreadyExistsError, SkillSecurityScanError
+from deerflow.skills.mutation_lock import custom_skill_mutation
 from deerflow.skills.security_scanner import scan_skill_content
 from deerflow.skills.security_static_scanner import (
     StaticFinding,
@@ -59,12 +60,6 @@ from deerflow.utils.file_io import await_drained
 from deerflow.utils.thread_id import ThreadId
 
 logger = logging.getLogger(__name__)
-
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - Windows
-    fcntl = None  # type: ignore[assignment]
-    import msvcrt
 
 router = APIRouter(prefix="/api", tags=["skills"])
 
@@ -104,6 +99,13 @@ class SkillResponse(BaseModel):
     name: str = Field(..., description="Name of the skill")
     display_name: str | None = Field(None, description="Optional user-facing name of the skill")
     description: str = Field(..., description="Description of what the skill does")
+    example_queries: list[str] = Field(default_factory=list, description="Optional example prompts shown for the skill")
+    display_description: str | None = Field(None, description="Optional user-facing skill summary")
+    icon_path: str | None = Field(None, description="Optional frontend static image path")
+    catalog_category: Literal["business_scenario", "general_tool"] | None = None
+    reference_cases: list[ReferenceCase] = Field(default_factory=list)
+    starter_prompt: str | None = None
+    starter_references: list[StarterReference] = Field(default_factory=list)
     license: str | None = Field(None, description="License information")
     category: SkillCategory = Field(..., description="Category of the skill (public, custom, or legacy)")
     enabled: bool = Field(default=True, description="Whether this skill is enabled")
@@ -167,6 +169,13 @@ class CustomSkillHistoryResponse(BaseModel):
 class SkillRollbackRequest(BaseModel):
     history_index: int = Field(default=-1, description="History entry index to restore from, defaulting to the latest change.")
 
+    @field_validator("history_index", mode="before")
+    @classmethod
+    def reject_boolean_history_index(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("Boolean values are invalid for history_index")
+        return value
+
 
 # Custom-skill mutations (edit, delete, rollback) each span three steps —
 # read the content being replaced, write the new content, append the history
@@ -177,75 +186,8 @@ class SkillRollbackRequest(BaseModel):
 # mutation's steps inside one worker-thread function does not make them a
 # critical section — two requests can both be inside their own workers — so
 # the cooperating mutation paths share a lock around the whole sequence.
-#
-# The lock is scoped to the owning user's storage: the
-# critical section includes write_custom_skill's projection rebuild, which
-# copies that user's whole skill tree (including a large linked package) and
-# waits on the user's projection lock. A process-wide lock would therefore
-# queue every other user's edit, rollback, and delete behind one user's slow
-# filesystem work, even though their skill trees, histories, and projection
-# roots are disjoint. Keying on the resolved root — not the user_id string,
-# and not one lock per storage instance — keeps a single lock per user when a
-# hot-reloaded config or a later request builds a fresh storage object.
-_custom_skill_mutation_locks: dict[str, threading.Lock] = {}
-_custom_skill_mutation_locks_guard = threading.Lock()
-
-
-def _custom_skill_mutation_lock(storage: SkillStorage) -> threading.Lock:
-    """Return the process-local part of the owning user's mutation lock."""
-    scope = _custom_skill_mutation_scope(storage)
-    with _custom_skill_mutation_locks_guard:
-        return _custom_skill_mutation_locks.setdefault(scope, threading.Lock())
-
-
-def _custom_skill_mutation_scope(storage: SkillStorage) -> str:
-    """The storage scope whose custom-skill mutations must serialize together.
-
-    User-scoped storage reports the canonical root its mutations touch, so two
-    users never share a lock while two storage objects for one user always do.
-    Legacy local storage uses its global custom root. Non-filesystem test
-    doubles have one process-local scope.
-    """
-    get_user_custom_root = getattr(storage, "get_user_custom_root", None)
-    if callable(get_user_custom_root):
-        return str(Path(get_user_custom_root()).resolve())
-    get_skills_root_path = getattr(storage, "get_skills_root_path", None)
-    if callable(get_skills_root_path):
-        return str((Path(get_skills_root_path()) / SkillCategory.CUSTOM.value).resolve())
-    return "global"
-
-
-@contextmanager
-def _custom_skill_mutation(storage: SkillStorage) -> Iterator[None]:
-    """Hold read → write → history across threads and peer Gateway processes.
-
-    Use a stable sidecar outside the skill tree, distinct from projection's
-    lock: write/delete acquire the projection lock while this one is held.
-    Acquiring that same file lock twice would deadlock on POSIX. Both locks
-    are acquired and released in the drained mutation worker, off the loop.
-    """
-    with _custom_skill_mutation_lock(storage):
-        scope = _custom_skill_mutation_scope(storage)
-        if scope == "global":
-            yield
-            return
-        root = Path(scope)
-        lock_path = root.parent / f".{root.name}.mutation.lock"
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
-        with lock_path.open("a", encoding="utf-8") as lock_file:
-            if fcntl is not None:
-                fcntl.flock(lock_file, fcntl.LOCK_EX)
-            else:  # pragma: no cover - Windows
-                lock_file.seek(0)
-                msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
-            try:
-                yield
-            finally:
-                if fcntl is not None:
-                    fcntl.flock(lock_file, fcntl.LOCK_UN)
-                else:  # pragma: no cover - Windows
-                    lock_file.seek(0)
-                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+# That lock is deerflow.skills.mutation_lock.custom_skill_mutation, which the
+# agent's skill_manage tool holds as well.
 
 
 def _skill_to_response(skill: Skill) -> SkillResponse:
@@ -254,6 +196,13 @@ def _skill_to_response(skill: Skill) -> SkillResponse:
         name=skill.name,
         display_name=skill.display_name,
         description=skill.description,
+        example_queries=list(skill.example_queries),
+        display_description=skill.display_description,
+        icon_path=skill.icon_path,
+        catalog_category=skill.catalog_category,
+        reference_cases=list(skill.reference_cases),
+        starter_prompt=skill.starter_prompt,
+        starter_references=list(skill.starter_references),
         license=skill.license,
         category=skill.category,
         enabled=skill.enabled,
@@ -807,7 +756,7 @@ async def update_custom_skill(skill_name: str, body: CustomSkillUpdateRequest, r
                 # what this mutation actually overwrites, or the overwritten
                 # revision silently drops out of the history chain and becomes
                 # unreachable by rollback.
-                with _custom_skill_mutation(storage):
+                with custom_skill_mutation(storage):
                     prev_content = storage.read_custom_skill(skill_name)
                     storage.write_custom_skill(skill_name, SKILL_MD_FILE, body.content)
                     storage.append_history(
@@ -860,7 +809,7 @@ async def delete_custom_skill(skill_name: str, request: Request, config: AppConf
             # joins the owning user's mutation lock so it cannot interleave with
             # a concurrent edit or rollback's read → write → append sequence.
             def _delete_and_record() -> None:
-                with _custom_skill_mutation(storage):
+                with custom_skill_mutation(storage):
                     storage.delete_custom_skill(
                         skill_name,
                         history_meta={
@@ -983,7 +932,7 @@ async def rollback_custom_skill(skill_name: str, body: SkillRollbackRequest, req
                 # path): the recorded prev_content must be what this rollback
                 # actually overwrites, which requires that no concurrent mutation
                 # can land between the predecessor read and the write.
-                with _custom_skill_mutation(storage):
+                with custom_skill_mutation(storage):
                     current_content = _read_current_content()
                     storage.write_custom_skill(skill_name, SKILL_MD_FILE, target_content)
                     storage.append_history(
@@ -1024,6 +973,56 @@ async def rollback_custom_skill(skill_name: str, body: SkillRollbackRequest, req
     except Exception as e:
         logger.error("Failed to roll back custom skill %s: %s", skill_name, e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to roll back custom skill: {str(e)}")
+
+
+class FeaturedSkillResponse(BaseModel):
+    skill_name: str
+    name: str
+    description: str
+    badge_icon_path: str
+    background_image_path: str
+    hover_video_path: str
+    prompt: str
+
+
+class FeaturedSkillsListResponse(BaseModel):
+    featured_skills: list[FeaturedSkillResponse]
+
+
+_FEATURED_SKILLS = [
+    {
+        "name": "早期科技项目投资周报",
+        "badge_icon_path": "/images/cecemate-home/hot-skills/early-stage-project-weekly-badge.svg",
+        "description": "监测国内科技领域早期项目，追踪早期融资与热点信号，汇总融资动态",
+        "background_image_path": "/images/cecemate-home/hot-skills/early-stage-project-weekly-background.png",
+        "hover_video_path": "/images/cecemate-home/hot-skills/early-stage-project-weekly-hover.mp4",
+        "skill_name": "cecemate-early-stage-project-weekly",
+    },
+    {
+        "name": "商机清单",
+        "badge_icon_path": "/images/cecemate-home/hot-skills/business-opportunities-badge.svg",
+        "description": "上海人工智能产业有哪些重点企业？主要分布在哪些园区？",
+        "background_image_path": "/images/cecemate-home/hot-skills/business-opportunities-background.png",
+        "hover_video_path": "/images/cecemate-home/hot-skills/business-opportunities-hover.mp4",
+        "skill_name": "cece-hydc-data",
+    },
+    {
+        "name": "企业风险监测报告",
+        "badge_icon_path": "/images/cecemate-home/hot-skills/enterprise-risk-scan-badge.svg",
+        "description": "对单或多家企业生成指定时间段风险监控报告，支持word、html等多类交付产物。",
+        "background_image_path": "/images/cecemate-home/hot-skills/enterprise-risk-scan-background.png",
+        "hover_video_path": "/images/cecemate-home/hot-skills/enterprise-risk-scan-hover.mp4",
+        "skill_name": "cecemate-enterprise-risk-report",
+    },
+]
+
+
+@router.get("/skills/featured", response_model=FeaturedSkillsListResponse)
+async def list_featured_skills(request: Request, config: AppConfig = Depends(get_config)) -> FeaturedSkillsListResponse:
+    skills = await asyncio.to_thread(_load_user_skills, config)
+    visible = await _filter_visible_skills(request, config, [skill for skill in skills if skill.enabled])
+    prompts = {skill.name: skill.example_queries[0] for skill in visible if skill.example_queries}
+    return FeaturedSkillsListResponse(featured_skills=[FeaturedSkillResponse(**card, prompt=prompts[card["skill_name"]]) for card in _FEATURED_SKILLS if card["skill_name"] in prompts])
 
 
 @router.get(

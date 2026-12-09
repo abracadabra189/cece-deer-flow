@@ -1,3 +1,4 @@
+import { writeTextToClipboard } from "@/core/clipboard";
 import type { ConversationReference } from "@/core/conversation-references";
 import {
   extensionMentionId,
@@ -5,17 +6,45 @@ import {
 } from "@/core/extensions/mentions";
 
 export const MAX_EXPLICIT_SKILLS = 16;
+export const INLINE_REFERENCE_CLIPBOARD_TYPE =
+  "application/x-cecemate-reference-text";
+const inlineReferenceClipboardAttribute = "data-cecemate-reference-copy";
 
 export type InlineReference = {
-  kind: "skill" | "file" | "conversation" | "extension";
+  kind:
+    | "skill"
+    | "file"
+    | "attachment"
+    | "artifact"
+    | "conversation"
+    | "extension";
   id: string;
   label: string;
   start: number;
   end: number;
 };
 
+export type ReferenceImagePreviewResolver = (
+  reference: InlineReference,
+) => string | null;
+
 const pattern =
-  /@\[([^\]]*)\]\(ref:(skill|file|conversation|extension):([^)]*)\)/g;
+  /@\[([^\]]*)\]\(ref:(skill|file|attachment|artifact|conversation|extension):([^)]*)\)/g;
+const promptPlaceholderPattern = /\[[^\[\]\r\n]+\]/g;
+
+function appendPromptText(parent: DocumentFragment, text: string) {
+  let end = 0;
+  for (const match of text.matchAll(promptPlaceholderPattern)) {
+    parent.append(document.createTextNode(text.slice(end, match.index)));
+    const placeholder = document.createElement("span");
+    placeholder.className = "cecemate-prompt-placeholder";
+    placeholder.dataset.promptPlaceholder = "true";
+    placeholder.textContent = match[0];
+    parent.append(placeholder);
+    end = match.index + match[0].length;
+  }
+  parent.append(document.createTextNode(text.slice(end)));
+}
 
 export function referenceToken(
   kind: InlineReference["kind"],
@@ -59,6 +88,14 @@ export function readableReferences(text: string) {
   return value;
 }
 
+export function textWithoutReferences(text: string) {
+  let value = text;
+  for (const reference of inlineReferences(text).reverse()) {
+    value = value.slice(0, reference.start) + value.slice(reference.end);
+  }
+  return value;
+}
+
 /** Restore display labels in one pass so replacement tokens cannot match again. */
 export function restoreReferenceLabels(original: string, rewritten: string) {
   const remaining = inlineReferences(original);
@@ -91,6 +128,89 @@ export function readReferenceEditor(node: Node): string {
     if (node.tagName === "BR") return "\n";
   }
   return Array.from(node.childNodes, readReferenceEditor).join("");
+}
+
+export function selectedReferenceEditorText(root: HTMLElement): string | null {
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
+  const range = selection.getRangeAt(0);
+  if (
+    !root.contains(range.startContainer) ||
+    !root.contains(range.endContainer)
+  )
+    return null;
+  const text = readReferenceEditor(range.cloneContents());
+  return inlineReferences(text).length ? text : null;
+}
+
+export function selectReferenceToken(token: HTMLElement) {
+  const range = document.createRange();
+  range.selectNode(token);
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+}
+
+export function referenceEditorClipboardHtml(text: string) {
+  const wrapper = document.createElement("span");
+  wrapper.setAttribute(
+    inlineReferenceClipboardAttribute,
+    encodeURIComponent(text),
+  );
+  wrapper.textContent = readableReferences(text);
+  return wrapper.outerHTML;
+}
+
+/**
+ * Copy reference-rich composer text while retaining a readable plain-text
+ * representation for destinations that do not understand CeCeMate chips.
+ */
+export async function writeReferenceTextToClipboard(text: string) {
+  const plainText = readableReferences(text);
+  if (!inlineReferences(text).length) {
+    return writeTextToClipboard(plainText);
+  }
+
+  if (
+    typeof navigator.clipboard?.write === "function" &&
+    typeof globalThis.ClipboardItem === "function"
+  ) {
+    try {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          "text/plain": new Blob([plainText], { type: "text/plain" }),
+          "text/html": new Blob([referenceEditorClipboardHtml(text)], {
+            type: "text/html",
+          }),
+        }),
+      ]);
+      return true;
+    } catch {
+      // Fall back to readable text when rich clipboard writes are unavailable.
+    }
+  }
+
+  return writeTextToClipboard(plainText);
+}
+
+export function readReferenceClipboard(data: DataTransfer): string | null {
+  const customText = data.getData(INLINE_REFERENCE_CLIPBOARD_TYPE);
+  if (inlineReferences(customText).length) return customText;
+
+  const html = data.getData("text/html");
+  if (!html) return null;
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const encoded = template.content
+    .querySelector(`[${inlineReferenceClipboardAttribute}]`)
+    ?.getAttribute(inlineReferenceClipboardAttribute);
+  if (!encoded) return null;
+  try {
+    const text = decodeURIComponent(encoded);
+    return inlineReferences(text).length ? text : null;
+  } catch {
+    return null;
+  }
 }
 
 export function referenceCaret(root: HTMLElement): number | null {
@@ -151,13 +271,50 @@ export function focusReferenceAt(root: HTMLElement, offset: number) {
   selection?.addRange(range);
 }
 
-export function renderReferenceEditor(root: HTMLElement, text: string) {
-  if (readReferenceEditor(root) === text) return;
+function referenceFileIcon(label: string) {
+  const extension = label.split(".").pop()?.toLowerCase();
+  if (["doc", "docx"].includes(extension ?? "")) return "file-word.svg";
+  if (extension === "pdf") return "file-pdf.svg";
+  if (["xls", "xlsx", "csv"].includes(extension ?? "")) {
+    return "file-excel.svg";
+  }
+  if (["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(extension ?? "")) {
+    return "file-image.svg";
+  }
+  if (
+    ["js", "jsx", "ts", "tsx", "html", "css", "json"].includes(extension ?? "")
+  ) {
+    return "file-code.svg";
+  }
+  return "file-generic.svg";
+}
+
+export function renderReferenceEditor(
+  root: HTMLElement,
+  text: string,
+  resolveImagePreview?: ReferenceImagePreviewResolver,
+) {
+  const references = inlineReferences(text);
+  const placeholderCount = [...text.matchAll(promptPlaceholderPattern)].length;
+  const previewUrls = new Map(
+    references.map((reference) => [
+      `${reference.kind}:${reference.id}`,
+      resolveImagePreview?.(reference) ?? null,
+    ]),
+  );
+  const previewKey = JSON.stringify([...previewUrls]);
+  if (
+    readReferenceEditor(root) === text &&
+    root.dataset.referencePreviewKey === previewKey &&
+    root.dataset.promptPlaceholderCount === String(placeholderCount)
+  ) {
+    return;
+  }
   const caret = referenceCaret(root);
   const fragment = document.createDocumentFragment();
   let end = 0;
-  for (const ref of inlineReferences(text)) {
-    fragment.append(document.createTextNode(text.slice(end, ref.start)));
+  for (const ref of references) {
+    appendPromptText(fragment, text.slice(end, ref.start));
     const token = document.createElement("span");
     token.contentEditable = "false";
     token.dataset.reference = text.slice(ref.start, ref.end);
@@ -165,37 +322,131 @@ export function renderReferenceEditor(root: HTMLElement, text: string) {
     token.dataset.testid =
       ref.kind === "file"
         ? "project-attachment-chip"
-        : ref.kind === "conversation"
-          ? "conversation-reference-chip"
-          : ref.kind === "extension"
-            ? "extension-mention-chip"
-            : "inline-skill-reference";
+        : ref.kind === "attachment"
+          ? "inline-attachment-chip"
+          : ref.kind === "artifact"
+            ? "artifact-reference-chip"
+            : ref.kind === "conversation"
+              ? "conversation-reference-chip"
+              : ref.kind === "extension"
+                ? "extension-mention-chip"
+                : "inline-skill-reference";
     token.className =
-      "inline-flex items-baseline gap-1 align-baseline font-medium select-all " +
+      "cecemate-reference-chip inline-flex items-center gap-1 align-baseline font-medium " +
+      (ref.kind === "file" || ref.kind === "attachment"
+        ? "cursor-pointer select-none "
+        : "select-all ") +
       (ref.kind === "skill"
         ? "text-blue-600 dark:text-blue-400"
         : ref.kind === "file"
           ? "text-rose-600 dark:text-rose-400"
-          : ref.kind === "extension"
-            ? "text-teal-600 dark:text-teal-400"
-            : "text-violet-600 dark:text-violet-400");
-    const icon = document.createElement("span");
+          : ref.kind === "attachment"
+            ? "text-slate-700 dark:text-slate-300"
+            : ref.kind === "artifact"
+              ? "text-rose-600 dark:text-rose-400"
+              : ref.kind === "extension"
+                ? "text-teal-600 dark:text-teal-400"
+                : "text-violet-600 dark:text-violet-400");
+    if (ref.kind === "file" || ref.kind === "attachment") {
+      token.addEventListener("mousedown", (event) => event.preventDefault());
+    } else if (ref.kind === "skill") {
+      token.addEventListener("mousedown", (event) => {
+        if (
+          event.button !== 0 ||
+          (event.target instanceof Element && event.target.closest("button"))
+        )
+          return;
+        event.preventDefault();
+        selectReferenceToken(token);
+      });
+    }
+    const icon = document.createElement("img");
+    icon.alt = "";
     icon.setAttribute("aria-hidden", "true");
-    icon.textContent =
+    icon.className = "cecemate-reference-chip-icon";
+    icon.src =
       ref.kind === "skill"
-        ? "✦"
-        : ref.kind === "file"
-          ? "▤"
-          : ref.kind === "extension"
-            ? "◈"
-            : "◉";
-    token.append(icon, document.createTextNode(ref.label));
+        ? "/images/cecemate-home/file-skill.svg"
+        : `/images/cecemate-home/${
+            ref.kind === "attachment" ||
+            ref.kind === "artifact" ||
+            ref.kind === "file"
+              ? referenceFileIcon(ref.label)
+              : "model-generic.svg"
+          }`;
+    const removable =
+      ref.kind === "skill" ||
+      ref.kind === "file" ||
+      ref.kind === "attachment" ||
+      ref.kind === "artifact";
+    token.dataset.removable = removable ? "true" : "false";
+    token.append(icon);
+    if (removable) {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "cecemate-reference-chip-remove";
+      remove.setAttribute("aria-label", `移除${ref.label}`);
+      const removeIcon = document.createElement("img");
+      removeIcon.alt = "";
+      removeIcon.src = "/images/cecemate-home/chip-remove.svg";
+      remove.append(removeIcon);
+      remove.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        token.remove();
+        root.dispatchEvent(
+          new InputEvent("input", {
+            bubbles: true,
+            inputType: "deleteContentBackward",
+          }),
+        );
+        root.focus();
+      });
+      token.append(remove);
+    }
+    const label = document.createElement("span");
+    label.className = "cecemate-reference-chip-label";
+    label.textContent = ref.label;
+    token.append(label);
+    const previewUrl = previewUrls.get(`${ref.kind}:${ref.id}`);
+    if (previewUrl) {
+      token.dataset.imagePreview = "true";
+      const preview = document.createElement("span");
+      preview.className = "cecemate-reference-image-preview";
+      preview.setAttribute("role", "tooltip");
+      const previewImage = document.createElement("img");
+      previewImage.alt = `${ref.label}预览`;
+      previewImage.src = previewUrl;
+      preview.append(previewImage);
+      const positionImagePreview = () => {
+        const tokenRect = token.getBoundingClientRect();
+        const previewWidth = 280;
+        const previewHeight = 261;
+        const viewportPadding = 8;
+        preview.style.left = `${Math.min(
+          Math.max(viewportPadding, tokenRect.left),
+          Math.max(
+            viewportPadding,
+            window.innerWidth - previewWidth - viewportPadding,
+          ),
+        )}px`;
+        preview.style.top = `${Math.max(
+          viewportPadding,
+          tokenRect.top - previewHeight - 8,
+        )}px`;
+      };
+      token.addEventListener("mouseenter", positionImagePreview);
+      token.addEventListener("focusin", positionImagePreview);
+      token.append(preview);
+    }
     token.setAttribute("aria-label", `@${ref.label}`);
     fragment.append(token);
     end = ref.end;
   }
-  fragment.append(document.createTextNode(text.slice(end)));
+  appendPromptText(fragment, text.slice(end));
   root.replaceChildren(fragment);
+  root.dataset.referencePreviewKey = previewKey;
+  root.dataset.promptPlaceholderCount = String(placeholderCount);
   if (caret !== null) focusReferenceAt(root, Math.min(caret, text.length));
 }
 

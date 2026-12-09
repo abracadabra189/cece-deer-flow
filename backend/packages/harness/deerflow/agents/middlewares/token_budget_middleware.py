@@ -57,16 +57,27 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.runtime import Runtime
 
 from deerflow.agents.middlewares._bounded_dict import BoundedDict
-from deerflow.agents.middlewares.model_response import last_ai_message
+from deerflow.agents.middlewares.model_response import is_empty_stop_response, last_ai_message
 from deerflow.agents.middlewares.tool_call_metadata import clone_ai_message_with_tool_calls
 from deerflow.config.token_budget_config import TokenBudgetConfig
 
 logger = logging.getLogger(__name__)
 
+# _BUDGET_WARNING_MSG = (
+#     "[TOKEN BUDGET WARNING] You have used {used:,} of your {budget:,} {reason} token budget ({percent:.0f}%). Wrap up your current work and produce a final answer. Avoid starting new tool calls unless absolutely necessary."
+# )
+# _BUDGET_EXCEEDED_MSG = "[TOKEN BUDGET EXCEEDED] The {reason} token usage ({used:,}) has exceeded the safety limit ({budget:,}). Producing final answer with results collected so far."
 _BUDGET_WARNING_MSG = (
-    "[TOKEN BUDGET WARNING] You have used {used:,} of your {budget:,} {reason} token budget ({percent:.0f}%). Wrap up your current work and produce a final answer. Avoid starting new tool calls unless absolutely necessary."
+    "[TOKEN BUDGET WARNING] You have used {used:,} of your {budget:,} {reason} token budget ({percent:.0f}%). "
+    "You must now enter the finalization phase.\n\n"
+    "Stop expanding the research scope. Do not start new searches, discover additional tools, repeat successful queries, "
+    "or collect optional data. Use the evidence already collected and clearly state any remaining gaps.\n\n"
+    "Only perform actions strictly required to complete and deliver the requested output, such as writing, rendering, "
+    "validating, or presenting the deliverable. If these actions fail, make only a narrowly targeted correction; "
+    "do not restart the workflow.\n\n"
+    "Prioritize delivering a usable result now. Do not spend the remaining budget pursuing completeness or polishing."
 )
-_BUDGET_EXCEEDED_MSG = "[TOKEN BUDGET EXCEEDED] The {reason} token usage ({used:,}) has exceeded the safety limit ({budget:,}). Producing final answer with results collected so far."
+_BUDGET_EXCEEDED_MSG = "当前任务信息量较大，你可以回复“继续”执行任务；若后续仍超限，建议拆分后分批处理。"
 
 
 @dataclass
@@ -409,11 +420,12 @@ class TokenBudgetMiddleware(AgentMiddleware[AgentState]):
         return warnings or []
 
     def _restore_pending_warnings(self, runtime: Runtime, warnings: list[str]) -> None:
-        """Requeue warnings taken for a model call that raised.
+        """Requeue warnings taken for a model call that raised or came back empty.
 
         LLMErrorHandlingMiddleware sits outside this middleware and retries a
-        failed call by running this wrap again, so the retry must still find
-        the warning. It is not queued twice: ``_warned`` is already set.
+        failed call, or an empty stop response, by running this wrap again, so
+        the retry must still find the warning. It is not queued twice:
+        ``_warned`` is already set.
         """
         if not warnings:
             return
@@ -504,12 +516,14 @@ class TokenBudgetMiddleware(AgentMiddleware[AgentState]):
         try:
             response = handler(self._inject_warnings(request, warnings))
             self._record_pending_model_call(request.runtime, response)
-            return response
         except BaseException as exc:
             self._discard_pending_model_call(request.runtime)
             if isinstance(exc, Exception):
                 self._restore_pending_warnings(request.runtime, warnings)
             raise
+        if is_empty_stop_response(response):
+            self._restore_pending_warnings(request.runtime, warnings)
+        return response
 
     @override
     async def awrap_model_call(self, request: ModelRequest, handler: Callable[[ModelRequest], Awaitable[ModelResponse]]) -> ModelCallResult:
@@ -517,9 +531,11 @@ class TokenBudgetMiddleware(AgentMiddleware[AgentState]):
         try:
             response = await handler(self._inject_warnings(request, warnings))
             self._record_pending_model_call(request.runtime, response)
-            return response
         except BaseException as exc:
             self._discard_pending_model_call(request.runtime)
             if isinstance(exc, Exception):
                 self._restore_pending_warnings(request.runtime, warnings)
             raise
+        if is_empty_stop_response(response):
+            self._restore_pending_warnings(request.runtime, warnings)
+        return response

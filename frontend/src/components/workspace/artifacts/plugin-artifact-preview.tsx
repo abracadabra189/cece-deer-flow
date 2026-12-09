@@ -1,7 +1,7 @@
 "use client";
 
 import { LoaderIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { readPreviewFile } from "@/core/artifacts/binary-preview";
 import { readingStateAccess } from "@/core/artifacts/reading-state";
@@ -23,6 +23,8 @@ function MountedPreview({
   isMock,
   viewerId,
   rendererKey,
+  readFileBytes,
+  fallback,
 }: {
   renderer: ArtifactPreviewRenderer;
   filepath: string;
@@ -30,6 +32,8 @@ function MountedPreview({
   isMock?: boolean;
   viewerId: string;
   rendererKey: string;
+  readFileBytes?: (signal: AbortSignal) => Promise<ArrayBuffer>;
+  fallback?: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const { locale, t } = useI18n();
@@ -59,10 +63,15 @@ function MountedPreview({
         },
         readFile: async () => {
           state = undefined;
-          const { bytes, etag } = await readPreviewFile(
-            urlOfArtifact({ filepath, threadId, isMock }),
-            abort.signal,
-          );
+          const { bytes, etag } = readFileBytes
+            ? {
+                bytes: await readFileBytes(abort.signal),
+                etag: null,
+              }
+            : await readPreviewFile(
+                urlOfArtifact({ filepath, threadId, isMock }),
+                abort.signal,
+              );
           let version = etag ? `etag:${etag}` : undefined;
           if (!version && globalThis.crypto?.subtle) {
             try {
@@ -111,8 +120,11 @@ function MountedPreview({
     failed,
     viewerId,
     rendererKey,
+    readFileBytes,
   ]);
-  return failed ? (
+  return failed && fallback ? (
+    fallback
+  ) : failed ? (
     <ArtifactPreviewError
       filepath={filepath}
       threadId={threadId}
@@ -137,6 +149,8 @@ export function PluginArtifactPreview(props: {
   threadId: string;
   isMock?: boolean;
   isRunning?: boolean;
+  readFileBytes?: (signal: AbortSignal) => Promise<ArrayBuffer>;
+  fallback?: ReactNode;
 }) {
   const { match, isLoading, viewerId } = useArtifactPreviewRenderer(
     props.filepath,
@@ -170,7 +184,17 @@ export function PluginArtifactPreview(props: {
         {t.artifactPreview.loadingPreview}
       </div>
     );
-  if (!match) return <ArtifactDownloadFallback {...props} />;
+  if (!match) {
+    return (
+      props.fallback ?? (
+        <ArtifactDownloadFallback
+          filepath={props.filepath}
+          threadId={props.threadId}
+          isMock={props.isMock}
+        />
+      )
+    );
+  }
   return (
     <MountedPreview
       key={`${viewerId}:${props.threadId}:${props.filepath}:${locale}:${match.contribution.namespace}:${revision}`}

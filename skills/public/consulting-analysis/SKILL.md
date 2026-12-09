@@ -1,6 +1,16 @@
 ---
 name: consulting-analysis
-display_name: 咨询分析报告
+catalog_category: general_tool
+reference_cases: []
+starter_prompt: 请围绕我指定的行业撰写咨询分析报告，包含核心结论、市场格局、关键驱动与风险。
+starter_references: []
+display_description: 按用户要求生成、撰写专业研究报告，覆盖但不限于市场规模与增速、产业链结构、竞争格局、驱动与制约因素、趋势判断、策略建议等。该能力分为两个阶段：1.生成结构化分析框架，包含章节大纲、数据查询需求以及分析逻辑；2.在其他能力完成数据采集后，输出最终的咨询级报告，报告具备结构化论述、内嵌图表以及战略洞察。
+example_queries:
+  - consulting-analysis_query1
+  - consulting-analysis_query2
+  - consulting-analysis_query3
+icon_path: /images/skills/consulting-analysis.svg
+display_name: 研究报告撰写
 description: Use this skill when the user requests to generate, create, or write professional research reports including but not limited to market analysis, consumer insights, brand analysis, financial analysis, industry research, competitive intelligence, investment due diligence, or any consulting-grade analytical report. This skill operates in two phases — (1) generating a structured analysis framework with chapter skeleton, data query requirements, and analysis logic, and (2) after data collection by other skills, producing the final consulting-grade report with structured narratives, embedded charts, and strategic insights.
 ---
 

@@ -25,6 +25,8 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command
 
 from deerflow.agents.middlewares.message_utils import genuine_user_turn_id, has_ai_response_after_latest_user_message
+from deerflow.agents.middlewares.skill_tool_policy_middleware import resolve_skill_tool_limits
+from deerflow.config.skills_config import SkillToolPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -37,10 +39,11 @@ class DeferredToolFilterMiddleware(AgentMiddleware[AgentState]):
     promoted under the current catalog hash and genuine user turn.
     """
 
-    def __init__(self, deferred_names: frozenset[str], catalog_hash: str | None):
+    def __init__(self, deferred_names: frozenset[str], catalog_hash: str | None, *, skill_policies: Mapping[str, SkillToolPolicy] | None = None):
         super().__init__()
         self._deferred = deferred_names
         self._catalog_hash = catalog_hash
+        self._skill_policies = dict(skill_policies or {})
 
     def release_policy_parameters(self) -> dict[str, object]:
         return {
@@ -88,7 +91,12 @@ class DeferredToolFilterMiddleware(AgentMiddleware[AgentState]):
         }
 
     def _hidden(self, state: Mapping[str, Any] | None) -> set[str]:
-        return set(self._deferred) - self._promoted(state)
+        # The operator policy already selected exact schemas and gates direct
+        # execution. Those calls do not require a separate search promotion.
+        hidden = self._deferred - self._promoted(state)
+        if self._skill_policies and (limits := resolve_skill_tool_limits(state, self._skill_policies)) is not None:
+            hidden -= limits[1]
+        return set(hidden)
 
     def _filter_tools(self, request: ModelRequest) -> ModelRequest:
         if not self._deferred:

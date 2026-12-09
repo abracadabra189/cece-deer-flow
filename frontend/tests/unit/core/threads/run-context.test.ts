@@ -10,6 +10,36 @@ const settings = {
 } as unknown as LocalSettings["context"];
 
 describe("buildRunContext", () => {
+  it("runs a saved Ultra preference as Pro without delegation", () => {
+    const input = {
+      settings: {
+        ...settings,
+        mode: "ultra" as const,
+        reasoning_effort: "high",
+      },
+      threadId: "dispatch",
+    };
+    expect(buildRunContext(input)).toMatchObject({
+      mode: "pro",
+      thinking_enabled: true,
+      reasoning_effort: "high",
+      mode_default_fields: ["thinking_enabled", "reasoning_effort"],
+      is_plan_mode: true,
+      subagent_enabled: false,
+    });
+    expect(
+      buildRunContext({
+        ...input,
+        extraContext: { thinking_enabled: false, reasoning_effort: "high" },
+      }),
+    ).toMatchObject({
+      thinking_enabled: false,
+      reasoning_effort: "high",
+      mode_default_fields: [],
+      subagent_enabled: false,
+    });
+  });
+
   it("uses the current UI locale instead of stale saved or caller context", () => {
     const stale = { ...settings, locale: "en-US" };
     const context = buildRunContext({
