@@ -314,7 +314,7 @@ def build(output: Path = DEFAULT_OUTPUT) -> Path:
     meta = doc.add_paragraph("{{META}}", style="Cover Meta")
     meta.paragraph_format.space_before = Pt(57)
     date_version = doc.add_paragraph("{{DATE}}\t{{VERSION}}", style="Cover Meta")
-    date_version.paragraph_format.space_before = Pt(330)
+    date_version.paragraph_format.space_before = Pt(220)
     date_version.paragraph_format.tab_stops.add_tab_stop(Cm(17.18), WD_TAB_ALIGNMENT.RIGHT)
 
     body = doc.add_section(WD_SECTION.NEW_PAGE)

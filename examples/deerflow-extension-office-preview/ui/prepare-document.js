@@ -45,6 +45,13 @@ function inflateEntry(entry, record, budget) {
   });
 }
 
+const NON_RENDERABLE_XML_RE =
+  /(?:^\[Content_Types\]\.xml$|\.rels$|^docProps\/|^word\/(?:styles|stylesWithEffects|numbering|fontTable|settings|webSettings)\.xml$|^word\/theme\/)/i;
+
+function isRenderableXml(name) {
+  return !NON_RENDERABLE_XML_RE.test(name);
+}
+
 /** Called only by a dedicated worker; exported for offline adversarial tests. */
 export async function prepareDocument(bytes, kind, onPhase = () => {}) {
   if (!["xlsx", "docx", "pptx"].includes(kind))
@@ -74,14 +81,9 @@ export async function prepareDocument(bytes, kind, onPhase = () => {}) {
     const isXml = /\.(xml|rels|vml)$/i.test(record.name);
     if (isXml) {
       const xml = new TextDecoder("utf-8", { fatal: true }).decode(data);
-      // docx-preview ignores this alternate style tree. Still validate it under
-      // worker XML budgets, without charging it twice to the DOM layout budget.
-      inspectXml(
-        xml,
-        kind,
-        budget,
-        record.name !== "word/stylesWithEffects.xml",
-      );
+      // Style/theme/settings/rels XML parts do not create body DOM nodes. Still
+      // validate them under worker XML budgets, without charging them to layout.
+      inspectXml(xml, kind, budget, isRenderableXml(record.name));
     }
     if (!isXml) {
       // Font/object parts cannot be used to smuggle an unchecked image to the UI.

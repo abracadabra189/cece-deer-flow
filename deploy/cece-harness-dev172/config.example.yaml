@@ -283,6 +283,13 @@ skills:
       notification_required_tools: [bash, present_files]
       notification_task: marketing-financial-collection
       notification_recursion_limit: 1000
+    cecemate-enterprise-risk-report:
+      required_tools: [risk_submit_collection]
+      allowed_tools: [read_file, risk_resolve_scope, ask_clarification]
+      notification_tools: [read_file, write_file, bash, present_files]
+      notification_required_tools: [bash, present_files]
+      notification_task: enterprise-risk-collection
+      notification_recursion_limit: 1000
 
 mcp_tasks:
   enabled: true

@@ -1,0 +1,592 @@
+"""Offline tests for cecemate-enterprise-risk-report background pipeline and renderer."""
+
+from __future__ import annotations
+
+from datetime import date
+import json
+from pathlib import Path
+import subprocess
+import sys
+import zipfile
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPTS = ROOT / "skills" / "public" / "cecemate-enterprise-risk-report" / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+
+import risk_brief as rb  # noqa: E402
+import risk_collection as rcol  # noqa: E402
+import risk_tasks as rt  # noqa: E402
+
+
+class FakeUpstreams:
+    """Offline mock for RiskUpstreams returning realistic CeCe & Qwen MCP envelopes."""
+
+    def __init__(self, *, total_matched: int = 2, enable_web: bool = False):
+        self.calls: list[tuple[str, dict]] = []
+        self.total_matched = total_matched
+        self.enable_web = enable_web
+
+    def web_search_available(self) -> bool:
+        return self.enable_web
+
+    def call(self, tool_key: str, arguments: dict):
+        self.calls.append((tool_key, arguments))
+        cname = arguments.get("company_name") or ""
+        if tool_key == "entity_resolve_search_enterprise_by_name":
+            q = arguments["query"]
+            return {
+                "状态码": "查询成功",
+                "企业名称": q,
+                "企业统一社会信用代码": "91310000MA1FRBBH9Q" if "商汤" in q else "91310104MA12345678",
+                "其他候选企业列表": [],
+            }
+        if tool_key == "enterprise_find_companies":
+            rows = [
+                {
+                    "企业名称": f"上海测试科技{i}有限公司",
+                    "统一社会信用代码": f"91310104MA000000{i:02d}",
+                    "注册资本": f"{1000 + i * 500}万元",
+                    "成立日期": "2026-11-15",
+                    "法定代表人": "张某",
+                    "企业性质": "民营企业",
+                    "注册地址": "上海市徐汇区漕河泾路1号",
+                    "价值评分": "60.5",
+                }
+                for i in range(1, min(self.total_matched, 6) + 1)
+            ]
+            return {
+                "状态码": "查询成功",
+                "数据": {"总数": self.total_matched, "是否有下一页": False, "列表": rows},
+            }
+        if tool_key == "enterprise_get_enterprise_basic":
+            return {
+                "状态码": "查询成功",
+                "数据": {
+                    "企业名称": cname,
+                    "统一社会信用代码": "91310000MA1FRBBH9Q" if "商汤" in cname else "91310104MA12345678",
+                    "经营状态": "存续",
+                    "注册资本": "210.50亿元" if "商汤" in cname else "5,000万元",
+                    "成立日期": "2017-12-15",
+                    "法人": "杨帆" if "商汤" in cname else "李四",
+                    "所属省": "上海市",
+                    "所属市": "上海市",
+                    "所属区县": "徐汇区",
+                    "行业代码中文": "应用软件开发" if "商汤" in cname else "生物药品制造",
+                    "企业规模": "大型",
+                    "经营范围": "人工智能软件开发与技术服务",
+                },
+            }
+        if tool_key == "enterprise_get_enterprise_tags":
+            return {
+                "状态码": "查询成功",
+                "数据": {
+                    "所属新华产业": ["大模型"] if "商汤" in cname else ["创新药"],
+                    "所属国标产业": ["应用软件开发"] if "商汤" in cname else ["生物药品制造"],
+                    "科技标签": ["国家级高新技术企业"],
+                    "风险标签": [],
+                },
+            }
+        if tool_key == "enterprise_get_enterprise_risk":
+            if "商汤" in cname or "1" in cname:
+                return {
+                    "状态码": "查询成功",
+                    "数据": {
+                        "分类计数": {"司法风险": 2, "经营风险": 1},
+                        "明细": {
+                            "裁判文书": [
+                                {
+                                    "日期": "2026-11-25",
+                                    "标题": "某甲公司与某乙公司计算机软件开发合同纠纷",
+                                    "案号": "（2026）沪0104民初16710号",
+                                    "金额（万元）": "120.50",
+                                    "案件身份": "被告",
+                                    "案由": "计算机软件开发合同纠纷",
+                                    "执行法院": "上海市徐汇区人民法院",
+                                    "原告（上诉人）": "某甲公司",
+                                    "被告（被上诉人）": "某乙公司",
+                                }
+                            ],
+                            "被执行人": [
+                                {
+                                    "日期": "2026-11-20",
+                                    "案号": "（2026）沪0104执888号",
+                                    "执行标的（万元）": "350.00",
+                                    "执行法院": "上海市徐汇区人民法院",
+                                }
+                            ],
+                            "行政处罚": [
+                                {
+                                    "日期": "2026-11-18",
+                                    "决定文书号": "沪市监罚〔2026〕12号",
+                                    "违法行为分类": "广告合规瑕疵",
+                                    "处罚金额（万元）": "5.00",
+                                    "处罚决定机关": "上海市市场监督管理局",
+                                }
+                            ],
+                        },
+                    },
+                }
+            return {"状态码": "查询无数据"}
+        if tool_key == "enterprise_get_enterprise_change_history":
+            return {
+                "状态码": "查询成功",
+                "数据": {
+                    "变更记录": [
+                        {
+                            "变更日期": "2026-11-26",
+                            "变更类型": "注册资本变更",
+                            "变更前": "1760000万人民币",
+                            "变更后": "2105000万人民币",
+                        }
+                    ]
+                },
+            }
+        if tool_key == "research_search_opinion_events":
+            return {
+                "状态码": "查询成功",
+                "舆情列表": [
+                    {
+                        "标题": f"{cname}注册资本增至210.5亿元，增幅19%",
+                        "发布时间": "2026-11-28",
+                        "事件类型": "公司经营-增减资",
+                        "情感倾向": "负面",
+                        "情感重要度": "一星",
+                    },
+                    {
+                        "标题": f"{cname}注册资本增至210.5亿元，增幅19%",
+                        "发布时间": "2026-11-28",
+                        "事件类型": "公司经营-增减资",
+                        "情感倾向": "负面",
+                        "情感重要度": "一星",
+                    },
+                ],
+            }
+        if tool_key == "enterprise_get_enterprise_shareholders":
+            return {
+                "状态码": "查询成功",
+                "数据": {
+                    "工商登记股东": [
+                        {
+                            "股东名称": "商汤集团有限公司",
+                            "股东类型": "企业股东",
+                            "持股比例": "100.00%",
+                            "认缴出资额": "2105000.00",
+                            "认缴出资额单位": "万人民币元",
+                            "认缴出资日期": "2031-11-04",
+                        }
+                    ]
+                },
+            }
+        if tool_key == "enterprise_get_enterprise_controller_beneficial":
+            return {"状态码": "查询成功", "数据": {"实际控制人": ["商汤集团有限公司"]}}
+        if tool_key == "enterprise_get_company_graphy":
+            return {"状态码": "查询成功", "数据": {"关系列表": []}}
+        if tool_key == "enterprise_get_enterprise_outbound_investment":
+            return {
+                "状态码": "查询成功",
+                "数据": {
+                    "总数": 2,
+                    "被投企业列表": [
+                        {
+                            "被投企业名称": "上海商汤数字科技有限公司",
+                            "持股比例": 1.0,
+                            "被投企业注册资本（万元）": 350000.0,
+                            "成立日期": "2022-03-08",
+                            "企业状态": "存续",
+                        }
+                    ],
+                },
+            }
+        if tool_key == "enterprise_get_enterprise_financing_detail":
+            return {"状态码": "查询无数据"}
+        if tool_key == "enterprise_get_enterprise_intellectual_property":
+            return {"状态码": "查询成功", "数据": {"分类计数": {"发明专利": 120, "专利": 150}}}
+        if tool_key == "research_get_opinion_analysis":
+            return {"状态码": "查询成功", "事件热词": [{"热词": "增减资", "数量": 2}]}
+        if tool_key == "research_policy_advance_search":
+            return {
+                "状态码": "查询成功",
+                "政策列表": [
+                    {
+                        "标题": "上海市关于支持大模型创新发展的若干举措",
+                        "发布时间": "2026-11-12",
+                        "发布机构": "上海市经信委",
+                        "政策级别": "省级",
+                    }
+                ],
+            }
+        if tool_key == "research_search_reports":
+            return {
+                "状态码": "查询成功",
+                "报告列表": [
+                    {
+                        "标题": "人工智能数据周报：LLM Token支出指数周环比+24.9%",
+                        "发布时间": "2026-11-24",
+                        "发布机构": "浙商证券股份有限公司",
+                        "报告类型": "行业定期报告",
+                    }
+                ],
+            }
+        if tool_key == "qwen-enhanced-search_search_pro":
+            return {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": json.dumps(
+                            {
+                                "pages": [
+                                    {
+                                        "title": "人工智能行业半月报：大模型周调用量达210万亿tokens",
+                                        "hostname": "data.eastmoney.com",
+                                        "snippet": "# 报告要点 ▎OpenRouter数据显示周调用量210万亿tokens，《国家信息化“十五五”规划》印发。查看PDF原文 https://example.com/a.pdf",
+                                        "url": "https://data.eastmoney.com/report/1",
+                                    }
+                                ]
+                            },
+                            ensure_ascii=False,
+                        ),
+                    }
+                ]
+            }
+        return {"状态码": "查询无数据"}
+
+    def close(self) -> None:
+        pass
+
+
+def test_default_monitoring_period_early_month_fallback() -> None:
+    assert rt.default_monitoring_period(date(2026, 12, 3)) == ("2026-11-01", "2026-11-30")
+    assert rt.default_monitoring_period(date(2026, 12, 9)) == ("2026-12-01", "2026-12-09")
+
+
+def test_build_collection_params_validation() -> None:
+    params = rt.build_collection_params(
+        start_date="2026-11-01",
+        end_date="2026-11-30",
+        source_type="list",
+        companies=["上海商汤智能科技有限公司"],
+    )
+    assert params["source_type"] == "list"
+    assert params["companies"] == [{"name": "上海商汤智能科技有限公司"}]
+
+    with pytest.raises(ValueError, match="end_date precedes start_date"):
+        rt.build_collection_params(
+            start_date="2026-12-01",
+            end_date="2026-11-01",
+            source_type="list",
+            companies=["A"],
+        )
+
+
+def test_opinion_calibration_and_dedup() -> None:
+    env = {
+        "状态码": "查询成功",
+        "舆情列表": [
+            {
+                "标题": "商汤智能注册资本增至210.5亿元，增幅19%",
+                "发布时间": "2026-11-28",
+                "事件类型": "公司经营-增减资",
+                "情感倾向": "负面",
+                "情感重要度": "一星",
+            },
+            {
+                "标题": "商汤智能注册资本增至210.5亿元，增幅19%",
+                "发布时间": "2026-11-28",
+                "事件类型": "公司经营-增减资",
+                "情感倾向": "负面",
+                "情感重要度": "一星",
+            },
+        ],
+    }
+    res = rb.extract_opinion_events(env, "2026-11-01", "2026-11-30")
+    assert len(res["events"]) == 1
+    assert res["positive"] == 1
+    assert res["negative"] == 0
+    assert res["calibrated_count"] == 1
+
+
+def test_anonymized_judgment_subject_restoration() -> None:
+    env = {
+        "状态码": "查询成功",
+        "数据": {
+            "分类计数": {"司法风险": 1, "经营风险": 0},
+            "明细": {
+                "裁判文书": [
+                    {
+                        "日期": "2026-11-25",
+                        "标题": "某甲公司与某乙公司计算机软件开发合同纠纷",
+                        "案号": "（2026）沪0104民初16710号",
+                        "金额（万元）": "150.00",
+                        "案件身份": "被告",
+                        "案由": "计算机软件开发合同纠纷",
+                        "执行法院": "上海市徐汇区人民法院",
+                        "原告（上诉人）": "某甲公司",
+                        "被告（被上诉人）": "某乙公司",
+                    }
+                ]
+            },
+        },
+    }
+    res = rb.extract_risk_events(env, "上海商汤智能科技有限公司", "2026-11-01", "2026-11-30")
+    assert res["judicial_count"] == 1
+    sent = res["events"][0]["sentence"]
+    assert "作为被告" in sent
+    assert "某甲公司" not in sent
+    assert "150万元" in sent
+
+
+def test_new_registered_tiering() -> None:
+    sample = [{"企业名称": f"测试企业{i}", "成立日期": "2026-11-10", "注册资本": "1000万元"} for i in range(5)]
+    assert rb.tier_new_registered(20, sample)["tier"] == "small"
+    assert rb.tier_new_registered(500, sample)["tier"] == "medium"
+    large = rb.tier_new_registered(1500, sample)
+    assert large["tier"] == "large"
+    assert large["needs_excel_export"] is True
+
+
+def test_collection_overview_mode_and_editorial_size_cap(tmp_path: Path) -> None:
+    fake = FakeUpstreams(total_matched=350)
+    params = rt.build_collection_params(
+        start_date="2026-11-01",
+        end_date="2026-11-30",
+        source_type="filter",
+        regions=["上海市徐汇区"],
+        region_codes=["310104"],
+        industry="人工智能",
+        industry_code="XHICC005002",
+        focus_limit=2,
+    )
+    receipt = rcol.run_collection(tmp_path, params, lambda: None, upstreams=fake)
+    assert receipt["effective_mode"] == "overview"
+    assert receipt["total_matched_count"] == 350
+    ei_bytes = (tmp_path / "statistics" / "editorial-input.json").read_bytes()
+    assert len(ei_bytes) <= rb.EDITORIAL_INPUT_MAX_BYTES
+
+
+def test_end_to_end_checks_and_docx_render(tmp_path: Path) -> None:
+    fake = FakeUpstreams()
+    params = rt.build_collection_params(
+        start_date="2026-11-01",
+        end_date="2026-11-30",
+        source_type="list",
+        companies=[
+            {"name": "上海商汤智能科技有限公司", "credit_code": "91310000MA1FRBBH9Q"},
+            {"name": "上海星药生物科技有限公司", "credit_code": "91310104MA12345678"},
+        ],
+        region_codes=["310104"],
+        focus_limit=2,
+    )
+    rcol.run_collection(tmp_path, params, lambda: None, upstreams=fake)
+    stats_dir = tmp_path / "statistics"
+    report_data = json.loads((stats_dir / "report-data.json").read_text(encoding="utf-8"))
+
+    # 1. Non-compliant editorial must be blocked by render_risk.py
+    bad_editorial = {
+        "overview_summary": "本期通过 get_enterprise_risk 监测到0元风险（2条合并）。",
+        "industries": [],
+        "focus_enterprises": [],
+        "overall_judgment": "待补",
+    }
+    bad_path = tmp_path / "bad_editorial.json"
+    bad_path.write_text(json.dumps(bad_editorial, ensure_ascii=False), encoding="utf-8")
+    out_dir = tmp_path / "outputs"
+    bad_proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPTS / "render_risk.py"),
+            str(stats_dir),
+            "--out-dir",
+            str(out_dir),
+            "--editorial",
+            str(bad_path),
+            "--toc",
+            "off",
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert bad_proc.returncode == 2
+    assert '"status": "violations"' in bad_proc.stdout
+
+    # 2. Compliant editorial must render a valid DOCX passing cecemate-format checker
+    good_editorial = {
+        "overview_summary": "本期对徐汇区2家重点企业开展风险监测，合计发现司法风险2条、经营风险1条、经校准后的正面增资舆情2条，整体呈现头部AI企业涉诉与增资并存、生物医药企业运行平稳的分化特征。",
+        "industries": [
+            {
+                "industry": sec["industry"],
+                "industry_trend": f"本期{sec['industry']}领域政策支持持续加码，上海市经信委发布大模型创新举措，券商数据周报显示算力与应用调用量环比显著增长。",
+                "local_dynamics": f"本集合{sec['industry']}板块共纳入{sec['company_count']}家企业，其中{sec['active_count']}家本期存在涉诉或增资等经营变动，需结合具体案由与资金实力研判对区域产值的影响。",
+                "table_judgments": {
+                    row["name"]: f"{row['count_summary']}，建议持续跟踪案件执行与资金占用情况。"
+                    for row in sec["active_table"]
+                },
+            }
+            for sec in report_data["industries"]
+        ],
+        "focus_enterprises": [
+            {
+                "name": fc["name"],
+                "business_layout": f"{fc['name']}由商汤集团有限公司全资控股，对外布局多家数字科技子公司，核心业务聚焦人工智能软件及行业应用落地。",
+                "risk_analysis": {
+                    "event_restore": f"2026年11月{fc['name']}在徐汇区法院涉计算机软件开发合同纠纷（案号（2026）沪0104民初16710号，涉案金额120.5万元）并新增被执行记录350万元，同期受到市场监管行政处罚5万元。",
+                    "impact": f"{fc['name']}单笔涉案与处罚金额相对其注册资本占比有限，但被执行记录可能对商业信用与招投标资质评分形成短期扰动。",
+                    "transmission": f"若{fc['name']}后续未能及时履行生效执行标的，可能沿银行授信审批与政企项目招投标链条传导，在未来1至2个季度内影响新签订单放量节奏。",
+                    "action": f"建议对{fc['name']}按月跟踪执行结案进度与新增诉讼频次，在重要项目合作前复核其履约信用状态。",
+                },
+            }
+            for fc in report_data["focus_enterprises"]
+        ],
+        "signal_judgments": {
+            "重点关注": {
+                r["name"]: "信用与涉诉扰动偏负向，建议月度复核执行结案情况"
+                for r in report_data["signals"]["重点关注"]
+            },
+            "积极信号": {
+                r["name"]: "增资扩产体现股东信心，建议跟踪业务放量进度"
+                for r in report_data["signals"]["积极信号"]
+            },
+        },
+        "new_registered_summary": "本期徐汇区新注册企业资本结构以千万元级科技主体为主，整体增量活跃度稳健。",
+        "overall_judgment": "总体判断：本期监测企业整体风险可控，呈现局部司法执行与正面增资并行的结构特征。后续建议对重点关注企业按月复核案件结案与授信变化，对积极信号企业跟踪项目落地进度。",
+    }
+    # Ensure distinct risk analyses if >1 focus company
+    if len(good_editorial["focus_enterprises"]) > 1:
+        good_editorial["focus_enterprises"][1]["risk_analysis"] = {
+            "event_restore": "2026年11月上海星药生物科技有限公司完成增资工商变更并发布正面舆情，本期未监测到新增司法涉诉或经营异常事件。",
+            "impact": "资本实力增强有利于支撑研发管线推进与现金流安全垫，整体信用稳定性保持良好。",
+            "transmission": "充裕的资本金将正向传导至临床推进与上下游研发外包合作，预计未来两个季度研发交付节奏保持稳定。",
+            "action": "建议维持常规月度巡检，重点跟踪后续研发里程碑与融资落地情况。",
+        }
+        good_editorial["industries"][1]["local_dynamics"] = "本集合生物医药与医疗健康板块企业本期以资本金补充为主，未见司法涉诉或行政处罚记录，对区域产业基本盘形成稳定支撑。"
+
+    good_path = tmp_path / "good_editorial.json"
+    good_path.write_text(json.dumps(good_editorial, ensure_ascii=False), encoding="utf-8")
+    good_proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPTS / "render_risk.py"),
+            str(stats_dir),
+            "--out-dir",
+            str(out_dir),
+            "--editorial",
+            str(good_path),
+            "--receipt-dir",
+            str(tmp_path / "receipt"),
+            "--toc",
+            "off",
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert good_proc.returncode == 0, f"stderr={good_proc.stderr}\nstdout={good_proc.stdout}"
+    receipt = json.loads(good_proc.stdout)
+    assert receipt["status"] == "ready"
+    docx_files = [Path(p) for p in receipt["files"] if p.endswith(".docx")]
+    assert len(docx_files) == 1
+    assert docx_files[0].is_file()
+    assert zipfile.is_zipfile(docx_files[0])
+
+
+def test_web_news_extraction_auth_and_url_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("QWEN_ENHANCED_SEARCH_AUTHORIZATION", raising=False)
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "sk-test-token")
+    assert rcol._resolve_qwen_auth_header({"headers": {"Authorization": "$QWEN_ENHANCED_SEARCH_AUTHORIZATION"}}) == "Bearer sk-test-token"
+
+    fake = FakeUpstreams(enable_web=True)
+    params = rt.build_collection_params(
+        start_date="2026-11-01",
+        end_date="2026-11-30",
+        source_type="list",
+        companies=[{"name": "上海商汤智能科技有限公司", "credit_code": "91310000MA1FRBBH9Q"}],
+        region_codes=["310104"],
+        focus_limit=1,
+    )
+    receipt = rcol.run_collection(tmp_path, params, lambda: None, upstreams=fake)
+    assert receipt["web_search_used"] is True
+    ei = json.loads((tmp_path / "statistics" / "editorial-input.json").read_text(encoding="utf-8"))
+    assert ei["meta"]["web_search_used"] is True
+    web_news = ei["industries"][0]["web_news"]
+    assert web_news and "东方财富" in web_news[0]
+    assert "https://" not in web_news[0]
+    assert "查看PDF原文" not in web_news[0]
+
+    import risk_checks as rc
+
+    rd = json.loads((tmp_path / "statistics" / "report-data.json").read_text(encoding="utf-8"))
+    bad_web_ed = {
+        "overview_summary": "本期通过 search_pro 监测到2家企业总体运行平稳，整体风险可控。",
+        "industries": [
+            {
+                "industry": rd["industries"][0]["industry"],
+                "industry_trend": "当前行业整体呈现高质量发展态势，竞争格局持续演变，详见 https://example.com/news",
+                "local_dynamics": "本集合企业本期整体运行平稳，重点关注合规与现金流表现。",
+            }
+        ],
+        "focus_enterprises": [],
+        "overall_judgment": "本期整体风险可控，建议持续跟踪重点企业后续动态。",
+    }
+    violations = rc.check_editorial_compliance(bad_web_ed, rd)
+    rules = {v["rule"] for v in violations}
+    assert "no_tool_or_field_leak" in rules
+    assert "no_raw_url" in rules
+    assert "missing_industry_fact_anchor" in rules
+
+
+def test_fastmcp_gateway_tool_registration() -> None:
+    """Verify every tool registered by risk_gateway.py produces a valid FastMCP JSON schema."""
+    from mcp.server.fastmcp import FastMCP
+
+    server = FastMCP("risk")
+    for fn in (
+        rcol.resolve_scope,
+        rt.submit_collection,
+        rt.status_collection,
+        rt.cancel_collection,
+    ):
+        server.tool()(fn)
+    tools = server._tool_manager.list_tools()
+    assert {t.name for t in tools} == {
+        "resolve_scope",
+        "submit_collection",
+        "status_collection",
+        "cancel_collection",
+    }
+
+
+def test_list_company_name_and_recent_financing_no_unwanted_new_reg(tmp_path: Path) -> None:
+    assert rb.clean_company_name(["宁波元芯光电子科技有限公司"]) == "宁波元芯光电子科技有限公司"
+    assert rb.clean_company_name("['宁波元芯光电子科技有限公司']") == "宁波元芯光电子科技有限公司"
+
+    class FinancingFake(FakeUpstreams):
+        def call(self, tool_key: str, arguments: dict):
+            if tool_key == "pevc_search_financing_companies":
+                return {
+                    "状态码": "查询成功",
+                    "数据": {
+                        "列表": [
+                            {"融资方": ["宁波元芯光电子科技有限公司"], "统一社会信用代码": ""},
+                        ]
+                    },
+                }
+            return super().call(tool_key, arguments)
+
+    fake = FinancingFake()
+    params = rt.build_collection_params(
+        start_date="2026-12-02",
+        end_date="2026-12-09",
+        source_type="recent_financing",
+        regions=["浙江省"],
+        region_codes=["330000"],
+        focus_limit=5,
+    )
+    rcol.run_collection(tmp_path, params, lambda: None, upstreams=fake)
+    rd = json.loads((tmp_path / "statistics" / "report-data.json").read_text(encoding="utf-8"))
+    assert rd["all_companies"][0]["name"] == "宁波元芯光电子科技有限公司"
+    assert rd["new_registered"] is None
+
+
+
