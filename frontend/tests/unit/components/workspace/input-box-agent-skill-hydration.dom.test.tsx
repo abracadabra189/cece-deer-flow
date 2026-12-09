@@ -4,7 +4,10 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 
 import { PromptInputProvider } from "@/components/ai-elements/prompt-input";
 import { InputBox } from "@/components/workspace/input-box";
-import { referenceToken } from "@/components/workspace/mentions/inline-references";
+import {
+  readReferenceEditor,
+  referenceToken,
+} from "@/components/workspace/mentions/inline-references";
 import { ThreadContext } from "@/components/workspace/messages/context";
 import { AuthProvider } from "@/core/auth/AuthProvider";
 import { DEFAULT_LOCALE } from "@/core/i18n";
@@ -164,7 +167,9 @@ describe("InputBox agent skill draft hydration", () => {
     await waitFor(() => {
       expect(screen.getByTestId("inline-skill-reference")).toBeTruthy();
     });
-    expect(screen.getByRole("textbox").textContent).toBe("✦research topic");
+    expect(readReferenceEditor(screen.getByRole("textbox"))).toBe(
+      `${referenceToken("skill", "research", "research")} topic`,
+    );
   });
 
   it("preserves inherit semantics when an agent fetch fails", async () => {

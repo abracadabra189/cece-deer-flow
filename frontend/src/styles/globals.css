@@ -1844,6 +1844,13 @@ body:has(.cecemate-theme) {
   background: var(--color-gray-grey-300, #edf2f8);
   border-radius: 16px;
 }
+.cece-ui .cecemate-reference-caret-boundary {
+  display: inline-block;
+  width: 3px;
+  height: 20px;
+  cursor: text;
+  vertical-align: middle;
+}
 .cece-ui .cecemate-reference-chip-label {
   min-width: 0;
   overflow: hidden;
