@@ -6,7 +6,7 @@ catalog_category: business_scenario
 icon_path: /images/skills/region-industry-monitor.svg
 example_queries:
   - 帮我生成一份广东省智能网联汽车产业发展监测报告，看看产业链关键环节的布局情况
-  - 上海市集成电路产业，出一份产业发展监测报告，和全国主要城市对标，看在全国的位置
+  - 上海市集成电路产业，出一份产业发展监测报告，对标全国主要城市看下差异
   - 请生成一份北京市大兴区生物医药产业的发展监测报告，重点关注产业政策与企业动向
 reference_cases: []
 starter_prompt: 生成一份[区域]的[产业]产业发展监测报告，重点关注产业政策、优质主体、重点环节与区域对标，输出 HTML 报告

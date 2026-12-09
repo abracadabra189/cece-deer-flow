@@ -13,9 +13,9 @@ body{
 .report{width:900px;margin:0 auto;background:#fff;overflow:hidden;box-shadow:0 18px 60px rgba(15,42,86,.16)}
 
 /* ---------------- hero ---------------- */
-.hero{position:relative;height:503px;overflow:hidden;color:#fff;background:#fff}
+.hero{position:relative;padding-bottom:17px;overflow:hidden;color:#fff;background:#fff}
 .hero-bg{
-  position:absolute;left:0;right:0;top:0;bottom:23px;overflow:hidden;
+  position:absolute;inset:0;overflow:hidden;
   background-image:
     linear-gradient(180deg, rgba(255,255,255,0) 67.946%, rgb(255,255,255) 100%),
     url("data:image/svg+xml;utf8,<svg viewBox='0 0 900 480' xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none'><rect x='0' y='0' height='100%' width='100%' fill='url(%23grad)' opacity='1'/><defs><radialGradient id='grad' gradientUnits='userSpaceOnUse' cx='0' cy='0' r='10' gradientTransform='matrix(-0.0000048233 44.8 -74.285 -0.0000079977 450 32)'><stop stop-color='rgba(13,30,75,1)' offset='0.16346'/><stop stop-color='rgba(11,46,106,1)' offset='0.24469'/><stop stop-color='rgba(9,62,136,1)' offset='0.32591'/><stop stop-color='rgba(6,94,198,1)' offset='0.48836'/><stop stop-color='rgba(30,114,212,1)' offset='0.55564'/><stop stop-color='rgba(53,133,227,1)' offset='0.62293'/><stop stop-color='rgba(77,153,241,1)' offset='0.69021'/><stop stop-color='rgba(101,173,255,1)' offset='0.75749'/><stop stop-color='rgba(152,204,255,1)' offset='0.87875'/><stop stop-color='rgba(203,236,255,1)' offset='1'/></radialGradient></defs></svg>");
@@ -407,7 +407,7 @@ h2.sec-title{
 .co-head{height:auto;min-height:32px;flex-wrap:wrap}
 .footer-brand{position:absolute;left:50px;bottom:24px;width:auto;height:24px}
 @media screen and (max-width:700px){
-  .hero{height:auto;min-height:503px;padding-bottom:16px}
+  .hero{padding-bottom:11px}
   .hero-dots{left:50%;transform:translateX(-50%)}
   .hero-top{padding-inline:16px}
   .hero-center{margin-top:48px}

@@ -7,110 +7,55 @@ reference_cases:
     artifact_name: 徐汇区重点行业企业动态监测分析月报.docx
 starter_prompt: 对[企业名单/筛选条件]中的企业生成风险监控报告，监控周期为[最近一个月]，重点关注：①风险与舆情事件；②股东与业务布局变化；③重点企业深度研判；输出 word 报告。
 starter_references: []
-display_description: 对单或多家企业生成指定时间段风险监控报告，支持word、html等多类交付产物。
+display_description: 对单家或多家企业提交后台风险监测采集任务，交付 CeCeMate 品牌 Word 风险监控报告。
 example_queries:
   - "帮我给整理一份上海市类脑智能产业的企业清单，并对这些企业做一份月度风险监控报告"
   - "帮我做一份本月江苏省生物制造产业新成立企业的风险监控报告"
   - "浙江省过去一周哪些企业有新的融资动向？帮我对这些企业生成一份风险监控周报"
 icon_path: /images/skills/enterprise-risk-report.svg
 display_name: 企业风险监测报告
-description: 当用户要求对单家或多家企业生成风险监控报告/月报等交付型文档时，优先使用本技能（适用于各类企业风险监控报告场景，优先于临时生成的 autoskill）。仅覆盖"生成报告"这一场景；查询、问答、筛选企业等意图不属于本技能。
+description: 当用户要求对单家或多家企业生成风险监控报告、风险月报/周报等交付型 Word/PDF 文档时优先使用本技能。仅覆盖"生成报告"这一交付场景；单纯查企业、问情况或筛选罗列名单走常规问答。
 ---
 
 # 企业风险监控报告
 
-对单家或多家企业生成风险监控报告。本技能负责业务逻辑与报告生成；数据通过取数工具获取（见 `references/取数规则.md`），不直连外部 API，不接触密钥。
+面向单家或多家企业的周期性风险监控报告。全部取数、去重、情感纠偏、重点企业打分与事实包生成由后台持久化任务自动完成，最终通过 `cecemate-format` 渲染交付品牌 Word（`.docx`，用户明确要求时可同时附带 `.pdf`）。**禁止绕过 `risk_*` 工具直接调用底层企业/舆情 MCP。**
 
-> 旧版 hydc 命令映射见 `references/hydc命令映射_旧版.md`，仅作历史参考，当前以 `references/取数规则.md` 为准。
+## 第一轮：确认口径并提交后台采集任务
 
-## 适用边界（正向界定）
+能默认则默认，不打断用户：
+- **企业集合来源**（4 选 1，仅当完全未提供名单和筛选条件时提示一次）：
+  - `source_type="list"`：用户直接给企业名单或明确附带上传文件（`uploaded_file`，支持 `.xlsx`/`.csv`/`.txt`；未附带时严禁探测 `/mnt/user-data/uploads`）；
+  - `source_type="filter"`：按区域 + 产业圈选；
+  - `source_type="new_registered"`：按区域（+ 可选产业）+ 周期圈选新注册企业；
+  - `source_type="recent_financing"`：按区域（+ 可选产业）+ 周期圈选近期融资企业。
+- **监控周期**：用户未指定时省略 `start_date`/`end_date`（后台自动按当月 1 日至今，月初前 5 日则按上一完整自然月）；用户指定周报/月报/区间时传具体 ISO 日期。
+- **规模口径**：`mode="auto"`（默认）：`≤200` 家逐家轻量扫描 + 重点深化；`>200` 家自动切换整体画像 + 头部 50 家扫描 + 引导收敛或点名深化。
 
-**本技能只做一件事**：对单家或多家企业生成风险监控报告（交付型文档）。
+执行步骤：
+1. **先调 `risk_resolve_scope`**：将口语地名/产业名归一为标准名称后调用 `risk_resolve_scope`（传入 `companies` / `uploaded_file` / `region` / `regions` / `industry`）。
+   - `status == "resolved"`：直接带返回的 `resolved_companies`、`resolved_regions`、`resolved_region_codes`、`resolved_industry` 提交；
+   - `status == "needs_confirmation"`：用 `ask_clarification` 展示中文候选项供用户点选，**不要要求用户输入编码或信用代码**；
+   - `status == "not_found"`：换更标准或上位词重试（最多 2 次）；仍无命中则温和说明并请用户调整。
+2. **调一次 `risk_submit_collection`**：传入已确认参数（若用户点名深度分析某几家，传 `focus_companies`；默认重点深化 5 家，上限 10 家；用户明确要 PDF 时传 `output_format="docx_pdf"`）。
+3. **立即结束本轮**：向用户简短告知任务已受理、监测范围与周期，等待后台完成后自动唤醒同一会话（不轮询进度、不重复提交）。
 
-- 触发信号：用户要求"生成/出/做一份企业风险监控报告、风险报告、监控月报"等交付型文档
-- 除此之外的意图（查企业、问情况、产业问答、筛选罗列企业）均**不属于**本技能，走常规问答
+## 第二轮：唤醒后固定 4 步成稿交付
 
-## 交互原则：能默认就默认，不打断用户
+收到 `enterprise-risk-collection` 完成回执后，从 `workspace_directory` 定位材料目录（记为 `<材料目录>`）：
 
-| 参数 | 默认 | 说明 |
-|---|---|---|
-| 企业集合 | 前文/附件已有名单或筛选规则→直接用 | **仅当完全没有时**提示一次：请提供名单或筛选条件 |
-| 监控周期 | 当月（月度口径） | 不打断；用户指定周期则用其指定；默认时提示"当前按月度口径，需要其他周期可更新" |
-| 输出形式 | word（docx） | 默认交付 word，html 次之，md 仅作中间产物不交付 |
-| 企业规模 | ≤200 家逐家分析；>200 家默认整体画像+聚合统计 | 见下"规模引导" |
+1. **并行只读 2 个文件**：用并行 `read_file` 读取 `<材料目录>/statistics/editorial-input.json`（≤16KB 紧凑事实包）和 `<材料目录>/statistics/editorial.template.json`。**严禁**读取 `SKILL.md`、`scripts/`、`references/` 或 `report-data.json`，也**严禁**用 `bash` 探测目录或自写统计脚本。
+2. **编写增量 `editorial.json`**：在材料目录之外写出 `/mnt/user-data/workspace/editorial.json`（严格保持模板键名）。所有统计数字、动态事实表、股东结构表与附录名录均由程序确定性渲染，你只需撰写高价值研判：
+   - `overview_summary` / `overall_judgment`：总体判断式结论（附关键数据，说明核心风险特征与后续分优先级监测建议）；
+   - `industries[i]`：`industry_trend`（【行业动态】，融合事实包中的 `policies`、`reports` 与 `web_news`，写清驱动因素及**至少 1 个当期具体数据或具名大事件**，机构/媒体名自然入句）、`local_dynamics`（【区内动态】，落到本集合实际企业动态，各行业结论互不雷同）、`table_judgments`（分类计数 + 经营含义，专利不计入涉诉）；
+   - `focus_enterprises[i]`：`business_layout`（对外投资/实控/主营点评）与 `risk_analysis`（**强制四步齐全且各企业互不雷同**：`event_restore` 事件还原禁用“上述事件”指代 / `impact` 影响判断 / `transmission` 传导路径 / `action` 处置建议）；工商/司法计数一律以内网事实为准，`web_highlights` 仅作公开背景佐证；
+   - `signal_judgments`：为重点关注与积极信号企业补写影响方向与具体建议动作；
+   - 全文禁止内部工具/接口/字段名、产业编码、裸 URL 链接、`（N条合并）`/`（来源：xxx）`/`待补`/`详见工商登记`、`0元`、空括号与 Markdown 标题标记。
+3. **执行固定渲染与门禁命令**（将 `<材料目录>` 与 `<任务标识>` 替换为本次回执值；若需同时出 PDF 追加 `--formats docx,pdf`）：
 
-**企业集合理解有歧义时**才复诵确认一次，否则直接执行。
-
-## 企业集合的来源
-
-本技能自"拿到企业集合"开始。集合来源开放：
-- 用户提供的名单（附件/前文）
-- 上游工具按筛选条件（区域/产业/被投资/融资过等）筛定的企业集
-
-本技能**不负责企业筛选**；筛选由上游工具完成。
-
-## 规模引导（>200 家时）
-
-默认给"整体画像+聚合统计"，并提示用户：
-> "当前范围较大（N 家）。已为您生成整体画像；可缩小范围（按行业/区域收敛），或点名重点关注的企业做深度分析。"
-
-用户点名深度分析的企业，再做逐家取数与深化。
-
-## 工作流程
-
-```
-1. 定集合    企业名单（用户提供）或上游工具筛定的企业集
-2. 集合画像  统计集合的注册地分布、行业分布，反推报告的区域与行业组织维度
-             （用户给了区域/行业入参则用入参；没给则从企业数据反推；
-              跨区域集合按主导区域落地、其他区域单列）
-3. 取数      按 references/取数规则.md 逐步取数
-4. 组装素材  企业→行业分组→事件/股东/舆情汇总
-5. 识别重点  按企业风险条数/风险等级/舆情热度自动识别重点企业（用户点名时优先）
-6. 分析生成  按 references/生成规则.md 的框架写报告（MD）
-7. 转换      MD → docx（新华社公文格式，见 references/格式规范.md）；用户指定 html 时 MD → html
-8. 格式自检  检查页眉/字体/表格/编号是否符合格式规范，不符合则修正
-9. 交付自检  按 references/自检清单.md 通读核对，通过才交付
+```bash
+python3 /mnt/skills/public/cecemate-enterprise-risk-report/scripts/render_risk.py <材料目录>/statistics --out-dir /mnt/user-data/outputs --editorial /mnt/user-data/workspace/editorial.json --receipt-dir /mnt/user-data/workspace/render-<任务标识>
 ```
 
-**报告维度跟着集合走**：行业分析按企业实际所属行业分节（不预设固定行业分类）；"对我区影响"按企业注册地主导区域落地。
-
-## 取数
-
-数据通过取数工具获取，步骤→数据→口径的映射见 `references/取数规则.md`。该映射为业务口径（要取什么数），具体用哪个工具由 CeCe 根据当前可用工具自行判断。按需取数、取够即停。
-
-## 报告结构（默认）
-
-概述（监测说明+总体监测情况）→ 行业分析（每行业：行业动态+区内动态+重点企业动态表）→ 重点企业深化（每家四段式）→ 信号提示（重点关注/积极/平稳）→ 新注册企业追踪 → 总体研判 → 附录1监测名录 / 附录2新注册名录。
-
-写作规则、禁忌清单、分析框架见 `references/生成规则.md`。
-
-## 断点续跑与中间数据落盘
-
-**每一步取数的结果必须存储为中间文件**，不直接把原始数据扔给模型。原因：
-- 避免模型上下文爆炸；
-- 支持断点续跑；
-- 便于回溯和审计。
-
-落盘规则：
-- 取数层：企业分片取数，结果存 `processed/events_分片N.json`，进度记 `progress.json`
-- 生成层：分章写 MD，存 `draft/章节N.md`
-- 重跑时跳过已完成分片与章节
-
-文件命名规范：
-- 企业识别结果：`processed/enterprise_{name}.json`
-- 风险事件：`processed/risk_events_{name}.json`
-- 舆情数据：`processed/opinion_{name}.json`
-- 股东数据：`processed/shareholders_{name}.json`
-- 新注册企业：`processed/new_companies_{region}_{period}.json`
-
-## 错误处理
-
-- 取数全部失败：报原因并中止
-- 部分失败：照常生成，交付时注明缺失的具体企业名单与环节，询问是否重试补缺
-- 工具不熟：先查工具列表（tools/list）或文档，不臆造命令与字段
-
-## 分析边界
-
-- 事实与推断分开，标注数据口径与时间范围
-- 缺数据就明说，不用推测填充
-- 空结果/报错视为数据限制，不等于"无此企业/无此事"
+   若返回 `"status": "violations"`，直接按报错中的 `field` 路径定向修改 `editorial.json` 后重跑，禁止运行 `grep` 或自写检查脚本。
+4. **立即交付**：收到 `"status": "ready"` 后，立即调用 `present_files(filepaths=receipt["files"])` 交付生成的 `.docx`（及配套 `.pdf`/`.xlsx`，如有），随后用 3–5 行中文汇报本期监测企业数、重点关注企业数、司法/经营风险与舆情条数、数据缺口，以及（若为 `overview` 模式）引导用户按行业/区域收敛或点名深度分析。

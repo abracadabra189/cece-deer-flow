@@ -697,10 +697,10 @@ def run_collection(
                 "region_codes": [rc],
                 "industry_codes": [ic],
                 "industry_type": it,
-                "sort_by": "匹配度",
-                "sort_order": "降序",
+                "sort_by": "INDUSTRY_RELEVANCE_1",
+                "sort_order": "DESC",
                 "page": 1,
-                "page_size": 20,
+                "page_size": 50,
             },
             "companies",
         )
@@ -998,9 +998,9 @@ def run_collection(
 
     opinions: list[dict[str, Any]] = []
     if companies and params.get("mode", "full") != "quick":
-        targets = _pick_opinion_companies(companies, limit=8)
+        targets = _pick_opinion_companies(companies, limit=15)
         raw_ops: list[dict[str, Any]] = []
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        with ThreadPoolExecutor(max_workers=4) as pool:
             fmap = {
                 pool.submit(
                     runner.call,

@@ -495,9 +495,10 @@ def test_full_collection_render_and_compliance_gate(tmp_path):
     assert "行业洞察新华产业链" in html_text
     # Mod 8: 占比 instead of 产业密度
     assert "产业密度" not in html_text
-    # Mod 11: find_companies sorted by industry relevance (匹配度)
+    # Mod 11: find_companies sorted by industry relevance (INDUSTRY_RELEVANCE_1 / DESC)
     comp_calls = [args for alias, args in disp.calls if alias == "find_companies"]
-    assert comp_calls and comp_calls[0]["sort_by"] == "匹配度"
+    assert comp_calls and comp_calls[0]["sort_by"] == "INDUSTRY_RELEVANCE_1"
+    assert comp_calls[0]["sort_order"] == "DESC"
     # Mod 16: get_industry_investors uses Tool 2-12-v2 schema (singular industry_code, national scope)
     inv_calls = [args for alias, args in disp.calls if alias == "get_industry_investors"]
     assert inv_calls and inv_calls[0]["industry_code"] == "XHICC005006"
