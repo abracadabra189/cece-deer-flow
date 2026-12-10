@@ -3,11 +3,11 @@ name: cecemate-industry-insight
 display_name: 区域产业洞察报告
 display_description: 对指定区域与产业生成产业洞察报告，覆盖产业政策、优质主体、重点环节与区域对标，统一输出 CeCeMate 规范的 MD、DOCX、HTML、PDF 四类制品。
 catalog_category: business_scenario
-icon_path: /images/skills/region-industry-monitor.svg
+icon_path: /images/skills/industry-insight.svg
 example_queries:
-  - 帮我生成一份广东省智能网联汽车产业洞察报告，输出 Word 和 PDF
-  - 上海市集成电路产业，出一份产业洞察报告，和全国主要城市对标，要 Markdown 和网页版
-  - 请生成一份北京市大兴区生物医药产业洞察报告，重点关注产业政策与企业动向
+  - 帮我写一份苏州市集成电路产业洞察报告，梳理产业链重点环节和代表企业，输出 HTML。
+  - 分析深圳市人工智能产业的发展情况，与北京市、杭州市对标，比较企业规模、创新产出和融资活跃度。
+  - 请整理成都市生物医药产业发展监测报告，重点关注近两年的产业政策和重点企业最新动向，交付 Word。
 reference_cases:
   - title: 上海市绿色能源产业洞察报告
     preview_image_path: /images/skills/industry-insight-case.png
