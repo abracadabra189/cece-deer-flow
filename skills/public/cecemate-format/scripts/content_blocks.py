@@ -173,7 +173,6 @@ def _table(block: dict) -> str:
             cells.append(f'<td class="{align}">{_inline(value)}</td>')
         parts.append("<tr>" + "".join(cells) + "</tr>")
     parts.append("</tbody></table></div>")
-    parts.append('<p class="table-scroll-hint">左右滑动查看完整表格</p>')
     if source:
         parts.append(f'<p class="table-source">{_inline(source)}</p>')
     return "\n".join(parts)

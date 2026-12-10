@@ -45,6 +45,7 @@ from insight_text import (
     fmt_pct,
     fmt_score_grade,
     fmt_tags,
+    scrub_internal_names,
     to_float,
 )
 
@@ -91,6 +92,11 @@ class ContentBuilder:
         self.figure_count = 0
 
     # ------------------------------------------------------------ 基础块
+    @staticmethod
+    def _text(value: Any) -> str:
+        """正文统一清洗：去行内标记，并把内部标识替换为中性中文说法。"""
+        return scrub_internal_names(clean_inline(value))
+
     def heading(
         self,
         level: int,
@@ -99,6 +105,7 @@ class ContentBuilder:
         region: str | None = None,
         numbered: bool | None = None,
     ) -> None:
+        text = self._text(text)
         if not text:
             return
         block: dict[str, Any] = {"type": "heading", "level": level, "text": text}
@@ -111,7 +118,7 @@ class ContentBuilder:
         self.blocks.append(block)
 
     def paragraph(self, text: Any, *, enhanced: bool = False) -> None:
-        value = clean_inline(text)
+        value = self._text(text)
         if value:
             block: dict[str, Any] = {"type": "paragraph", "text": value}
             if enhanced:
@@ -119,7 +126,7 @@ class ContentBuilder:
             self.blocks.append(block)
 
     def callout(self, text: Any, *, tone: str = "info", enhanced: bool = False) -> None:
-        value = clean_inline(text)
+        value = self._text(text)
         if value:
             block: dict[str, Any] = {"type": "callout", "tone": tone, "text": value}
             if enhanced:
@@ -127,7 +134,8 @@ class ContentBuilder:
             self.blocks.append(block)
 
     def bullets(self, items: Iterable[Any], *, enhanced: bool = False) -> None:
-        cleaned = [clean_inline(item) for item in items if clean_inline(item)]
+        cleaned = [self._text(item) for item in items]
+        cleaned = [item for item in cleaned if item]
         if cleaned:
             block: dict[str, Any] = {"type": "list", "ordered": False, "items": cleaned}
             if enhanced:
@@ -149,10 +157,10 @@ class ContentBuilder:
         self.table_count += 1
         block: dict[str, Any] = {
             "type": "table",
-            "caption": f"表 {self.table_count}　{title}",
-            "source": source,
+            "caption": f"表 {self.table_count}　{self._text(title)}",
+            "source": self._text(source),
             "columns": _columns(columns),
-            "rows": [[str(cell) for cell in row] for row in rows],
+            "rows": [[scrub_internal_names(str(cell)) for cell in row] for row in rows],
         }
         if exempt:
             # 平台等级定义表为说明性内容，按监测技能的既有规则不参与禁用词与数字回溯扫描。
@@ -172,14 +180,22 @@ class ContentBuilder:
             {
                 "type": "figure",
                 "src": entry["src"],
-                "caption": f"图 {self.figure_count}　{title}",
-                "source": source,
+                "caption": f"图 {self.figure_count}　{self._text(title)}",
+                "source": self._text(source),
             }
         )
 
     def data_note(self, **fields: Any) -> None:
-        block = {"type": "data_note"}
-        block.update({key: value for key, value in fields.items() if value})
+        block: dict[str, Any] = {"type": "data_note"}
+        for key, value in fields.items():
+            if not value:
+                continue
+            if isinstance(value, str):
+                block[key] = scrub_internal_names(value)
+            elif isinstance(value, (list, tuple)):
+                block[key] = [scrub_internal_names(str(item)) for item in value]
+            else:
+                block[key] = value
         self.blocks.append(block)
 
     def drop(self, section: str, reason: str) -> None:
@@ -786,7 +802,9 @@ def build_content(
         limitations=limitations,
     )
 
-    report_title = title or f"{materials.region_name}{materials.industry_name}产业发展监测报告"
+    report_title = scrub_internal_names(
+        title or f"{materials.region_name}{materials.industry_name}产业洞察报告"
+    )
     as_of = materials.as_of or date.today().isoformat()
     try:
         parsed = date.fromisoformat(as_of)

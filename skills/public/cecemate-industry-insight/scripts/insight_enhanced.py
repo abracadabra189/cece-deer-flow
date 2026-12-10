@@ -513,7 +513,7 @@ def emit_concept_and_scope(builder: Any, materials: Any, analysis: Analysis) -> 
     positioning = framework.get("positioning") or {}
     if positioning:
         builder.paragraph(
-            f"产业定位（报告框架口径）：按 `industry-insight-report` 的重点分析方向框架，"
+            f"产业定位（报告框架口径）：按本报告的重点分析方向框架，"
             f"{materials.industry_name}归入「{framework.get('category_name') or DASH}」类别，"
             f"定位为{positioning.get('tier') or DASH}，依据为{positioning.get('basis') or DASH}；"
             f"{positioning.get('value') or ''}"
@@ -1270,7 +1270,7 @@ def emit_appendix(builder: Any, materials: Any, analysis: Analysis) -> None:
         ]
         builder.table(
             f"{materials.industry_name}产业重点分析方向（报告框架）",
-            f"数据来源：industry-insight-report 重点分析方向框架（版本 {framework.get('updated') or DASH}），"
+            f"数据来源：报告重点分析方向框架（版本 {framework.get('updated') or DASH}），"
             "为报告分析框架，非官方产业分类",
             (
                 ("序号", "right", 1.1),

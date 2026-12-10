@@ -1,10 +1,11 @@
-"""交付前校验：监测自检 + 内容结构 + 合规词 + 数字回溯。
+"""交付前校验：监测自检 + 内容结构 + 合规词 + 内部标识 + 数字回溯。
 
 阻断项（任一命中即不通过）：
 - 监测 `region_checks` 的 error 级异常，或与采集期缺项清单不一致；
 - content.json 结构不符合 CeCeMate 内容规范（图/表编号、必填字段、图形安全）；
 - 章节缺失、顺序错误、被删除小节仍出现、章节缺少来源；
 - 正文（段落/提示/清单/图表标题与来源）命中禁用词；
+- 制品可见文本（含数据说明）出现技能名、工具英文名或服务代号；
 - 正文或表格中的数字无法回溯到采集材料或派生值。
 
 数据说明（`data_note`）与平台等级定义表（`_compliance_exempt`）不参与禁用词与
@@ -27,6 +28,7 @@ from insight_text import (
     PLATFORM_MODEL_CONSTANTS,
     STRUCTURAL_CONSTANTS,
     find_forbidden,
+    find_internal_names,
     to_float,
 )
 
@@ -444,6 +446,58 @@ def check_compliance(content: dict[str, Any]) -> tuple[list[dict[str, Any]], lis
     return failures, warnings
 
 
+# ------------------------------------------------------------------ 内部标识
+def _visible_texts(blocks: Sequence[dict[str, Any]]) -> Iterable[tuple[str, str]]:
+    """全部会出现在制品里的文本，含数据说明与增强分析块。"""
+    for index, block in enumerate(blocks):
+        kind = block.get("type")
+        where = f"blocks[{index}]({kind})"
+        if kind in ("paragraph", "callout", "heading"):
+            yield where, str(block.get("text") or "")
+        elif kind == "list":
+            for item in block.get("items") or []:
+                yield where, str(item)
+        elif kind in ("table", "figure"):
+            yield where, str(block.get("caption") or "")
+            yield where, str(block.get("source") or "")
+            for row in block.get("rows") or []:
+                for cell in row:
+                    yield where, str(cell)
+        elif kind == "data_note":
+            for key, value in block.items():
+                if key == "type":
+                    continue
+                for text in _iter_strings(value):
+                    yield where, text
+
+
+def check_internal_names(content: dict[str, Any]) -> list[dict[str, Any]]:
+    """报告正文、表格、图注与数据说明都不得出现技能名与工具英文名。"""
+    failures: list[dict[str, Any]] = []
+    meta = content.get("meta") or {}
+    for key in ("title", "subtitle", "header_title", "scope", "author"):
+        value = meta.get(key)
+        if isinstance(value, str):
+            for token in find_internal_names(value):
+                failures.append(
+                    {
+                        "level": "compliance",
+                        "rule": "internal_name_leak",
+                        "detail": f"meta.{key} 出现内部名称「{token}」",
+                    }
+                )
+    for where, text in _visible_texts(content.get("blocks") or []):
+        for token in find_internal_names(text):
+            failures.append(
+                {
+                    "level": "compliance",
+                    "rule": "internal_name_leak",
+                    "detail": f"{where} 出现内部名称「{token}」",
+                }
+            )
+    return failures
+
+
 # ------------------------------------------------------------------ 数字回溯
 def _scalar_numbers(value: Any) -> set[float]:
     """标量或字符串里的数字（含四舍五入变体，覆盖展示格式差异）。"""
@@ -655,12 +709,18 @@ def validate(
     schema_failures = check_schema(content, content_dir)
     structure_failures = check_structure(content, data)
     compliance_failures, compliance_warnings = check_compliance(content)
+    internal_name_failures = check_internal_names(content)
     allowed = build_allowed_numbers(data, derived)
     # 序号列已按列名排除扫描，因此不再额外豁免小整数，保持回溯严格。
     number_failures = check_numbers(content, allowed, max_seq=0)
 
     failures = (
-        region["failures"] + schema_failures + structure_failures + compliance_failures + number_failures
+        region["failures"]
+        + schema_failures
+        + structure_failures
+        + compliance_failures
+        + internal_name_failures
+        + number_failures
     )
     warnings = compliance_warnings
     blocks = content.get("blocks") or []
@@ -673,6 +733,7 @@ def validate(
             "schema": len(schema_failures),
             "structure": len(structure_failures),
             "compliance": len(compliance_failures),
+            "internal_names": len(internal_name_failures),
             "number_trace": len(number_failures),
         },
         "content": {
