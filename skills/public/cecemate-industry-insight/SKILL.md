@@ -1,6 +1,6 @@
 ---
 name: cecemate-industry-insight
-display_name: 区域产业洞察报告（CeCeMate 交付）
+display_name: 区域产业洞察报告
 display_description: 对指定区域与产业生成产业洞察报告，覆盖产业政策、优质主体、重点环节与区域对标，统一输出 CeCeMate 规范的 MD、DOCX、HTML、PDF 四类制品。
 catalog_category: business_scenario
 icon_path: /images/skills/region-industry-monitor.svg
@@ -18,11 +18,9 @@ version: 1.3.0
 # 区域产业洞察报告（CeCeMate 交付）
 
 本技能把制品生成与图表、口径、词典、校验常量**完整移植到技能内部**（`vendor/`），
-使用本技能时不再依赖 `cecemate-format` 与 `industry-insight-report`；采集、分章材料、
-自检与禁用词仍复用 `cecemate-region-industry-monitor`（唯一外部依赖）。内部渲染器
+。内部渲染器
 仍是 content.json → MD/HTML/DOCX/PDF 的唯一实现，**不维护第二套渲染路径**。
 分析内容口径以
-`docs/地区产业洞察报告-补充分析建议261130.xlsx` 为唯一需求来源，见
 [补充分析契约](references/补充分析契约.md)。
 
 ## 输入与输出
