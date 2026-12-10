@@ -189,7 +189,7 @@
     "enterprise": {
       "enabled": true,
       "type": "http",
-      "url": "http://172.20.28.224:18907/cece-mcp-servers/enterprise/stream",
+      "url": "http://172.20.28.224:28907/cece-mcp-servers/enterprise/stream",
       "tool_name_prefix": true,
       "session_init_timeout": 60,
       "description": "查询企业名单、工商、股权、财务、供应链、经营风险、资质和知识产权。针对具体企业展开调查；产业整体评估使用产业洞察服务，跨企业舆情聚合使用资讯服务。",
@@ -286,7 +286,7 @@
     "entity_resolve": {
       "enabled": true,
       "type": "http",
-      "url": "http://172.20.28.224:18906/cece-mcp-servers/NER/stream",
+      "url": "http://172.20.28.224:28906/cece-mcp-servers/NER/stream",
       "tool_name_prefix": true,
       "session_init_timeout": 60,
       "description": "把企业简称、产业名称、区域、人物、基金、园区和集团名称解析为查询所需的标准主体与标识；支持指标口径字典查询。先核对候选再使用标识。机构品牌识别暂未开放，固定无数据，不应反复重试。",
@@ -396,7 +396,7 @@
     "industry": {
       "enabled": true,
       "type": "http",
-      "url": "http://172.20.28.224:18908/cece-mcp-servers/industry/stream",
+      "url": "http://172.20.28.224:28908/cece-mcp-servers/industry/stream",
       "tool_name_prefix": true,
       "session_init_timeout": 60,
       "description": "按产业节点和区域查询产业评估与规模评分、企业画像、产业链、创新与知识产权、上市企业财务、产业融资，以及产业关联的研报、政策和基金。产业规模评分是相对评价，实际产值与市场规模需查权威统计来源。",
@@ -534,7 +534,7 @@
     "pevc": {
       "enabled": true,
       "type": "http",
-      "url": "http://172.20.28.224:18910/cece-mcp-servers/finance/stream",
+      "url": "http://172.20.28.224:28910/cece-mcp-servers/finance/stream",
       "tool_name_prefix": true,
       "session_init_timeout": 60,
       "description": "查询获投企业、基金档案、出资人、投资与退出事件及竞品融资。适合早期项目筛选和基金研究；具体企业融资明细也可由企业服务获取，产业融资总览使用产业服务。",
@@ -618,7 +618,7 @@
     "research": {
       "enabled": true,
       "type": "http",
-      "url": "http://172.20.28.224:18914/cece-mcp-servers/knowledge/stream",
+      "url": "http://172.20.28.224:28914/cece-mcp-servers/knowledge/stream",
       "tool_name_prefix": true,
       "session_init_timeout": 60,
       "description": "检索研报并查询摘要、PDF 链接和图表，筛选通用政策并查询政策正文与附件，检索舆情事件并按主体集合统计情绪和趋势。",
@@ -725,7 +725,7 @@
     "park": {
       "enabled": true,
       "type": "http",
-      "url": "http://172.20.28.224:18909/cece-mcp-servers/entity/stream",
+      "url": "http://172.20.28.224:28916/cece-mcp-servers/entity/stream",
       "tool_name_prefix": true,
       "session_init_timeout": 60,
       "description": "检索园区和开发区，查询园区详情、区域园区概览、园区企业画像与产业分布，以及科技人才和工商人物关系。",
