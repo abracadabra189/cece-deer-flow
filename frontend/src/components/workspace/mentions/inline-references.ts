@@ -343,6 +343,28 @@ export function focusReferenceAt(root: HTMLElement, offset: number) {
   selection?.addRange(range);
 }
 
+/** Treat each atomic reference chip as one keyboard navigation step. */
+export function moveReferenceCaretAcrossChip(
+  root: HTMLElement,
+  direction: "left" | "right",
+) {
+  const selection = window.getSelection();
+  if (!selection?.isCollapsed) return false;
+  const caret = referenceCaret(root);
+  if (caret === null) return false;
+  const references = inlineReferences(readReferenceEditor(root));
+  const reference =
+    direction === "right"
+      ? references.find((candidate) => candidate.start === caret)
+      : [...references].reverse().find((candidate) => candidate.end === caret);
+  if (!reference) return false;
+  focusReferenceAt(
+    root,
+    direction === "right" ? reference.end : reference.start,
+  );
+  return true;
+}
+
 function referenceFileIcon(label: string) {
   const extension = label.split(".").pop()?.toLowerCase();
   if (["doc", "docx"].includes(extension ?? "")) return "file-word.svg";
