@@ -539,9 +539,10 @@ def test_p0_renderer_and_template_fixes(tmp_path: Path) -> None:
     import risk_docx_renderer as rdr
 
     # 1. Cover title adaptive sizing
-    assert rdr._cover_title_size_pt("上海市风险监测报告") == 27.0
-    assert rdr._cover_title_size_pt("上海市类脑智能产业企业月度风险监控报告") == 24.0
-    assert rdr._cover_title_size_pt("江苏省生物制造产业新成立企业风险监测报告（2026年12月）") == 21.5
+    assert rdr._cover_title_size_pt("上海市风险监测报告") == 36.0
+    assert rdr._cover_title_size_pt("上海市类脑智能产业企业月度风险监控报告") == 30.0
+    assert rdr._cover_title_size_pt("江苏省生物制造产业新成立企业风险监测报告（2026年12月）") == 25.0
+    assert rdr._cover_title_size_pt("长三角地区人工智能与集成电路重点产业链企业风险监测分析报告（2026年12月）") == 22.0
 
     # 2. Risk step prefix stripping & summary condensation
     assert rr._strip_risk_step_prefix("①事件还原：2026年12月发生合同纠纷。", "事件还原") == "2026年12月发生合同纠纷。"
@@ -650,10 +651,16 @@ def test_p0_renderer_and_template_fixes(tmp_path: Path) -> None:
     assert "E0E6EB" in body_hdr_xml
     assert "header_logo.png" in body_hdr_xml
     assert 'w:start="1"' in doc.sections[3]._sectPr.xml
-    # Back cover section (sec 4) uses zero margins and inline full-page picture
+    # Cover date pill renders as bbox-measured inline PNG (or fallback table if no CJK font) without custGeom
+    cover_pill_xml = doc.paragraphs[1]._p.xml
+    assert "a:custGeom" not in cover_pill_xml
+    if rdr._find_cjk_bold_font_path() is not None:
+        assert "wp:inline" in cover_pill_xml
+    # Back cover section (sec 4) uses zero margins and full-bleed page-anchored picture
     assert doc.sections[4].top_margin.cm == 0.0
     assert doc.sections[4].left_margin.cm == 0.0
-    assert "wp:inline" in doc.paragraphs[-1]._p.xml
+    assert "wp:anchor" in doc.paragraphs[-1]._p.xml
+    assert 'behindDoc="1"' in doc.paragraphs[-1]._p.xml
     assert "back_cover.png" in doc.paragraphs[-1]._p.xml
 
 
