@@ -127,7 +127,11 @@ export function readReferenceEditor(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE)
     return (node.textContent ?? "").replaceAll(referenceCaretMarker, "");
   if (node instanceof HTMLElement) {
-    if (node.dataset.referenceCaretBoundary !== undefined) return "";
+    if (node.dataset.referenceCaretBoundary !== undefined) {
+      return Array.from(node.childNodes, readReferenceEditor)
+        .join("")
+        .replaceAll(referenceCaretMarker, "");
+    }
     if (node.dataset.reference) return node.dataset.reference;
     if (node.tagName === "BR") return "\n";
   }
@@ -231,15 +235,10 @@ export function referenceCaret(root: HTMLElement): number | null {
 function focusReferenceBoundary(root: HTMLElement, boundary: HTMLElement) {
   root.focus({ preventScroll: true });
   const range = document.createRange();
-  const before = boundary.dataset.referenceCaretBoundary === "before";
-  const marker = before ? boundary.previousSibling : boundary.nextSibling;
-  if (marker?.nodeType === Node.TEXT_NODE) {
-    range.setStart(marker, before ? (marker.textContent?.length ?? 0) : 0);
-  } else if (before) {
-    range.setStartBefore(boundary);
-  } else {
-    range.setStartAfter(boundary);
-  }
+  const marker = boundary.firstChild;
+  if (marker?.nodeType === Node.TEXT_NODE)
+    range.setStart(marker, marker.textContent?.length ?? 0);
+  else range.selectNodeContents(boundary);
   range.collapse(true);
   const selection = window.getSelection();
   selection?.removeAllRanges();
@@ -256,12 +255,29 @@ function createReferenceCaretBoundary(
   boundary.dataset.referenceCaretBoundary = side;
   boundary.dataset.referenceCaretOffset = String(offset);
   boundary.setAttribute("aria-hidden", "true");
+  boundary.textContent = referenceCaretMarker;
   boundary.addEventListener("mousedown", (event) => {
     if (event.button !== 0) return;
     event.preventDefault();
     focusReferenceBoundary(root, boundary);
   });
   return boundary;
+}
+
+function referenceCaretBoundaryOffsets(
+  text: string,
+  references: InlineReference[],
+) {
+  const offsets: number[] = [];
+  let previousEnd = 0;
+  for (const reference of references) {
+    if (reference.start === previousEnd) offsets.push(reference.start);
+    previousEnd = reference.end;
+  }
+  if (references.length > 0 && previousEnd === text.length) {
+    offsets.push(previousEnd);
+  }
+  return offsets;
 }
 
 /** Select the adjacent object so native deletion also retains browser undo. */
@@ -359,12 +375,19 @@ export function renderReferenceEditor(
     ]),
   );
   const previewKey = JSON.stringify([...previewUrls]);
+  const boundaryOffsets = referenceCaretBoundaryOffsets(text, references);
+  const renderedBoundaries = Array.from(
+    root.querySelectorAll<HTMLElement>(referenceCaretBoundarySelector),
+  );
   if (
     readReferenceEditor(root) === text &&
-    root.querySelectorAll(referenceCaretBoundarySelector).length ===
-      references.length * 2 &&
-    (root.textContent?.split(referenceCaretMarker).length ?? 1) - 1 ===
-      references.length * 2 &&
+    renderedBoundaries.length === boundaryOffsets.length &&
+    renderedBoundaries.every(
+      (boundary, index) =>
+        Number(boundary.dataset.referenceCaretOffset) ===
+          boundaryOffsets[index] &&
+        boundary.textContent === referenceCaretMarker,
+    ) &&
     root.dataset.referencePreviewKey === previewKey &&
     root.dataset.promptPlaceholderCount === String(placeholderCount)
   ) {
@@ -374,9 +397,11 @@ export function renderReferenceEditor(
   const fragment = document.createDocumentFragment();
   let end = 0;
   for (const ref of references) {
-    appendPromptText(fragment, text.slice(end, ref.start));
-    fragment.append(document.createTextNode(referenceCaretMarker));
-    fragment.append(createReferenceCaretBoundary(root, ref.start, "before"));
+    const precedingText = text.slice(end, ref.start);
+    appendPromptText(fragment, precedingText);
+    if (precedingText.length === 0) {
+      fragment.append(createReferenceCaretBoundary(root, ref.start, "before"));
+    }
     const token = document.createElement("span");
     token.contentEditable = "false";
     token.dataset.reference = text.slice(ref.start, ref.end);
@@ -503,11 +528,13 @@ export function renderReferenceEditor(
     }
     token.setAttribute("aria-label", `@${ref.label}`);
     fragment.append(token);
-    fragment.append(createReferenceCaretBoundary(root, ref.end, "after"));
-    fragment.append(document.createTextNode(referenceCaretMarker));
     end = ref.end;
   }
-  appendPromptText(fragment, text.slice(end));
+  const trailingText = text.slice(end);
+  appendPromptText(fragment, trailingText);
+  if (references.length > 0 && trailingText.length === 0) {
+    fragment.append(createReferenceCaretBoundary(root, end, "after"));
+  }
   root.replaceChildren(fragment);
   root.dataset.referencePreviewKey = previewKey;
   root.dataset.promptPlaceholderCount = String(placeholderCount);

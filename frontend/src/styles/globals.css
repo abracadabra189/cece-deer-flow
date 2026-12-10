@@ -1845,11 +1845,15 @@ body:has(.cecemate-theme) {
   border-radius: 16px;
 }
 .cece-ui .cecemate-reference-caret-boundary {
-  display: inline-block;
-  width: 3px;
-  height: 20px;
+  display: inline;
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  line-height: inherit;
   cursor: text;
-  vertical-align: middle;
+}
+.cece-ui .cecemate-reference-caret-boundary + .cecemate-reference-chip {
+  margin-left: 1px;
 }
 .cece-ui .cecemate-reference-chip-label {
   min-width: 0;
@@ -2996,8 +3000,7 @@ body:has(.cecemate-theme) {
 .cecemate-skills-tab-icon,
 .cecemate-skills-section-icon,
 .cecemate-skill-example-arrow,
-.cecemate-skill-dialog-close > span:first-child,
-.cecemate-skill-create-same > span:first-child {
+.cecemate-skill-dialog-close > span:first-child {
   display: inline-block;
   flex: 0 0 auto;
   background-color: currentColor;
@@ -3312,26 +3315,6 @@ body:has(.cecemate-skill-dialog) [data-slot="dialog-overlay"] {
   height: auto;
   object-fit: contain;
 }
-.cecemate-skill-create-same {
-  display: flex;
-  width: 100%;
-  min-height: 48px;
-  color: #fff;
-  font-size: 18px;
-  font-weight: 500;
-  line-height: 26px;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  background: linear-gradient(99deg, #149dff 9.31%, #44d0f0 98.3%);
-  border: 0;
-  border-radius: 12px;
-}
-.cecemate-skill-create-same > span:first-child {
-  width: 16px;
-  height: 16px;
-}
-
 @media (max-width: 1200px) {
   .cecemate-skills-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -783,24 +783,35 @@ export function InputBox({
 
       if (event.target === event.currentTarget) {
         const editor = inlineSkillTextRef.current;
-        const leadingBoundary = editor?.querySelector<HTMLElement>(
-          '[data-reference-caret-boundary="before"][data-reference-caret-offset="0"]',
+        if (!editor) return;
+        const references = inlineReferences(textInput.value);
+        const tokens = Array.from(
+          editor.querySelectorAll<HTMLElement>("[data-reference]"),
         );
-        const boundaryRect = leadingBoundary?.getBoundingClientRect();
-        if (
-          editor &&
-          boundaryRect &&
-          event.clientX <= boundaryRect.right + 4 &&
-          event.clientY >= boundaryRect.top - 4 &&
-          event.clientY <= boundaryRect.bottom + 4
-        ) {
-          focusReferenceAt(editor, 0);
-        } else {
-          focusContentEditableEnd(editor);
-        }
+        const nextTokenIndex = tokens.findIndex((candidate, index) => {
+          const reference = references[index];
+          const previousReference = references[index - 1];
+          if (
+            !reference ||
+            (reference.start !== 0 &&
+              previousReference?.end !== reference.start)
+          ) {
+            return false;
+          }
+          const rect = candidate.getBoundingClientRect();
+          const previousRect = tokens[index - 1]?.getBoundingClientRect();
+          return (
+            event.clientY >= rect.top &&
+            event.clientY <= rect.bottom &&
+            event.clientX <= rect.left &&
+            (!previousRect || event.clientX >= previousRect.right)
+          );
+        });
+        const reference = references[nextTokenIndex];
+        if (reference) focusReferenceAt(editor, reference.start);
       }
     },
-    [openInlineReferencePreview],
+    [openInlineReferencePreview, textInput.value],
   );
   const hasInlineReferences = inlineRefs.length > 0;
   const conversationReferencesUnavailable =
