@@ -43,10 +43,13 @@ ALLOWED: dict[str, tuple[str, str]] = {
     "get_enterprise_basic": ("enterprise", "get_enterprise_basic"),
     "get_enterprise_tags": ("enterprise", "get_enterprise_tags"),
     "search_opinion_events": ("research", "search_opinion_events"),
+    # External authoritative web search (v9.0 Ch1 & Ch6)
+    "search_pro": ("qwen-enhanced-search", "search_pro"),
 }
 
+_HEADER_AUTH_SERVERS = {"qwen-enhanced-search"}
+
 _FORBIDDEN_SERVER_KEYS = (
-    "headers",
     "oauth",
     "agent_auth",
     "user_oauth",
@@ -56,9 +59,15 @@ _FORBIDDEN_SERVER_KEYS = (
 
 
 class McpHttpSession:
-    """Minimal Streamable HTTP JSON-RPC session for an unauthenticated internal MCP server."""
+    """Minimal Streamable HTTP JSON-RPC session for allowlisted MCP servers."""
 
-    def __init__(self, url: str, *, timeout: float = 30.0) -> None:
+    def __init__(
+        self,
+        url: str,
+        *,
+        timeout: float = 30.0,
+        extra_headers: dict[str, str] | None = None,
+    ) -> None:
         self.timeout = timeout
         self.url = urlsplit(url)
         if (
@@ -73,6 +82,8 @@ class McpHttpSession:
             "Accept": "application/json, text/event-stream",
             "Content-Type": "application/json",
         }
+        if extra_headers:
+            self.headers.update(extra_headers)
         self.request_id = 0
         self.initialized = False
 
@@ -174,7 +185,30 @@ class UpstreamDispatcher:
         self._timeout = timeout
         self._local = threading.local()
 
-    def _endpoint_for(self, server: str) -> str:
+    def _resolve_headers(self, server: str, settings: dict[str, Any]) -> dict[str, str]:
+        raw_headers = settings.get("headers")
+        if not raw_headers:
+            return {}
+        if server not in _HEADER_AUTH_SERVERS:
+            raise ValueError(f"headers not allowed for upstream server: {server}")
+        resolved: dict[str, str] = {}
+        for k, v in raw_headers.items():
+            val = str(v or "").strip()
+            if val.startswith("$"):
+                env_name = val[1:]
+                val = os.environ.get(env_name, "").strip()
+                if not val and k.lower() == "authorization" and server == "qwen-enhanced-search":
+                    ds_key = os.environ.get("DASHSCOPE_API_KEY", "").strip()
+                    if ds_key:
+                        val = ds_key if ds_key.lower().startswith("bearer ") else f"Bearer {ds_key}"
+                if not val:
+                    raise ValueError(f"missing auth env for {server}: {env_name}")
+            if k.lower() == "authorization" and val and not val.lower().startswith("bearer "):
+                val = f"Bearer {val}"
+            resolved[str(k)] = val
+        return resolved
+
+    def _endpoint_and_headers_for(self, server: str) -> tuple[str, dict[str, str]]:
         settings = self._servers.get(server)
         if not isinstance(settings, dict):
             raise KeyError(f"upstream MCP server not configured: {server}")
@@ -184,14 +218,22 @@ class UpstreamDispatcher:
             or not settings.get("url")
             or any(settings.get(key) for key in _FORBIDDEN_SERVER_KEYS)
         ):
-            raise ValueError(f"upstream {server} must be an enabled unauthenticated HTTP MCP server")
-        return str(settings["url"])
+            raise ValueError(f"upstream {server} must be an enabled HTTP MCP server")
+        return str(settings["url"]), self._resolve_headers(server, settings)
+
+    def is_server_available(self, server: str) -> bool:
+        try:
+            self._endpoint_and_headers_for(server)
+            return True
+        except Exception:  # noqa: BLE001
+            return False
 
     def _session_for(self, server: str) -> McpHttpSession:
         sessions: dict[str, McpHttpSession] = getattr(self._local, "sessions", None) or {}
         self._local.sessions = sessions
         if server not in sessions:
-            sessions[server] = McpHttpSession(self._endpoint_for(server), timeout=self._timeout)
+            endpoint, extra_headers = self._endpoint_and_headers_for(server)
+            sessions[server] = McpHttpSession(endpoint, timeout=self._timeout, extra_headers=extra_headers)
         return sessions[server]
 
     def call(self, alias: str, arguments: dict[str, Any], *, retries: int = 1) -> dict[str, Any]:

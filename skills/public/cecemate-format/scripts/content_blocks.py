@@ -14,6 +14,8 @@ import sys
 from pathlib import Path
 
 from naming import output_stem
+from numbering import numbered_blocks
+from utf8_env import child_env
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIR.parent
@@ -403,7 +405,7 @@ def render(content_path: Path, out_dir: Path, config_path: Path, template_path: 
     header_bits = [meta.get("report_id"), meta.get("date")]
     header_meta = "　".join(str(bit) for bit in header_bits if bit)
     disclaimer = config["web"]["disclaimer"]
-    blocks = content.get("blocks") or []
+    blocks = numbered_blocks(content.get("blocks") or [], str(meta.get("numbering") or "chapter"))
     issues = module_issues(blocks)
     if issues:
         raise ValueError("\n".join(issues))
@@ -449,6 +451,9 @@ def main() -> int:
             [sys.executable, str(SCRIPT_DIR / "check_web_required.py"), str(page)],
             text=True,
             capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            env=child_env(),
             check=False,
         )
         if result.returncode != 0:

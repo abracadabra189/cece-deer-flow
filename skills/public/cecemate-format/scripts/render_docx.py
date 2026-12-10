@@ -25,8 +25,9 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, Twips
 from docx.section import Section
 from naming import output_stem
-from numbering import Numbering
+from numbering import plan_numbering
 from update_docx_fields import update_fields
+from utf8_env import child_env
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIR.parent
@@ -80,7 +81,6 @@ class DocxRenderer:
         self.doc = Document(template)
         self._anchor = None
         self._figure_index = 0
-        self._numbering = Numbering()
         self._include_toc = False
         self._body_has_content = False
         self._chapter_page_break = False
@@ -175,7 +175,7 @@ class DocxRenderer:
         if position < len(text):
             paragraph.add_run(text[position:])
 
-    def _add_heading(self, level: int, text: str, numbered: bool = True) -> None:
+    def _add_heading(self, level: int, text: str, prefix: str = "") -> None:
         if level not in (1, 2, 3):
             raise ValueError("heading.level 只能是 1/2/3")
         if (
@@ -190,9 +190,6 @@ class DocxRenderer:
         )
         self._insert_before_anchor(paragraph._p)
         paragraph.paragraph_format.keep_with_next = True
-        prefix = (
-            self._numbering.prefix(level) if numbered and not self._in_summary else ""
-        )
         paragraph.add_run(prefix + text)
         self._heading_index += 1
         if self._include_toc:
@@ -233,6 +230,86 @@ class DocxRenderer:
         paragraph = self.doc.add_paragraph(style="Body Text")
         self._insert_before_anchor(paragraph._p)
         self._add_inline(paragraph, text)
+
+    def _add_bold_line(self, text: str, style: str = "Body Text") -> None:
+        paragraph = self.doc.add_paragraph(style=style)
+        self._insert_before_anchor(paragraph._p)
+        self._add_inline(paragraph, text)
+
+    def _add_hero(self, block: dict) -> None:
+        """Web-only blocks degrade to plain body content in DOCX.
+
+        They never use heading styles, so heading numbering and the generated
+        table of contents stay identical across formats.
+        """
+        if block.get("title"):
+            self._add_bold_line(f"**{block['title']}**")
+        if block.get("lead"):
+            self._add_bold_line(str(block["lead"]))
+        chips = block.get("chips") or []
+        if chips:
+            self._add_bold_line("　".join(str(chip) for chip in chips), style="Source")
+        if block.get("tags"):
+            self._add_tags(block["tags"])
+
+    def _add_tags(self, items: list[dict]) -> None:
+        texts = [str(item.get("text", "")) for item in items if item.get("text")]
+        if texts:
+            self._add_bold_line("标签：" + "、".join(texts), style="Source")
+
+    def _add_metrics(self, block: dict) -> None:
+        lines = []
+        for item in block.get("items") or []:
+            value = str(item.get("value", ""))
+            unit = f" {item['unit']}" if item.get("unit") else ""
+            change = f"（{item['change']}）" if item.get("change") else ""
+            lines.append(f"{item.get('label', '')}：{value}{unit}{change}")
+        if lines:
+            self._add_list(lines, ordered=False)
+
+    def _add_chart_row(self, block: dict) -> None:
+        for key in ("primary", "secondary"):
+            figure = block.get(key)
+            if isinstance(figure, dict):
+                self._add_figure(figure)
+
+    def _add_conclusion(self, block: dict) -> None:
+        self._add_bold_line(f"**{block.get('title') or '综合研判'}**")
+        for text in block.get("paragraphs") or []:
+            self._add_bold_line(str(text))
+        findings = block.get("findings") or []
+        if findings:
+            self._add_bold_line(f"**{block.get('findings_title') or '关键发现'}**")
+            self._add_list([str(item) for item in findings], ordered=False)
+
+    def _add_matrix(self, block: dict) -> None:
+        lines = []
+        for item in block.get("items") or []:
+            status = str(item.get("status") or "中性")
+            text = str(item.get("text", ""))
+            head = f"**{item.get('title', '')}**（{status}）"
+            lines.append(f"{head}：{text}" if text else head)
+        if lines:
+            self._add_list(lines, ordered=False)
+
+    def _add_timeline(self, block: dict) -> None:
+        lines = []
+        for item in block.get("items") or []:
+            date = str(item.get("date", ""))
+            title = f"**{item.get('title', '')}**"
+            text = str(item.get("text", ""))
+            head = f"{date}　{title}" if date else title
+            lines.append(f"{head}：{text}" if text else head)
+        if lines:
+            self._add_list(lines, ordered=False)
+
+    def _add_actions(self, block: dict) -> None:
+        lines = [
+            f"{item.get('label', '')}（{item.get('href') or '#'}）"
+            for item in block.get("items") or []
+        ]
+        if lines:
+            self._add_list(lines, ordered=False)
 
     def _previous_is_page_break(self) -> bool:
         previous = self._anchor.getprevious() if self._anchor is not None else None
@@ -501,7 +578,7 @@ class DocxRenderer:
         self._find_anchor()
         if self._include_toc:
             self._add_toc()
-        self._numbering = Numbering(mode)
+        plan = plan_numbering(blocks, mode)
         title = str(meta["title"])
         _replace_placeholders(
             self.doc,
@@ -516,28 +593,11 @@ class DocxRenderer:
         )
 
         body_started = False
-        for block in blocks:
+        for index, block in enumerate(blocks):
             kind = block.get("type")
             if kind == "toc":
                 continue
-            if kind == "heading":
-                region = block.get("region")
-                if region not in (None, "summary", "body"):
-                    raise ValueError("heading.region 只能是 summary 或 body")
-                summary_title = str(block.get("text", "")).strip() in {
-                    "摘要",
-                    "执行摘要",
-                    "内容摘要",
-                    "报告摘要",
-                }
-                if not body_started and (
-                    region == "summary" or (region is None and summary_title)
-                ):
-                    self._in_summary = True
-                elif region == "body" or (
-                    self._in_summary and int(block.get("level", 1)) == 1
-                ):
-                    self._in_summary = False
+            self._in_summary = plan[index]["in_summary"]
             if not self._in_summary and not body_started:
                 if self._include_toc or any(
                     b.get("region") == "summary"
@@ -552,7 +612,7 @@ class DocxRenderer:
                 self._add_heading(
                     int(block.get("level", 1)),
                     str(block.get("text", "")),
-                    bool(block.get("numbered", True)),
+                    plan[index]["prefix"],
                 )
             elif kind == "paragraph":
                 self._add_paragraph(str(block.get("text", "")), "Body Text")
@@ -568,6 +628,22 @@ class DocxRenderer:
                 self._add_page_break()
             elif kind == "callout":
                 self._add_callout(str(block.get("text", "")))
+            elif kind == "hero":
+                self._add_hero(block)
+            elif kind == "tags":
+                self._add_tags(block.get("items") or [])
+            elif kind == "metrics":
+                self._add_metrics(block)
+            elif kind == "chart_row":
+                self._add_chart_row(block)
+            elif kind == "conclusion":
+                self._add_conclusion(block)
+            elif kind == "matrix":
+                self._add_matrix(block)
+            elif kind == "timeline":
+                self._add_timeline(block)
+            elif kind == "actions":
+                self._add_actions(block)
             else:
                 raise ValueError(f"未知 block type：{kind!r}")
             if kind not in {"page_break", "toc"}:
@@ -609,6 +685,8 @@ def main() -> int:
             text=True,
             capture_output=True,
             encoding="utf-8",
+            errors="replace",
+            env=child_env(),
             check=False,
         )
         if result.returncode != 0:

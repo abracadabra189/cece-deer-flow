@@ -79,7 +79,9 @@ MODULES: dict[str, tuple[str, ...]] = {
         "search_opinion_events",
         "get_enterprise_opinion",
     ),
-    "external": (),
+    "external": (
+        "search_pro",
+    ),
 }
 
 _EXCLUDED_POLICY_TYPES = {"申报通知", "公示公告"}
@@ -402,6 +404,116 @@ def _extract_score_num(raw: Any) -> float | None:
     return None
 
 
+_REGION_ADDR_RE = re.compile(
+    r"^(?:中国)?"
+    r"((?:北京|上海|天津|重庆)市|(?:[^省市区县]{2,6}(?:省|自治区)))?"
+    r"([^省市区县]{2,8}(?:市|自治州|地区|盟))?"
+    r"([^省市区县]{2,10}(?:区|县|市|旗))"
+)
+
+
+def extract_region_from_address(addr: Any) -> str | None:
+    """Extract normalized 省/市/区县 full region name from a Chinese registered address."""
+    s = str(addr or "").strip()
+    if not s:
+        return None
+    s = re.sub(r"^[（(][^）)]*[）)]", "", s).strip()
+    # Strip FTZ / park zone prefixes that end with 区 so they are not mistaken for an administrative district
+    s = re.sub(r"中国[（(][^）)]+[）)]自由贸易试验区", "", s)
+    s = re.sub(r"[^省市区县]{0,8}(?:自由贸易试验区|自贸试验区|高科技园区|高新技术产业开发区|经济技术开发区)", "", s)
+    m = _REGION_ADDR_RE.search(s)
+    if not m:
+        return None
+    prov, city, dist = m.group(1) or "", m.group(2) or "", m.group(3) or ""
+    if prov in ("北京市", "上海市", "天津市", "重庆市"):
+        return f"{prov}{dist}" if dist else prov
+    parts = [p for p in (prov, city, dist) if p]
+    return "".join(parts) if parts else None
+
+
+def extract_enterprise_tags_list(tag_data: dict[str, Any]) -> list[str]:
+    """1209(4): Extract ordered quality tags preserving exact level prefixes (国家级/省级/市级/团体/地方)."""
+    if not isinstance(tag_data, dict):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def _add(lbl: str) -> None:
+        s = str(lbl or "").strip()
+        if not s or s in seen:
+            return
+        seen.add(s)
+        out.append(s)
+
+    # Capital market tags first (detect A股上市 cleanly)
+    cap_tags = tag_data.get("资本市场标签") or []
+    if isinstance(cap_tags, list):
+        for item in cap_tags:
+            s = str(item or "").strip()
+            if not s:
+                continue
+            if re.search(r"\.(?:SH|SZ|BJ)\b", s, re.I) and "退市" not in s:
+                _add("A股上市")
+            elif any(kw in s for kw in ("A股上市", "港股上市", "美股上市", "科创板", "创业板", "北交所", "发债")):
+                _add(s)
+
+    # Tech qualifications, honors, standard-setting (preserve exact level prefix!)
+    for key in ("科技标签", "榜单荣誉标签", "标准制定标签"):
+        vals = tag_data.get(key) or []
+        if isinstance(vals, list):
+            for item in vals:
+                _add(str(item or ""))
+    return out
+
+
+_BAD_URL_PATTERNS = (
+    r"^https?://[^/]+/?$",  # bare homepage
+    r"/search[/?]",
+    r"baidu\.com/s\?",
+    r"sogou\.com/web",
+    r"bing\.com/search",
+    r"google\.com/search",
+    r"(?:t\.cn|dwz\.cn|bit\.ly|url\.cn)/",
+)
+
+
+def extract_search_pages(payload: dict[str, Any], *, query_tag: str = "") -> list[dict[str, Any]]:
+    """Parse qwen-enhanced-search.search_pro pages and filter out homepages/search pages/shortlinks."""
+    if not isinstance(payload, dict):
+        return []
+    pages = payload.get("pages") or (payload.get("数据") or {}).get("pages") or []
+    if not isinstance(pages, list):
+        return []
+    out: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    for p in pages:
+        if not isinstance(p, dict):
+            continue
+        url = str(p.get("url") or "").strip()
+        title = str(p.get("title") or "").strip()
+        snippet = str(p.get("snippet") or "").strip()
+        hostname = str(p.get("hostname") or "").strip()
+        if not url or not title or not snippet:
+            continue
+        if not url.startswith(("http://", "https://")):
+            continue
+        if any(re.search(pat, url, re.I) for pat in _BAD_URL_PATTERNS):
+            continue
+        if url in seen_urls:
+            continue
+        seen_urls.add(url)
+        out.append(
+            {
+                "title": title[:100],
+                "url": url,
+                "hostname": hostname,
+                "snippet": re.sub(r"\s+", " ", snippet)[:480],
+                "query_tag": query_tag,
+            }
+        )
+    return out
+
+
 def extract_companies(payload: dict[str, Any]) -> dict[str, Any]:
     rows = payload.get("列表")
     if not isinstance(rows, list):
@@ -419,23 +531,30 @@ def extract_companies(payload: dict[str, Any]) -> dict[str, Any]:
         quals = first(row, "资质标签", "企业资质", "荣誉资质", "资质荣誉")
         if quals is None and tag_info is not None:
             quals = _flatten_tags(tag_info)
+        raw_addr = first(row, "注册地址", "经营地址") or first(business, "注册地址", "经营地址")
         district = (
             first(row, "区县", "所在区")
             or first(addr_info, "区县", "区域名称", "区县名称", "行政区划", "城市")
             or first(business, "区县", "所在区", "地区")
+            or extract_region_from_address(raw_addr)
         )
         est = first(business, "成立日期", "成立时间") or first(row, "成立日期")
+        est_date = str(est)[:10] if est else None
         reg_cap = first(business, "注册资本", "注册资本万元") or first(row, "注册资本")
-        value_score = _extract_score_num(first(score_info, "综合评分", "企业综合评分", "valueScore"))
-        tech_score = _extract_score_num(first(score_info, "科创评分", "techScore"))
+        value_score = _extract_score_num(
+            first(score_info, "综合评分", "企业综合评分", "valueScore") or first(row, "价值评分", "综合评分")
+        )
+        tech_score = _extract_score_num(
+            first(score_info, "科创评分", "techScore") or first(row, "科创评分")
+        )
         companies.append(
             {
                 "name": first(row, "企业名称", "公司名称"),
                 "credit_code": first(row, "统一社会信用代码"),
                 "district": district,
                 "registered_capital": reg_cap,
-                "established_date": est,
-                "established_year": str(est)[:4] if est else None,
+                "established_date": est_date,
+                "established_year": est_date[:4] if est_date else None,
                 "scale": first(business, "企业规模", "规模划型") or first(row, "企业规模"),
                 "value_score": value_score,
                 "tech_score": tech_score,
@@ -475,7 +594,9 @@ def extract_policies(payload: dict[str, Any], *, filter_notices: bool = False) -
                 continue
             if title and any(kw in str(title) for kw in _EXCLUDED_POLICY_TITLE_KEYWORDS):
                 continue
-        identity = (title, pub_date, issuer)
+        norm_title = re.sub(r"[（(]\s*(?:[^）)]{0,12}\d{4}[^）)]{0,12}号)\s*[）)]\s*$", "", str(title or "")).strip()
+        norm_title = re.sub(r"\s+", "", norm_title)
+        identity = (norm_title or title, issuer)
         dedup_key = json.dumps(identity, ensure_ascii=False, sort_keys=True)
         if dedup_key in seen:
             continue
@@ -618,6 +739,128 @@ def extract_opinions(payload: dict[str, Any], *, company_name: str = "") -> list
             }
         )
     return kept
+
+
+def _to_float_or_none(val: Any) -> float | None:
+    if isinstance(val, (int, float)):
+        return float(val)
+    if isinstance(val, str):
+        cleaned = val.strip().replace(",", "").rstrip("%")
+        if not cleaned or cleaned in ("—", "-", "未披露", "null", "None"):
+            return None
+        try:
+            return float(cleaned)
+        except ValueError:
+            return None
+    return None
+
+
+def extract_financing_events(
+    payload: dict[str, Any],
+    *,
+    financing_type: str = "创投融资",
+) -> list[dict[str, Any]]:
+    """Mod 15: Normalize financing events for the 7-column recent-10 detail table."""
+    rows = payload.get("融资事件列表") or []
+    if not isinstance(rows, list):
+        return []
+    events: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        # Company full name(s) from 融资方 list
+        fin_parties = row.get("融资方") or []
+        companies: list[str] = []
+        if isinstance(fin_parties, list):
+            for fp in fin_parties:
+                if isinstance(fp, dict):
+                    nm = first(fp, "企业", "企业名称", "公司名称", "名称")
+                    if nm:
+                        companies.append(str(nm).strip())
+                elif isinstance(fp, str) and fp.strip():
+                    companies.append(fp.strip())
+        elif isinstance(fin_parties, str) and fin_parties.strip():
+            companies.append(fin_parties.strip())
+        company_name = "、".join(companies) if companies else ""
+        if not company_name:
+            continue
+
+        # Investors list (full institution names)
+        inv_parties = row.get("投资方") or []
+        investors: list[str] = []
+        if isinstance(inv_parties, list):
+            for ip in inv_parties:
+                if isinstance(ip, dict):
+                    nm = first(ip, "企业", "机构名称", "名称")
+                    if nm:
+                        investors.append(str(nm).strip())
+                elif isinstance(ip, str) and ip.strip():
+                    investors.append(ip.strip())
+        elif isinstance(inv_parties, str) and inv_parties.strip():
+            investors.append(inv_parties.strip())
+
+        raw_round = first(row, "子类型", "融资轮次", "融资类型") or financing_type
+        raw_date = first(row, "融资日期", "发布日期") or ""
+        fmt_date, _ = format_policy_date(raw_date)
+        amt = _to_float_or_none(first(row, "折人民币金额", "金额"))
+        if amt is not None and amt <= 0:
+            amt = None
+        equity_ratio = _to_float_or_none(first(row, "持股比例", "投资持股比例"))
+
+        events.append(
+            {
+                "company": company_name,
+                "round": str(raw_round).strip() or financing_type,
+                "date": fmt_date if fmt_date != "—" else "",
+                "amount_wan": amt,
+                "investors": investors,
+                "equity_ratio": equity_ratio,
+                "financing_type": str(row.get("融资类型") or financing_type),
+            }
+        )
+    return events
+
+
+_VALID_INVESTOR_TYPES = {"PE", "VC", "战略投资者", "CVC", "其他"}
+
+
+def extract_investors(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Mod 16: Normalize active investors (Tool 2-12-v2 投资机构列表 + legacy 投资方 fallback)."""
+    rows = payload.get("投资机构列表") or payload.get("投资方") or []
+    if not isinstance(rows, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        name = first(row, "机构名称", "投资方名称", "名称")
+        if not name:
+            continue
+        raw_type = str(first(row, "机构类型", "类型") or "").strip()
+        if raw_type in _VALID_INVESTOR_TYPES:
+            inv_type = raw_type
+        elif "战略" in raw_type:
+            inv_type = "战略投资者"
+        elif raw_type:
+            inv_type = "其他"
+        else:
+            inv_type = "其他"
+        raw_date = first(row, "最近投资日期", "最新投资时间", "首次投资日期") or ""
+        fmt_date, _ = format_policy_date(raw_date)
+        cnt_raw = first(row, "投资事件数", "事件数")
+        cnt = int(cnt_raw) if isinstance(cnt_raw, (int, float)) else (
+            int(str(cnt_raw).strip()) if str(cnt_raw or "").strip().isdigit() else None
+        )
+        out.append(
+            {
+                "name": str(name).strip(),
+                "type": inv_type,
+                "latest_date": fmt_date if fmt_date != "—" else "—",
+                "event_count": cnt,
+            }
+        )
+    out.sort(key=lambda x: (x["event_count"] if isinstance(x["event_count"], int) else -1, x["latest_date"]), reverse=True)
+    return out[:10]
 
 
 def extract(tool: str, result: dict[str, Any]) -> Any:

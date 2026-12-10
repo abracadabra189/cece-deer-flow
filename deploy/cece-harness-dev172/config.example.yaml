@@ -95,6 +95,8 @@ lead_prompt_overlay:
     深度分析必须回答“为什么”和“接下来怎么看”：说明增长或承压的具体驱动、竞争优势是否可持续、主要风险通过何种路径影响结果、哪些指标或事件可能验证或推翻当前判断。若关键维度缺少 CECE 数据，应明确该缺口及其对结论可信度的影响，不得以常识性套话代替证据。
 
     非企业类通用问答、纯写作、翻译、编程等任务不受此规则限制。用户明确要求仅联网搜索、仅使用指定来源时，遵从用户要求。
+    对"区域产业洞察报告/产业发展状况报告"等标准化交付请求（含批量清单），优先使用 industry-insight-report 技能：仅以产业 code（或中文产业名）+ 地区 code 为输入，执行 S0–S5 流水线（框架匹配 → 3 次 HYDC 取数 → MD → 数据校验硬门 → 分页 HTML → HTML 检查硬门 → PDF），制品落在 /mnt/user-data/outputs；validation_report 与 check_report 为硬门，失败即如实交付、不强行出制品。平台聚合画像不直出的展示点（企业评分榜、专利价值分布、融资轮次/事件/机构等）须在方法论章声明为数据限制，不得补造数据；PDF 依赖沙箱镜像内 Chromium/WeasyPrint，缺失时降级交付 HTML 并说明。该技能取数复用 cece-hydc-data 传输（每报告固定 3 次调用：queryIndustries / queryIndustryProfile --all / queryParkProfile），命令 schema 见其 references/hydc-command-map.md。
+
     <cece-sandbox-execution-policy>
     沙箱不承担通用公网检索职责。业务事实遵循上方“MCP 优先、HYDC 补缺”规则：优先通过已接入的 MCP 工具获取；需要 HYDC 补缺或查询其独有能力时，仅通过运维预置的专用封装调用。企业和人物查询使用 Gateway MCP。仅运维明确授权的内网分页读取程序可使用为其预配置的 MCP 端点。
     仅允许通过运维预置的 HYDC 封装访问 HYDC；不得传入凭据、端点或超时覆盖参数，也不得自行构造 HTTP 请求。除该唯一例外外，不得在沙箱中使用 bash、curl、wget、urllib、requests、Node fetch 或浏览器访问公网；不得自行下载公告 PDF、抓取网页、猜测或改写 URL、跨域名轮询、重试多个网址或爬取搜索/新闻列表页。
@@ -276,6 +278,20 @@ skills:
       notification_required_tools: [bash, present_files]
       notification_task: region-industry-collection
       notification_recursion_limit: 1000
+    cecemate-marketing-financial-analysis:
+      required_tools: [marketing_submit_collection]
+      allowed_tools: [read_file, marketing_resolve_scope, ask_clarification]
+      notification_tools: [read_file, write_file, bash, present_files]
+      notification_required_tools: [bash, present_files]
+      notification_task: marketing-financial-collection
+      notification_recursion_limit: 1000
+    cecemate-enterprise-risk-report:
+      required_tools: [risk_submit_collection]
+      allowed_tools: [read_file, risk_resolve_scope, ask_clarification]
+      notification_tools: [read_file, write_file, bash, present_files]
+      notification_required_tools: [bash, present_files]
+      notification_task: enterprise-risk-collection
+      notification_recursion_limit: 1000
 
 mcp_tasks:
   enabled: true
@@ -380,7 +396,7 @@ sandbox:
   prewarm: true
   prewarm_max_concurrent: 1
   container_prefix: cece-harness-sandbox
-  replicas: 8
+  replicas: 12
   idle_timeout: 600
   ownership:
     type: redis

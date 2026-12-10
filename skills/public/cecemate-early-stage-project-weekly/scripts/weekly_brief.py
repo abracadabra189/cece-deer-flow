@@ -121,7 +121,10 @@ def display_amount(value: Decimal | str | None) -> str:
     return f"{decimal_text(num)} 万元"
 
 
-TAG_CODE_SUFFIX_RE = re.compile(r"\s*[（(](?:xh_|XHICC|shsjj_|gb_|csf_|nsei_|de_)[^）)]*[）)]\s*", re.I)
+TAG_CODE_SUFFIX_RE = re.compile(
+    r"\s*[（(](?:xh\d*_|XHICC|shsjj\d*_|gb\d*_|csf\d*_|nsei\d*_|de\d*_)[^）)]*[）)]\s*",
+    re.I,
+)
 
 
 def clean_industry_label(label: str) -> str:
@@ -938,6 +941,11 @@ def build_editorial_input(
             "node_review": compact_reviews,
             "substituted": report_data["substituted"][:5],
             "failed_count": len(report_data["failed"]),
+            "format_guide": {
+                "insights": "纯字符串数组（不得写对象/字典），每条格式：简短标题 现象：… 解读：… 线索：…",
+                "metrics": "提及本期汇总均值/中位数须引用 {{metric:disclosed}}、{{metric:after_top1}} 或 {{metric:after_top3}}",
+                "terminology": "用「产业」或「赛道」，禁用「行业」（专有名词「行业解决方案」除外）；禁止 Markdown **",
+            },
         }
         if trimmed:
             payload["budget_trimmed"] = True

@@ -103,6 +103,21 @@ ENV LANG=C.UTF-8
 ENV LC_ALL=C.UTF-8
 ENV PYTHONIOENCODING=utf-8
 
+# WeasyPrint needs Pango/HarfBuzz and a CJK font set at runtime. The public
+# CeCeMate artifact skills use it to turn the deterministic print HTML into PDF.
+# LibreOffice Writer + UNO update real page numbers in generated DOCX TOCs.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libpango-1.0-0 \
+    libpangoft2-1.0-0 \
+    libpangocairo-1.0-0 \
+    libharfbuzz0b \
+    libffi8 \
+    shared-mime-info \
+    fonts-noto-cjk \
+    libreoffice-writer \
+    python3-uno \
+    && rm -rf /var/lib/apt/lists/*
+
 # Copy Node.js runtime from builder (provides npx for MCP servers)
 COPY --from=builder /usr/bin/node /usr/bin/node
 COPY --from=builder /usr/lib/node_modules /usr/lib/node_modules

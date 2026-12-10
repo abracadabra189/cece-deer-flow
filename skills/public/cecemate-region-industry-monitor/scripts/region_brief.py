@@ -9,12 +9,13 @@ from typing import Any
 
 from report_data import (
     QUALIFICATION_ORDER,
+    extract_investors,
     format_region_fullname,
     select_core_segment_rows,
     write_json,
 )
 
-MAX_EDITORIAL_INPUT_BYTES = 12 * 1024
+MAX_EDITORIAL_INPUT_BYTES = 56 * 1024
 
 
 def _to_float(val: Any) -> float | None:
@@ -129,6 +130,8 @@ def _build_region_dist_rows(
     raw_dist: list[dict[str, Any]],
     sub_contrast: list[dict[str, Any]],
     local_total: int | None,
+    *,
+    other_label: str = "其他区县合计",
 ) -> list[dict[str, Any]]:
     """Mod 6: 4-col sub-region table (区域 / 企业数 / 占比 / 产业评分(评级)), top 10 + 其他区县合计."""
     if not raw_dist:
@@ -183,8 +186,8 @@ def _build_region_dist_rows(
         top10.append(
             {
                 "code": "",
-                "name": "其他区县合计",
-                "short_name": "其他区县合计",
+                "name": other_label,
+                "short_name": other_label,
                 "count": rest_cnt,
                 "ratio_pct": _pct(rest_cnt, denom, digits=1) if denom > 0 else None,
                 "score": None,
@@ -229,9 +232,17 @@ def _build_park_rows(raw_parks: list[dict[str, Any]]) -> tuple[list[dict[str, An
                 "ratio_pct": ratio_pct,
             }
         )
-    rows.sort(key=lambda x: x["count"] or 0, reverse=True)
+    by_name: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        nm = str(row.get("name") or "").strip()
+        if not nm:
+            continue
+        prev = by_name.get(nm)
+        if prev is None or (row["count"] or 0) > (prev["count"] or 0):
+            by_name[nm] = row
+    deduped = sorted(by_name.values(), key=lambda x: x["count"] or 0, reverse=True)
     hide_ratio = not any_ratio_source
-    return rows, hide_ratio
+    return deduped, hide_ratio
 
 
 def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, Any]) -> dict[str, Any]:
@@ -280,13 +291,18 @@ def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, An
         lcnt = row.get("local_count")
         pcnt = prov_node_counts.get(ncode, lcnt)
         ncnt = nat_node_counts.get(ncode)
+        nat_share_seg = (
+            _pct(lcnt, ncnt, digits=1)
+            if isinstance(lcnt, (int, float)) and isinstance(ncnt, (int, float)) and lcnt <= ncnt
+            else None
+        )
         core_segment_rows.append(
             {
                 **row,
                 "prov_count": pcnt,
                 "prov_share_pct": _pct(lcnt, pcnt, digits=1),
                 "national_count": ncnt,
-                "national_share_pct": _pct(lcnt, ncnt, digits=1),
+                "national_share_pct": nat_share_seg,
             }
         )
 
@@ -324,12 +340,51 @@ def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, An
         for n in l1_nodes
     ]
 
-    # Mod 6: Sub-region 4-column distribution
-    region_dist_rows = _build_region_dist_rows(
-        local_p.get("region_distribution") or [],
-        bundle.get("sub_region_contrast") or [],
-        local_total,
-    )
+    # Mod 6 + 1209(3): Sub-region distribution (district-level reports compare all districts in parent city, no ratio col)
+    is_district_report = scope.get("region_level") in ("区县", "区县级")
+    city_p = bundle.get("portrait_city") or {}
+    city_name = scope.get("city_name") or city_p.get("region_name") or ""
+    city_district_total = 0
+    local_city_rank: int | None = None
+    if is_district_report and (city_p.get("region_distribution") or []):
+        raw_city_dists = city_p.get("region_distribution") or []
+        city_district_total = len([r for r in raw_city_dists if isinstance(r, dict)])
+        city_total_co = city_p.get("company_total") or sum(
+            int(r.get("企业数量") or 0) for r in raw_city_dists if isinstance(r, dict)
+        )
+        region_dist_rows = _build_region_dist_rows(
+            raw_city_dists,
+            bundle.get("sub_region_contrast") or [],
+            city_total_co,
+        )
+        # Mark local district & compute rank in city
+        sorted_all = sorted(
+            [r for r in raw_city_dists if isinstance(r, dict)],
+            key=lambda x: int(x.get("企业数量") or 0),
+            reverse=True,
+        )
+        for idx_c, r_c in enumerate(sorted_all, 1):
+            r_code = str(r_c.get("行政区划代码") or r_c.get("区域代码") or "")
+            r_nm = str(r_c.get("区域名称") or "")
+            if (r_code and r_code == local_rc) or (r_nm and r_nm == scope.get("region_name")):
+                local_city_rank = idx_c
+                break
+        for row in region_dist_rows:
+            if row.get("is_other"):
+                continue
+            row["is_local"] = (
+                (bool(row.get("code")) and str(row.get("code")) == local_rc)
+                or (bool(row.get("short_name")) and str(row.get("short_name")) == scope.get("region_name"))
+                or (bool(row.get("name")) and str(row.get("name")) == scope.get("region_name"))
+            )
+    else:
+        other_lbl = "其他地市合计" if scope.get("region_level") == "省级" else "其他区县合计"
+        region_dist_rows = _build_region_dist_rows(
+            local_p.get("region_distribution") or [],
+            bundle.get("sub_region_contrast") or [],
+            local_total,
+            other_label=other_lbl,
+        )
 
     # Mod 8: Park distribution with 占比
     park_rows, hide_park_ratio = _build_park_rows(local_p.get("park_distribution") or [])
@@ -379,7 +434,9 @@ def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, An
     fin_listed = bundle.get("listed_financial") or {}
     fin_overview = bundle.get("financing_overview") or {}
     fin_trend = bundle.get("financing_trend") or {}
+    fin_events = bundle.get("financing_events") or []
     investors = bundle.get("investors") or {}
+    active_investors = bundle.get("active_investors") or extract_investors(investors)
 
     # Policies (Mod 21) & Companies & Opinions (Mod 22)
     policies = bundle.get("policies") or []
@@ -409,6 +466,7 @@ def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, An
         "basic_coords": {
             "region_name": scope["region_name"],
             "full_region_name": scope.get("full_region_name") or scope["region_name"],
+            "region_level": scope.get("region_level"),
             "industry_name": scope["industry_name"],
             "as_of": scope["as_of"],
             "local_total": local_total,
@@ -422,6 +480,10 @@ def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, An
             "eval_year": evaluation.get("年份"),
             "drilldown_level": scope.get("drilldown_level"),
         },
+        "is_district_report": is_district_report,
+        "city_name": city_name,
+        "city_district_total": city_district_total,
+        "local_city_rank": local_city_rank,
         "definition_brief": detail.get("产业简介") or "",
         "l1_segments": l1_summary,
         "region_distribution": region_dist_rows,
@@ -451,8 +513,53 @@ def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, An
         "listed_financial_note": fin_listed.get("口径说明"),
         "financing_overview": fin_overview,
         "financing_trend": fin_trend,
+        "financing_events": fin_events[:10],
         "investors": investors,
+        "active_investors": active_investors[:10],
     }
+    # 1209(7): Pre-compute exact rank, level label, neighbor region & score diff so LLM never writes self-contradicting sentences
+    # Prefer actual contrast_type (e.g. 城市级 for municipalities like 上海市) over administrative region_level
+    contrast_lv = str(region_contrast.get("对比层级") or "").strip()
+    level_raw = contrast_lv or str(scope.get("region_level") or "")
+    if level_raw in ("城市级", "地级市", "市级"):
+        level_unit = "城市"
+    elif level_raw in ("省级", "直辖市"):
+        level_unit = "省级区域"
+    else:
+        level_unit = "区县"
+    local_score_f = _to_float(comp_dim.get("评分"))
+    local_rank_i = comp_dim.get("全国排名")
+    total_peers_i = comp_dim.get("全国同业数") or region_contrast.get("匹配总数")
+    neighbor_region = None
+    neighbor_score = None
+    score_diff = None
+    rank_ref_sentence = ""
+    if isinstance(local_rank_i, int) and isinstance(local_score_f, float) and contrast_rows:
+        target_idx = 1 if local_rank_i == 1 else 0
+        if target_idx < len(contrast_rows):
+            nb = contrast_rows[target_idx]
+            nb_score = _to_float(nb.get("产业综合得分"))
+            if nb_score is not None:
+                neighbor_region = nb.get("full_name") or nb.get("区域名称")
+                neighbor_score = round(nb_score, 2)
+                score_diff = round(abs(local_score_f - nb_score), 2)
+                full_rn = scope.get("full_region_name") or scope.get("region_name")
+                ind_n = scope.get("industry_name")
+                gr = comp_dim.get("等级") or ""
+                total_str = f"{int(total_peers_i):,}" if isinstance(total_peers_i, int) else "若干"
+                if local_rank_i == 1:
+                    rank_ref_sentence = (
+                        f"{full_rn}{ind_n}产业评分 {local_score_f:.2f} 分、等级 {gr}，"
+                        f"在全国 {total_str} 个参评{level_unit}中列第 1 位；"
+                        f"较第 2 位{neighbor_region}（{neighbor_score:.2f} 分）高 {score_diff:.2f} 分。"
+                    )
+                else:
+                    rank_ref_sentence = (
+                        f"{full_rn}{ind_n}产业评分 {local_score_f:.2f} 分、等级 {gr}，"
+                        f"在全国 {total_str} 个参评{level_unit}中列第 {local_rank_i} 位；"
+                        f"较首位{neighbor_region}（{neighbor_score:.2f} 分）低 {score_diff:.2f} 分。"
+                    )
+
     ch04 = {
         "contrast_type": region_contrast.get("对比层级"),
         "contrast_range": region_contrast.get("对比范围"),
@@ -463,12 +570,41 @@ def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, An
             "six_dims": six_dims,
             "strengths": evaluation.get("优势指标") or [],
         },
+        "rank_facts": {
+            "rank": local_rank_i,
+            "total_peers": total_peers_i,
+            "level_unit": level_unit,
+            "neighbor_region": neighbor_region,
+            "neighbor_score": neighbor_score,
+            "score_diff": score_diff,
+            "reference_sentence": rank_ref_sentence,
+        },
         "benchmark_peers": bench_peers,
         "core_node_contrast": node_contrast_rows,
     }
     ch05 = {
-        "company_opinions": opinions[:10],
+        "company_opinions": opinions[:12],
     }
+
+    # Build numbered external evidence registry E1..E25 for Ch1 & Ch6(1)(2)
+    ext_raw = bundle.get("external_search") or {}
+    ext_evidence: list[dict[str, Any]] = []
+    eid = 0
+    for bname, key in (("ch1", "ch1_pages"), ("ch6_ind", "ch6_industry_pages"), ("ch6_reg", "ch6_region_pages")):
+        for pg in (ext_raw.get(key) or []):
+            eid += 1
+            ext_evidence.append(
+                {
+                    "id": f"E{eid}",
+                    "bucket": bname,
+                    "query_tag": pg.get("query_tag") or bname,
+                    "title": pg.get("title") or "",
+                    "hostname": pg.get("hostname") or "",
+                    "url": pg.get("url") or "",
+                    "snippet": pg.get("snippet") or "",
+                }
+            )
+    write_json(chapters_dir / "external_evidence.json", {"enabled": bool(ext_raw.get("enabled")), "items": ext_evidence})
     meta = {
         "scope": scope,
         "checks": checks,
@@ -499,7 +635,9 @@ def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, An
     write_json(chart_dir / "financing.json", {
         "overview": fin_overview,
         "trend": fin_trend,
+        "events": fin_events[:10],
         "investors": investors,
+        "active_investors": active_investors[:10],
     })
     write_json(chart_dir / "benchmark.json", {
         "contrast_type": ch04["contrast_type"],
@@ -630,17 +768,43 @@ def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, An
                     for x in (fin_overview.get("融资类型分布") or [])[:4]
                 ],
                 "vc_trend": [
-                    {"year": y.get("年份"), "events": y.get("事件数"), "amt_wan": y.get("金额")}
-                    for y in (fin_trend.get("历年趋势") or [])[-5:]
+                    {
+                        "year": str(
+                            y.get("年份")
+                            or y.get("年度")
+                            or y.get("统计年份")
+                            or y.get("时间")
+                            or y.get("year")
+                            or (int(str(scope.get("as_of") or "2026")[:4]) - len((fin_trend.get("历年趋势") or [])[-5:]) + 1 + y_i)
+                        ),
+                        "events": y.get("事件数"),
+                        "amt": y.get("金额"),
+                    }
+                    for y_i, y in enumerate((fin_trend.get("历年趋势") or [])[-5:])
+                ],
+                "recent_events": [
+                    {
+                        "company": str(e.get("company") or "")[:24],
+                        "round": e.get("round"),
+                        "date": e.get("date"),
+                        "amt_wan": e.get("amount_wan"),
+                    }
+                    for e in fin_events[:4]
                 ],
                 "top_investors": [
-                    {"name": x.get("投资方名称"), "amt": x.get("投资金额"), "events": x.get("事件数")}
-                    for x in (investors.get("投资方") or [])[:5]
+                    {
+                        "name": x.get("name"),
+                        "type": x.get("type"),
+                        "latest_date": x.get("latest_date"),
+                        "events": x.get("event_count"),
+                    }
+                    for x in active_investors[:5]
                 ],
             },
         },
         "ch4": {
             "contrast": f"{ch04.get('contrast_type') or ''}/{ch04.get('contrast_range') or ''}/{ch04.get('total_matched') or ''}",
+            "rank_facts": ch04["rank_facts"],
             "top_ranking": [
                 {
                     "rank": r.get("全国排名"),
@@ -672,32 +836,83 @@ def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, An
                 "date": o.get("date"),
                 "source": str(o.get("source") or "")[:20],
             }
-            for o in opinions[:10]
+            for o in opinions[:12]
+        ],
+        "external_evidence": [
+            {
+                "id": e["id"],
+                "bucket": e["bucket"],
+                "tag": e["query_tag"],
+                "title": e["title"][:60],
+                "host": e["hostname"],
+                "snippet": e["snippet"][:240],
+            }
+            for e in ext_evidence[:30]
         ],
     }
 
     def _encoded_size(obj: Any) -> int:
         return len(json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
 
+    # Never truncate external_evidence buckets from the tail (which would wipe ch6_reg); shrink snippets first.
     if _encoded_size(editorial_input) > MAX_EDITORIAL_INPUT_BYTES:
-        editorial_input["ch3"]["top_companies"] = editorial_input["ch3"]["top_companies"][:5]
-        editorial_input["ch3"]["core_segments"] = editorial_input["ch3"]["core_segments"][:6]
-        editorial_input["ch2_policies"] = editorial_input["ch2_policies"][:8]
-        editorial_input["ch5_opinions"] = editorial_input["ch5_opinions"][:8]
+        for e in editorial_input["external_evidence"]:
+            e["snippet"] = e["snippet"][:160]
+        editorial_input["ch3"]["top_companies"] = editorial_input["ch3"]["top_companies"][:6]
+        editorial_input["ch3"]["core_segments"] = editorial_input["ch3"]["core_segments"][:8]
     if _encoded_size(editorial_input) > MAX_EDITORIAL_INPUT_BYTES:
+        for e in editorial_input["external_evidence"]:
+            e["snippet"] = e["snippet"][:100]
         editorial_input["ch3"]["financial_recent"] = editorial_input["ch3"]["financial_recent"][-2:]
-        editorial_input["ch4"]["peers"] = editorial_input["ch4"]["peers"][:2]
 
     write_json(work_dir / "editorial_input.json", editorial_input)
 
-    # Editorial template aligned to G1 (text above chart), G2 (positive/neutral tone), Mod 2/4/7/18/21/22/23
+    # Editorial template aligned to 1209 v9.0 (6-chapter architecture + 9 modification points)
     editorial_template = {
-        "ch1_lead": "（80-120字产业基本盘，正向中性表述：截至YYYY年M月D日，企业总数、占全国比重、综合评分与等级、全国同层级位次含分母、至少1处亮点与结构特征；禁用偏弱/薄弱/短板/单极/错位等词）",
-        "ch1_definition_comment": "（首次出现必须写「行业洞察新华产业链」，后文可简写「新华产业链」；说明一级结构划分与本地集中环节，不编造外部知识，不写负面定性词）",
-        "ch1_structure_narrative": "（220-350字，只讲三件事：①一级结构下各环节企业数与占比；②本地1-3个核心环节及代表细分节点；③分布形态。严禁出现评分、全国排名、分母、位次）",
-        "ch1_region_lead": "（位于图表3上方，2-3句：说明本地下辖区域整体集聚格局、头部区县企业数与占比及评分亮点，地区写省/市/区三级全称）",
-        "ch1_park_lead": "（位于图表4上方，2-3句：说明园区承载总量、头部园区企业数与占比亮点；无园区数据时留空）",
-        "ch2_policy_narrative": "（220-320字政策脉络：国家层面→地方层面→总体支持方向，正向克制，不出现件数统计）",
+        "ch1_intro_quote": "（150-260字产业定义引用块：学名与英文全称→技术构成→应用对象与场景→产业链位置；纯外部知识，不含本地数）",
+        "ch1_intro_paragraphs": [
+            "（第1段：国内发展阶段与技术趋势定位，数字须带机构与年份，不含本地数）",
+            "（第2段：落一句「产业正从 X 阶段迈向 Y 阶段」）",
+        ],
+        "ch1_history_global": "（1-2段：全球产业发展历程，按萌芽期/提速期/爆发期写阶段名+时间跨度+标志性事件+格局变化，须基于 external_evidence）",
+        "ch1_history_china": "（1-2段：我国产业发展历程，起步时间→政策与资本驱动节点→当前在全球位置，须基于 external_evidence）",
+        "ch1_stage_nodes": [
+            {"period": "2015-2019", "stage": "萌芽期", "event": "标志性事件短语（基于证据）", "evidence_id": "E1"},
+        ],
+        "ch1_scale_global_cards": [
+            {"value": "示例：3200亿美元", "label": "全球市场规模", "note": "2025年·机构名", "evidence_id": "E2"},
+        ],
+        "ch1_scale_china_cards": [
+            {"value": "示例：3254亿元", "label": "中国市场规模", "note": "2026E·机构名", "evidence_id": "E2"},
+        ],
+        "ch1_scale_trend": {
+            "title": "中国产业市场规模趋势与预测",
+            "unit": "亿元",
+            "source_label": "机构名",
+            "evidence_id": "E2",
+            "points": [{"year": "2024", "value": 0, "is_forecast": False}],
+        },
+        "ch1_global_share": {
+            "title": "全球区域市场格局",
+            "source_label": "机构名",
+            "evidence_id": "E3",
+            "segments": [{"name": "亚太", "pct": 0}],
+        },
+        "ch1_china_pattern": {
+            "title": "国内主要细分或头部格局",
+            "unit": "%",
+            "source_label": "机构名",
+            "evidence_id": "E3",
+            "items": [{"name": "环节/企业", "value": 0}],
+        },
+        "ch1_pattern_global_text": "（全球区域分布、集中度与技术路线，1-2段，须挂证据来源）",
+        "ch1_pattern_china_text": "（国内竞争格局、国产化率与产业集群分布，1-2段，可加一句平台宽口径营收对照）",
+        "ch1_forecast_text": "（2-3家权威机构预测并列写，不取平均，存疑即删）",
+        "ch1_lead": "（80-120字本地产业基本盘，放第三章顶部：截至YYYY年M月D日，企业总数、占全国比重、产业评分与等级、全国同层级位次含分母、至少1处亮点；禁用综合评分/行业洞察平台前缀/偏弱/薄弱/短板）",
+        "ch1_structure_narrative": "（250-400字，位于第三章（一）产业链结构开篇：首次出现写「行业洞察新华产业链」，只讲价值链三段及各环节企业数与占比、本地1-3个核心环节及分布形态。严禁出现评分、全国排名、分母、位次）",
+        "ch1_region_lead": "（位于第三章（二）区域产业分布上方，2-3句：区县级报告开头写明「XX市N个区中」及本区位次、不写占比；省/市级报告写下辖区域集聚格局与占比；地区用三级全称）",
+        "ch1_park_lead": "（位于第三章（三）园区分布上方，2-3句：说明园区承载总量、头部园区企业数与占比亮点；无园区数据时留空）",
+        "ch2_policy_narrative": "（250-350字政策脉络：国家层面→地方层面→一句总体判断，正向克制，不出现件数统计）",
         "ch2_selected_policies": [
             {
                 "policy_id": p.get("policy_id"),
@@ -709,27 +924,35 @@ def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, An
             }
             for p in (nat_policies + loc_policies)[:10]
         ],
-        "ch3_segment_lead": "（位于图表5上方，2-3句：点出本地主体的核心环节企业数与占本省/全国比重，以及占比最高的1-2个主要细分节点；正向表述）",
-        "ch3_subject_overview": "（位于主体活跃度各图上方，总述1段2-3句：以本地企业总数占全国X%为基准线，突出占比高于基准线的优势优质主体类型）",
+        "ch3_segment_lead": "（位于第四章（一）核心环节表上方，2-3句：点出本地核心环节企业数与占本省/全国比重，以及主要细分节点；正向表述）",
+        "ch3_subject_overview": "（位于第四章（二）主体活跃度上方，2-3句：以本地企业总数占全国X%为基准线，突出优势优质主体类型）",
         "ch3_company_lead": "（位于重点企业清单上方，1-2句引导语：点出本地头部企业集聚区域与优质标签特征）",
         "ch3_structure_lead": "（位于企业结构图上方，1-2句引导语：点出注册资本与经营年限的主力分布区间）",
         "ch3_innovation_narrative": "（位于主体活跃度末尾，2-3句：专利、软著、商标总量与创新产出亮点）",
         "ch3_financial_lead": "（位于产业财务分析四图上方，2-3句：总述上市企业营收走势及盈利、营运、偿债三项能力亮点）",
-        "ch3_financing_lead": "（位于口径说明块及资金各图上方，2-3句：总述年度融资事件数、主导融资方式、近5年创投趋势与代表资方特征）",
-        "ch4_score_lead": "（位于图表16上方，2-3句：说明本地区综合评分、等级与全国同层级位次含分母，引用地区统一用省/市/区三级全称）",
-        "ch4_score_post_six_dims": "（位于图表16下方，严格控制在3句以内：写出最高分维度及全国位次、其余重点维度位次与本地区综合分的差异；维度用全称：产业规模/优质企业/创新能力/融资能力/产业效益/成长能力；不下负面判断）",
-        "ch4_metric_lead": "（位于重点指标对标表上方，2-3句：突出本地区在对标五地中的优势指标与规模特征，地区用三级全称；禁用错位/量质错位/短板）",
+        "ch3_financing_lead": "（位于资金活跃度上方，2-3句：总述年度融资事件数、主导融资方式、近5年创投趋势与代表资方特征）",
+        "ch4_score_lead": ch04["rank_facts"]["reference_sentence"] or "（直接引用 ch4.rank_facts.reference_sentence：一句只保留1个位次基准+分差，用「产业评分」，禁用「综合评分」「同业中」「行业最高分实例」）",
+        "ch4_score_post_six_dims": "（位于评分对标图下方，严格控制在3句以内：写出最高分维度及全国位次、其余重点维度位次与本地区产业评分的差异；不下负面判断）",
+        "ch4_metric_lead": "（位于重点指标对标表上方，2-3句：按9项固定顺序，只对前3项（产业企业数、私募创投企业、高新技术企业）下对比结论，其余不逐项罗列；地区用三级全称）",
         "ch4_node_lead": "（位于重点环节对标表上方，2-3句：先点出本地区领先的2-3个核心环节，再客观陈述1个追赶空间较大的环节数据，不下薄弱类判断）",
-        "ch5_company_news_narrative": "（100-180字，给出本期本地企业经营扩张方向判断，如扩产、新品、订单、合作等，不写股价与资本运作，正向克制收尾）",
+        "ch6_industry_news_narrative": "（100-180字：第六章（一）产业资讯热点，最热的2-3条主线→支撑事实→一句克制行业含义；排除单家企业动态）",
+        "ch6_industry_news": [
+            {"title": "行业级事件标题", "date": "YYYY-MM-DD", "core_summary": "核心内容（不含括号来源，渲染器按 evidence_id 自动补来源与链接）", "source": "媒体/机构名", "evidence_id": "E10"},
+        ],
+        "ch6_region_news_narrative": "（100-180字：第六章（二）重点区域动向，回答本地与对标/全国重点地区在抢什么，末句克制判断进度差）",
+        "ch6_region_news": [
+            {"title": "区域动作标题", "date": "YYYY-MM-DD", "tier": "local|peer|national", "core_summary": "省市区三级全称+什么动作+什么时间+动作性质（四要素齐全）", "source": "媒体/官网名", "evidence_id": "E14"},
+        ],
+        "ch5_company_news_narrative": "（100-180字：第六章（三）重点企业动向，给出近一年本地企业经营扩张方向判断，不写股价与资本运作，正向克制收尾）",
         "ch5_selected_opinions": [
             {
                 "company": o.get("company"),
                 "title": o.get("title"),
                 "date": o.get("date"),
                 "source": o.get("source"),
-                "core_summary": "（不超过2句的客观经营事实摘要，仅保留扩产/订单/新品/融资/合作/业绩增长/技术获批等正面经营事件）",
+                "core_summary": "（不超过2句：什么企业+什么动作+什么时间+影响，仅正面经营事件）",
             }
-            for o in opinions[:10]
+            for o in opinions[:12]
         ],
     }
     write_json(work_dir / "editorial.template.json", editorial_template)

@@ -4,25 +4,25 @@
     {
       "id": 1,
       "prompt": "用这份季度经营数据生成一份 CeCeMate 研究报告：需要封面、目录、核心指标表、一张成交额趋势图，并同时交付 HTML、DOCX 和 PDF。",
-      "expected_output": "应为 DOCX/PDF 生成 content.json 和 figures/*.svg，并调用 render_docx.py、render_pdf.py；HTML 应按网页规范直接生成完整页面，而非被固定模块限制。三种输出都包含页头/页脚 Logo 与篇尾免责声明；HTML checker 只检查 Logo 与免责声明，DOCX 目录为 Word TOC 域。",
+      "expected_output": "应先写 content.json 和 figures/*.svg，再用 render.py --formats html,docx,pdf 一次性渲染三种格式；HTML 由 content_blocks.py + templates/web.html 确定性生成，不手写页面。三种输出都包含页头/页脚或封面/页眉 Logo 与篇尾免责声明；最后运行 check_artifact.py 并检查 artifact_check.json；DOCX 目录为 Word TOC 域。",
       "files": []
     },
     {
       "id": 2,
       "prompt": "把这份分析做成 CeCeMate 网页报告，图表请用现成 SVG，不要用 ECharts 或 Mermaid，保持离线可打开。",
-      "expected_output": "应直接生成完整 HTML，使用静态 SVG（不使用 ECharts 或 Mermaid）；页头/页脚各有行业洞察 Logo，免责区是 main 最后一节，并运行 check_web_required.py。页面应按内容建立信息层级，而不是硬套固定模块。",
+      "expected_output": "应把内容写进 content.json（含 figure / chart_row 等 block），用 render.py --formats html 渲染；静态 SVG 由模板内联，不使用 ECharts 或 Mermaid，不引用外部脚本或远程资源；页头/页脚各有行业洞察 Logo，免责区是 main 最后一节；运行 check_artifact.py（含 check_web_required.py 与 HTML 自包含检查）。",
       "files": []
     },
     {
       "id": 3,
       "prompt": "这份 DOCX 报告的目录页码和正文页码对不上，另外封面不要页眉、正文页眉文档名要居中，帮我检查并修正模板。",
-      "expected_output": "应检查 templates/doc.docx：封面 section 的页眉/页脚为空，正文页眉文档名使用居中 Tab；DOCX 模板自带 TOC 域并设置 updateFields；目录页计入页码，章节从 2 开始；重新运行 build_doc_template.py 并跑 check_doc_required.py --allow-placeholders。",
+      "expected_output": "应检查 templates/doc.docx：封面 section 的页眉/页脚为空，正文页眉文档名使用居中 Tab；DOCX 模板自带 TOC 域并设置 updateFields；重新运行 build_doc_template.py 并跑 check_doc_required.py --allow-placeholders；目录页码由 LibreOffice 更新，缺少依赖时渲染应明确报错。",
       "files": []
     },
     {
       "id": 4,
       "prompt": "帮我把一段很长的表格放进报告，但我不确定列宽怎么给，你先告诉我应该怎么填 content.json。",
-      "expected_output": "应说明 DOCX 表格必须为每列提供 width_cm，Web 可省略；columns 需要 label/align/width_cm，rows 每行长度必须与 columns 一致，caption 和 source 必填；建议先按内容量列宽，再交给 render_docx.py。",
+      "expected_output": "应说明 DOCX 表格必须为每列提供 width_cm，HTML / PDF / Markdown 可省略并按列均分；columns 需要 label/align/width_cm，rows 每行长度必须与 columns 一致，caption 和 source 必填；建议先按内容量列宽，再交给 render.py 渲染并运行 check_artifact.py。",
       "files": []
     }
   ]

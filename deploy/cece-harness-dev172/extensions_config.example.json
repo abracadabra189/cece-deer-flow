@@ -62,7 +62,7 @@
       ]
     },
     "qwen-enhanced-search": {
-      "enabled": false,
+      "enabled": true,
       "type": "http",
       "url": "https://dashscope.aliyuncs.com/api/v1/mcps/EnhancedSearch/mcp",
       "headers": {
@@ -120,7 +120,9 @@
       ],
       "env": {
         "REGION_MCP_CONFIG": "/app/backend/extensions_config.json",
-        "REGION_TASK_ROOT": "/app/backend/.deer-flow/region-tasks"
+        "REGION_TASK_ROOT": "/app/backend/.deer-flow/region-tasks",
+        "QWEN_ENHANCED_SEARCH_AUTHORIZATION": "$QWEN_ENHANCED_SEARCH_AUTHORIZATION",
+        "DASHSCOPE_API_KEY": "$DASHSCOPE_API_KEY"
       },
       "tool_name_prefix": true,
       "tool_call_timeout": 60,
@@ -133,6 +135,56 @@
         }
       ],
       "description": "按地区与产业提交区域产业发展监测报告后台采集任务，完成后交付本线程的分章材料、图表数据与成稿模板。"
+    },
+    "marketing": {
+      "enabled": true,
+      "type": "stdio",
+      "command": "/app/backend/.venv/bin/python",
+      "args": [
+        "-I",
+        "/app/skills/public/cecemate-marketing-financial-analysis/scripts/marketing_gateway.py"
+      ],
+      "env": {
+        "MARKETING_MCP_CONFIG": "/app/backend/extensions_config.json",
+        "MARKETING_TASK_ROOT": "/app/backend/.deer-flow/marketing-tasks"
+      },
+      "tool_name_prefix": true,
+      "tool_call_timeout": 60,
+      "task_toolsets": [
+        {
+          "name": "marketing-financial-collection",
+          "submit_tool": "submit_collection",
+          "status_tool": "status_collection",
+          "cancel_tool": "cancel_collection"
+        }
+      ],
+      "description": "按单户企业名称及可选上传三表提交营销前财务初筛后台采集与计算任务，完成后交付本线程的精简分析底稿与成稿模板。"
+    },
+    "risk": {
+      "enabled": true,
+      "type": "stdio",
+      "command": "/app/backend/.venv/bin/python",
+      "args": [
+        "-I",
+        "/app/skills/public/cecemate-enterprise-risk-report/scripts/risk_gateway.py"
+      ],
+      "env": {
+        "RISK_MCP_CONFIG": "/app/backend/extensions_config.json",
+        "RISK_TASK_ROOT": "/app/backend/.deer-flow/risk-tasks",
+        "QWEN_ENHANCED_SEARCH_AUTHORIZATION": "$QWEN_ENHANCED_SEARCH_AUTHORIZATION",
+        "DASHSCOPE_API_KEY": "$DASHSCOPE_API_KEY"
+      },
+      "tool_name_prefix": true,
+      "tool_call_timeout": 60,
+      "task_toolsets": [
+        {
+          "name": "enterprise-risk-collection",
+          "submit_tool": "submit_collection",
+          "status_tool": "status_collection",
+          "cancel_tool": "cancel_collection"
+        }
+      ],
+      "description": "按企业名单或筛选条件提交企业风险监控报告后台采集任务，完成后交付本线程的去重统计、重点企业深化证据与成稿材料。"
     },
     "enterprise": {
       "enabled": true,

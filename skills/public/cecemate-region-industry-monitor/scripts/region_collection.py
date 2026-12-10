@@ -5,6 +5,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+import re
 import threading
 from typing import Any, Callable
 
@@ -15,9 +16,14 @@ from report_data import (
     RECORDS,
     extract,
     extract_companies,
+    extract_enterprise_tags_list,
+    extract_financing_events,
+    extract_investors,
     extract_opinions,
     extract_policies,
     extract_portrait,
+    extract_region_from_address,
+    extract_search_pages,
     extract_tree,
     format_region_fullname,
     module_for,
@@ -452,7 +458,7 @@ def resolve_scope(dispatcher: Any, params: dict[str, Any]) -> dict[str, Any]:
             raise NeedsClarification(
                 {
                     "field": "industry",
-                    "message": f"产业「{industry_kw}」未唯一命中新华特色产业链根节点，请从候选中选择目标产业口径：",
+                    "message": f"产业「{industry_kw}」未唯一命中行业洞察新华产业链根节点，请从候选中选择目标产业口径：",
                     "candidates": ind["candidates"],
                 }
             )
@@ -502,7 +508,13 @@ def _select_benchmark_peers(
             )
         ]
         if picked:
-            return picked[:max_peers]
+            if len(picked) >= max_peers:
+                return picked[:max_peers]
+            picked_codes = {str(r.get("区域代码") or "") for r in picked}
+            rem = [r for r in others if str(r.get("区域代码") or "") not in picked_codes]
+            if isinstance(local_score, (int, float)):
+                rem.sort(key=lambda r: abs(float(r.get("产业综合得分") or 0.0) - float(local_score)))
+            return (picked + rem)[:max_peers]
 
     if isinstance(local_score, (int, float)):
         scored = sorted(
@@ -606,6 +618,16 @@ def run_collection(
             {"root_code": ic, "industry_type": it, "region_code": prov_code, "depth": 4},
             "chain",
         )
+    # 1209(3): For district-level reports, also fetch parent city portrait so Ch3(2) shows all districts in the city
+    city_code: str | None = None
+    if scope.get("region_level") in ("区县", "区县级") and len(rc) == 6:
+        city_code = f"{rc[:2]}0000" if f"{rc[:2]}0000" in MUNICIPALITY_CODES else f"{rc[:4]}00"
+        if city_code != prov_code and city_code != rc:
+            stage1_tasks["portrait_city"] = (
+                "get_industry_company_portrait",
+                {"industry_code": ic, "industry_type": it, "region_code": city_code, "park_top_n": 10, "scale_years": 12},
+                "basic",
+            )
 
     # Stage 3, 4, 5, 6 independent calls can also run concurrently
     ctype, crange = contrast_params_for(rc, scope["region_level"])
@@ -638,14 +660,32 @@ def run_collection(
             },
             "financing",
         )
-        stage1_tasks["investors"] = (
-            "get_industry_investors",
+        stage1_tasks["fin_events_vc"] = (
+            "get_industry_financing_events",
             {
                 "industry_codes": [ic],
                 "industry_type": it,
                 "region_code": rc,
-                "date_range": {"start_date": one_year_ago, "end_date": scope["as_of"]},
-                "page_size": 20,
+                "financing_type": "创投融资",
+                "date_range": {"start_date": f"{cur_year}-01-01", "end_date": scope["as_of"]},
+                "sort_by": "融资日期",
+                "sort_desc": True,
+                "page": 1,
+                "page_size": 10,
+            },
+            "financing",
+        )
+        stage1_tasks["investors"] = (
+            "get_industry_investors",
+            {
+                "industry_code": ic,
+                "industry_type": it,
+                # Mod 16: National scope (no region_code), sorted by 2026 event count descending
+                "date_range": {"start_date": f"{cur_year}-01-01", "end_date": scope["as_of"]},
+                "sort_by": "投资事件数",
+                "sort_order": "降序",
+                "page": 1,
+                "page_size": 10,
             },
             "financing",
         )
@@ -677,10 +717,10 @@ def run_collection(
                 "region_codes": [rc],
                 "industry_codes": [ic],
                 "industry_type": it,
-                "sort_by": "综合评分",
-                "sort_order": "降序",
+                "sort_by": "INDUSTRY_RELEVANCE_1",
+                "sort_order": "DESC",
                 "page": 1,
-                "page_size": 20,
+                "page_size": 50,
             },
             "companies",
         )
@@ -709,6 +749,11 @@ def run_collection(
         extract_portrait(data_of("portrait_prov"))
         if data_of("portrait_prov")
         else portrait_local
+    )
+    portrait_city = (
+        extract_portrait(data_of("portrait_city"))
+        if data_of("portrait_city")
+        else (portrait_prov if (city_code and city_code == prov_code and portrait_prov) else {})
     )
     portrait_nat = extract_portrait(data_of("portrait_nat")) if data_of("portrait_nat") else {}
     evaluation = data_of("eval")
@@ -780,11 +825,16 @@ def run_collection(
         if ncode and ncode not in core_node_codes:
             core_node_codes.append(ncode)
 
-    # Mod 6: Sub-region codes (top 10) for fetching exact grade & 3-level fullname
+    # Mod 6 + 1209(3): Sub-region codes (top 10) for fetching exact grade & 3-level fullname
+    sub_dist_source = (
+        (portrait_city.get("region_distribution") or [])
+        if scope.get("region_level") in ("区县", "区县级") and portrait_city
+        else (portrait_local.get("region_distribution") or [])
+    )
     sub_reg_codes = [
-        str(r.get("行政区划代码") or "")
-        for r in (portrait_local.get("region_distribution") or [])[:10]
-        if isinstance(r, dict) and r.get("行政区划代码")
+        str(r.get("行政区划代码") or r.get("区域代码") or "")
+        for r in sub_dist_source[:10]
+        if isinstance(r, dict) and (r.get("行政区划代码") or r.get("区域代码"))
     ]
     sub_ctype = "城市级" if scope.get("region_level") == "省级" else "区县级"
 
@@ -890,9 +940,14 @@ def run_collection(
                     "grade": p.get("产业等级"),
                     "national_rank": p.get("全国排名"),
                     "company_total": pp.get("company_total"),
+                    "pevc": qmap.get("私募创投企业"),
                     "high_tech": qmap.get("高新技术企业"),
+                    "tech_sme": qmap.get("科技型中小企业"),
+                    "specialized_sme": qmap.get("专精特新中小企业"),
                     "little_giant": qmap.get("专精特新小巨人"),
                     "a_share": qmap.get("A股上市"),
+                    "tech_center": qmap.get("企业技术中心"),
+                    "standard_setter": qmap.get("标准制定企业"),
                     "patent_total": pinnov.get("专利总量"),
                     "policy_count_2y": pol_total,
                 }
@@ -923,21 +978,64 @@ def run_collection(
             if loc_added >= 5:
                 break
 
-    # Stage 9: Companies & Opinions (Mod 22: positive operating-related events only)
+    # Stage 9: Companies & Opinions (Mod 11 & Mod 22: industry relevance sort; positive operating events only)
     companies_extracted = (
         extract_companies(data_of("companies"))
         if data_of("companies").get("列表")
         else {"total": None, "companies": []}
     )
     companies = companies_extracted.get("companies") or []
-    has_vscore = any(c.get("value_score") is not None for c in companies)
-    sort_note = "按平台综合评分降序" if has_vscore else "按注册资本降序，不代表产业地位排名"
+    sort_note = "按产业相关度（匹配度）降序"
+
+    # Mod 15: Financing events (recent 10; VC first, supplement with other non-empty types if < 10)
+    financing_events: list[dict[str, Any]] = []
+    if params.get("mode", "full") != "quick":
+        raw_events = extract_financing_events(data_of("fin_events_vc"), financing_type="创投融资")
+        if len(raw_events) < 10:
+            extra_types = [
+                str(x.get("融资类型") or "").strip()
+                for x in (data_of("fin_overview").get("融资类型分布") or [])
+                if isinstance(x, dict)
+                and str(x.get("融资类型") or "").strip()
+                and str(x.get("融资类型") or "").strip() != "创投融资"
+                and int(x.get("事件数") or 0) > 0
+            ][:2]
+            for ftype in extra_types:
+                resp_ex, _ = runner.call(
+                    "get_industry_financing_events",
+                    {
+                        "industry_codes": [ic],
+                        "industry_type": it,
+                        "region_code": rc,
+                        "financing_type": ftype,
+                        "date_range": {"start_date": f"{cur_year}-01-01", "end_date": scope["as_of"]},
+                        "sort_by": "融资日期",
+                        "sort_desc": True,
+                        "page": 1,
+                        "page_size": 10,
+                    },
+                    module="financing",
+                )
+                ex_data = (resp_ex or {}).get("数据") if isinstance(resp_ex, dict) else {}
+                if isinstance(ex_data, dict):
+                    raw_events.extend(extract_financing_events(ex_data, financing_type=ftype))
+        raw_events.sort(
+            key=lambda e: (
+                str(e.get("date") or ""),
+                float(e["amount_wan"]) if isinstance(e.get("amount_wan"), (int, float)) else -1.0,
+            ),
+            reverse=True,
+        )
+        financing_events = raw_events[:10]
+
+    # Mod 16: Active investors (national scope, 2026 event count desc, top 10)
+    active_investors = extract_investors(data_of("investors"))
 
     opinions: list[dict[str, Any]] = []
     if companies and params.get("mode", "full") != "quick":
-        targets = _pick_opinion_companies(companies, limit=8)
+        targets = _pick_opinion_companies(companies, limit=15)
         raw_ops: list[dict[str, Any]] = []
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        with ThreadPoolExecutor(max_workers=4) as pool:
             fmap = {
                 pool.submit(
                     runner.call,
@@ -961,13 +1059,211 @@ def run_collection(
                 resp, _ = fut.result()
                 if isinstance(resp, dict):
                     raw_ops.extend(extract_opinions(resp, company_name=cname))
-        opinions = _dedup_opinions(raw_ops, limit=10, max_per_company=2)
+        opinions = _dedup_opinions(raw_ops, limit=12, max_per_company=2)
+
+    # 1209(4): Enrich top-20 displayed companies with full tags (preserving 国家级/省级/市级 prefixes) & district/date
+    display_companies = companies[:20]
+    if display_companies and params.get("mode", "full") != "quick":
+        enrich_tasks: list[tuple[int, str, str, dict[str, Any]]] = []
+        for idx, c in enumerate(display_companies):
+            cname = str(c.get("name") or "").strip()
+            if not cname:
+                continue
+            cc_arg = {"credit_code": c["credit_code"]} if c.get("credit_code") else {}
+            if not c.get("qualifications"):
+                enrich_tasks.append((idx, "tags", "get_enterprise_tags", {"company_name": cname, **cc_arg}))
+            if not c.get("district") or not c.get("established_date"):
+                enrich_tasks.append((idx, "basic", "get_enterprise_basic", {"company_name": cname, **cc_arg}))
+        if enrich_tasks:
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                fmap_e = {
+                    pool.submit(runner.call, alias, args, module="companies"): (idx, kind)
+                    for idx, kind, alias, args in enrich_tasks
+                }
+                for fut in as_completed(fmap_e):
+                    check_cancel()
+                    idx, kind = fmap_e[fut]
+                    resp, _ = fut.result()
+                    rdata = (resp or {}).get("数据") if isinstance(resp, dict) else {}
+                    if not isinstance(rdata, dict):
+                        continue
+                    if kind == "tags":
+                        tags = extract_enterprise_tags_list(rdata)
+                        if tags:
+                            display_companies[idx]["qualifications"] = tags
+                    elif kind == "basic":
+                        if not display_companies[idx].get("district"):
+                            prov_s = str(rdata.get("所属省") or "").strip()
+                            city_s = str(rdata.get("所属市") or "").strip()
+                            dist_s = str(rdata.get("所属区县") or "").strip()
+                            if prov_s in ("北京市", "上海市", "天津市", "重庆市"):
+                                loc_full = f"{prov_s}{dist_s}" if dist_s else prov_s
+                            else:
+                                loc_full = "".join(p for p in (prov_s, city_s, dist_s) if p)
+                            if not loc_full:
+                                loc_full = extract_region_from_address(
+                                    rdata.get("注册地址") or rdata.get("企业地址") or rdata.get("经营地址")
+                                ) or ""
+                            if loc_full:
+                                display_companies[idx]["district"] = loc_full
+                        if not display_companies[idx].get("established_date") and rdata.get("成立日期"):
+                            est_v = str(rdata["成立日期"])[:10]
+                            display_companies[idx]["established_date"] = est_v
+                            display_companies[idx]["established_year"] = est_v[:4]
+
+    # District-level report fallback: if a company's district is empty or bare municipality name, fill local full name
+    if scope.get("region_level") in ("区县", "区县级"):
+        local_full = str(scope.get("full_region_name") or scope.get("region_name") or "")
+        bare_munis = {"北京市", "上海市", "天津市", "重庆市"}
+        for c in display_companies:
+            d_val = str(c.get("district") or "").strip()
+            if not d_val or d_val in bare_munis:
+                c["district"] = local_full
+
+    # v9.0 External Web Search (qwen-enhanced-search.search_pro) for Ch1 Overview & Ch6(1)(2)
+    external_search: dict[str, Any] = {
+        "enabled": False,
+        "ch1_pages": [],
+        "ch6_industry_pages": [],
+        "ch6_region_pages": [],
+    }
+    search_avail = getattr(disp, "is_server_available", lambda _s: True)("qwen-enhanced-search")
+    if search_avail and params.get("mode", "full") != "quick":
+        ind_name = str(scope.get("industry_name") or "")
+        reg_name = str(scope.get("full_region_name") or scope.get("region_name") or "")
+        peer_names = [
+            str(p.get("region_name") or p.get("short_name") or "")
+            for p in benchmark_peers
+            if str(p.get("region_code") or "") != rc
+        ][:3]
+        peer_q = " ".join(peer_names[:2]) if peer_names else "北京 上海 深圳"
+        ext_queries: list[tuple[str, str, dict[str, Any]]] = [
+            ("ch1_intro", "ch1", {"query": f"{ind_name} 产业定义 技术构成 产业链位置 发展历程 阶段", "timeRange": "NoLimit"}),
+            ("ch1_scale", "ch1", {"query": f"{cur_year} 全球 中国 {ind_name} 市场规模 增长率 渗透率 预测 权威报告", "timeRange": "NoLimit"}),
+            ("ch1_pattern", "ch1", {"query": f"{cur_year} 全球 {ind_name} 区域格局 亚太 欧美 中国 竞争格局 国产化率 产业集群", "timeRange": "NoLimit"}),
+            ("ch6_ind", "ch6_ind", {"query": f"{cur_year} {ind_name} 展会 论坛 标准发布 技术突破 行业榜单 重大事件", "timeRange": "OneYear"}),
+            ("ch6_reg_local", "ch6_reg", {"query": f"{reg_name} {ind_name} 行动计划 试点 园区 基地 签约 场景开放", "timeRange": "OneYear"}),
+            ("ch6_reg_peer", "ch6_reg", {"query": f"{peer_q} {ind_name} 试点 基地 示范区 行动计划 重大项目", "timeRange": "OneYear"}),
+            ("ch6_reg_nat", "ch6_reg", {"query": f"全国 {ind_name} 国家级基地 示范区 试点 跨区域协同 重大落地", "timeRange": "OneYear"}),
+        ]
+        ch1_pages: list[dict[str, Any]] = []
+        ch6_ind_pages: list[dict[str, Any]] = []
+        ch6_reg_pages: list[dict[str, Any]] = []
+        any_ok = False
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            fmap_s = {
+                pool.submit(runner.call, "search_pro", qargs, module="external"): (qtag, bucket)
+                for qtag, bucket, qargs in ext_queries
+            }
+            for fut in as_completed(fmap_s):
+                check_cancel()
+                qtag, bucket = fmap_s[fut]
+                resp, err = fut.result()
+                if err or not isinstance(resp, dict):
+                    continue
+                any_ok = True
+                pages = extract_search_pages(resp, query_tag=qtag)
+                if bucket == "ch1":
+                    ch1_pages.extend(pages)
+                elif bucket == "ch6_ind":
+                    ch6_ind_pages.extend(pages)
+                elif bucket == "ch6_reg":
+                    ch6_reg_pages.extend(pages)
+
+        # Stage-2 adaptive fallback (at most 2 extra queries when recall is thin)
+        fallback_queries: list[tuple[str, str, dict[str, Any]]] = []
+        if any_ok and len(ch1_pages) < 3:
+            fallback_queries.append(
+                ("ch1_scale_fb", "ch1", {"query": f"{ind_name} 市场规模 产业报告 全球 中国", "timeRange": "NoLimit"})
+            )
+        local_reg_hits = [p for p in ch6_reg_pages if p.get("query_tag") == "ch6_reg_local"]
+        if any_ok and len(local_reg_hits) < 3:
+            short_reg = str(scope.get("region_name") or reg_name)
+            fallback_queries.append(
+                ("ch6_reg_local_fb", "ch6_reg", {"query": f"{short_reg} {ind_name} 政策 园区 项目 签约", "timeRange": "OneYear"})
+            )
+        for qtag, bucket, qargs in fallback_queries[:2]:
+            check_cancel()
+            resp, err = runner.call("search_pro", qargs, module="external")
+            if err or not isinstance(resp, dict):
+                continue
+            pages = extract_search_pages(resp, query_tag=qtag)
+            if bucket == "ch1":
+                ch1_pages.extend(pages)
+            elif bucket == "ch6_reg":
+                ch6_reg_pages.extend(pages)
+
+        def _dedup_pages(
+            plist: list[dict[str, Any]],
+            cap: int,
+            *,
+            max_per_host: int = 3,
+            exclude_urls: set[str] | None = None,
+        ) -> list[dict[str, Any]]:
+            seen_u: set[str] = set(exclude_urls or ())
+            host_cnt: dict[str, int] = {}
+            out_p: list[dict[str, Any]] = []
+            for p in plist:
+                u = p.get("url") or ""
+                if not u or u in seen_u:
+                    continue
+                h = str(p.get("hostname") or "").strip().lower()
+                if h and host_cnt.get(h, 0) >= max_per_host:
+                    continue
+                seen_u.add(u)
+                if h:
+                    host_cnt[h] = host_cnt.get(h, 0) + 1
+                out_p.append(p)
+                if len(out_p) >= cap:
+                    break
+            return out_p
+
+        # Interleave ch1 sub-tags (intro/scale/pattern) so no single query crowds out the others
+        ch1_by_tag: dict[str, list[dict[str, Any]]] = {}
+        for p in ch1_pages:
+            ch1_by_tag.setdefault(str(p.get("query_tag") or "ch1"), []).append(p)
+        ch1_interleaved: list[dict[str, Any]] = []
+        max_len_t = max((len(v) for v in ch1_by_tag.values()), default=0)
+        for i_t in range(max_len_t):
+            for tag_k in ("ch1_scale", "ch1_scale_fb", "ch1_pattern", "ch1_intro"):
+                lst = ch1_by_tag.get(tag_k) or []
+                if i_t < len(lst):
+                    ch1_interleaved.append(lst[i_t])
+        for tag_k, lst in ch1_by_tag.items():
+            if tag_k not in ("ch1_scale", "ch1_scale_fb", "ch1_pattern", "ch1_intro"):
+                ch1_interleaved.extend(lst)
+
+        dedup_ch1 = _dedup_pages(ch1_interleaved, 8, max_per_host=2)
+        dedup_ch6_ind = _dedup_pages(ch6_ind_pages, 10, max_per_host=2)
+        ind_urls = {p["url"] for p in dedup_ch6_ind if p.get("url")}
+        dedup_ch6_reg = _dedup_pages(ch6_reg_pages, 12, max_per_host=3, exclude_urls=ind_urls)
+
+        external_search = {
+            "enabled": any_ok,
+            "ch1_pages": dedup_ch1,
+            "ch6_industry_pages": dedup_ch6_ind,
+            "ch6_region_pages": dedup_ch6_reg,
+        }
+
+    # Resolve parent city_name for district-level Ch3(2) city-wide horizontal comparison
+    city_name = portrait_city.get("region_name") or ""
+    if not city_name and city_code:
+        # Derive parent city name from full_region_name (e.g. "上海市浦东新区" -> "上海市", "江苏省苏州市..." -> "苏州市")
+        frn = str(scope.get("full_region_name") or "")
+        rn = str(scope.get("region_name") or "")
+        prefix = frn[: -len(rn)] if rn and frn.endswith(rn) else frn
+        m_city = re.search(r"([^省自治区]+(?:市|自治州|地区|盟))$", prefix)
+        if m_city:
+            city_name = m_city.group(1)
+        elif city_code in MUNICIPALITY_CODES:
+            city_name = MUNICIPALITY_CODES[city_code]
 
     bundle = {
-        "scope": scope,
+        "scope": {**scope, "city_code": city_code, "city_name": city_name},
         "detail": data_of("detail"),
         "evaluation": evaluation,
         "portrait_local": portrait_local,
+        "portrait_city": portrait_city,
         "portrait_provincial": portrait_prov,
         "portrait_national": portrait_nat,
         "innovation_local": data_of("innov_local"),
@@ -983,12 +1279,15 @@ def run_collection(
         "benchmark_peers": benchmark_peers,
         "financing_overview": data_of("fin_overview"),
         "financing_trend": data_of("fin_trend"),
+        "financing_events": financing_events,
         "investors": data_of("investors"),
+        "active_investors": active_investors,
         "policies": policies[:10],
-        "companies": companies[:20],
+        "companies": display_companies,
         "companies_meta": {"total": companies_extracted.get("total")},
         "companies_sort_note": sort_note,
         "opinions": opinions,
+        "external_search": external_search,
     }
 
     runner.finalize()

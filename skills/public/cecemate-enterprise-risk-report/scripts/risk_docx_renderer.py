@@ -1,0 +1,895 @@
+"""Self-contained Word (.docx) renderer for enterprise risk monitoring reports.
+
+Renders fixed Figma-sourced covers (blue_wave / blue_silk, randomly selectable),
+summary page, TOC page, uniform body header/footer (matching previous cecemate-format),
+and matching fixed back cover without depending on cecemate-format.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+import random
+import re
+from typing import Any
+
+from docx import Document
+from docx.enum.section import WD_SECTION
+from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT, WD_TAB_LEADER
+from docx.oxml import OxmlElement, parse_xml
+from docx.oxml.ns import nsdecls, qn
+from docx.shared import Cm, Pt, RGBColor
+
+THEMES_DIR = Path(__file__).resolve().parents[1] / "assets" / "themes"
+AVAILABLE_THEMES: tuple[str, ...] = ("blue_wave", "blue_silk")
+
+FONT_NAME = "Microsoft YaHei"
+CN_NUMS = ("一", "二", "三", "四", "五", "六", "七", "八", "九", "十")
+
+# Figma design tokens extracted from skill 示例 (6652:75287 / 6690:79539 / 6721:82664 / 6721:83157 / 6721:83837)
+C_COVER_TITLE = RGBColor(0x0D, 0x3B, 0x7A)
+C_COVER_SUB = RGBColor(0x26, 0x2B, 0x35)
+C_PILL_TEXT = RGBColor(0x1B, 0x66, 0xC9)
+C_HEADING = RGBColor(0x1F, 0x23, 0x29)
+C_HEADING3 = RGBColor(0x0D, 0x3B, 0x7A)
+C_BODY = RGBColor(0x33, 0x3A, 0x45)
+C_MUTED = RGBColor(0x6B, 0x77, 0x85)
+C_HEADER_TITLE = RGBColor(0x7B, 0x83, 0x8C)
+C_FOOTER_NUM = RGBColor(0x7B, 0x83, 0x8C)
+C_TOC_L2 = RGBColor(0x4E, 0x59, 0x69)
+C_SOURCE_LABEL = RGBColor(0x1B, 0x66, 0xC9)
+
+HEX_PILL_BG = "EEF5FF"
+HEX_PILL_BORDER = "7AA9E6"
+HEX_HEADER_BORDER = "E0E6EB"
+HEX_TBL_HEADER = "F2F5FA"
+HEX_TBL_ZEBRA = "F9FBFD"
+HEX_TBL_BORDER = "E5E9F0"
+HEX_SOURCE_BG = "EEF5FF"
+HEX_SOURCE_BORDER = "A9CCF7"
+HEX_WARN_BG = "FFF7ED"
+HEX_WARN_BORDER = "F5C28B"
+
+A4_WIDTH_CM = 21.0
+A4_HEIGHT_CM = 29.7
+BODY_WIDTH_CM = 17.8  # 21.0 - 1.6*2
+
+
+def resolve_theme(theme: str = "random", *, rng: random.Random | None = None) -> str:
+    """Resolve requested theme ('random', 'blue_wave', 'blue_silk') to a concrete theme key."""
+    key = (theme or "random").strip().lower()
+    if key == "random":
+        chooser = rng or random
+        return chooser.choice(AVAILABLE_THEMES)
+    if key in AVAILABLE_THEMES:
+        return key
+    raise ValueError(f"不支持的主题风格：{theme}；可选 random / {' / '.join(AVAILABLE_THEMES)}")
+
+
+def _extract_year_and_month_label(period: str, fallback_date: str) -> tuple[str, str]:
+    """Extract ('2026', '2026年10月') from period string like '2026-10-01 至 2026-10-31'."""
+    m = re.search(r"(\d{4})[-/.年](\d{1,2})", period or "")
+    if m:
+        return m.group(1), f"{m.group(1)}年{int(m.group(2))}月"
+    m2 = re.search(r"(\d{4})[-/.年](\d{1,2})", fallback_date or "")
+    if m2:
+        return m2.group(1), f"{m2.group(1)}年{int(m2.group(2))}月"
+    today = date.today()
+    return str(today.year), f"{today.year}年{today.month}月"
+
+
+def _set_run_font(
+    run: Any,
+    *,
+    size_pt: float | None = None,
+    bold: bool | None = None,
+    color: RGBColor | None = None,
+    font_name: str = FONT_NAME,
+) -> None:
+    run.font.name = font_name
+    rpr = run._r.get_or_add_rPr()
+    rfonts = rpr.find(qn("w:rFonts"))
+    if rfonts is None:
+        rfonts = OxmlElement("w:rFonts")
+        rpr.insert(0, rfonts)
+    rfonts.set(qn("w:ascii"), font_name)
+    rfonts.set(qn("w:hAnsi"), font_name)
+    rfonts.set(qn("w:eastAsia"), font_name)
+    if size_pt is not None:
+        run.font.size = Pt(size_pt)
+    if bold is not None:
+        run.bold = bold
+    if color is not None:
+        run.font.color.rgb = color
+
+
+def _add_inline_markdown_runs(
+    paragraph: Any,
+    text: str,
+    *,
+    size_pt: float = 10.0,
+    color: RGBColor = C_BODY,
+    base_bold: bool = False,
+) -> None:
+    """Render plain text with **bold** spans cleanly into runs."""
+    parts = re.split(r"(\*\*[^*]+\*\*)", text or "")
+    for part in parts:
+        if not part:
+            continue
+        if part.startswith("**") and part.endswith("**") and len(part) > 4:
+            r = paragraph.add_run(part[2:-2])
+            _set_run_font(r, size_pt=size_pt, bold=True, color=C_HEADING if not base_bold else color)
+        else:
+            r = paragraph.add_run(part)
+            _set_run_font(r, size_pt=size_pt, bold=base_bold, color=color)
+
+
+def _add_behind_page_image(
+    paragraph: Any,
+    image_path: Path,
+    *,
+    width_cm: float = A4_WIDTH_CM,
+    height_cm: float = A4_HEIGHT_CM,
+    pos_x_cm: float = 0.0,
+    pos_y_cm: float = 0.0,
+) -> None:
+    """Insert an image anchored behind page text at exact page coordinates (Word & LibreOffice compatible)."""
+    run = paragraph.add_run()
+    inline_shape = run.add_picture(str(image_path), width=Cm(width_cm), height=Cm(height_cm))
+    inline = inline_shape._inline
+    cx = int(Cm(width_cm))
+    cy = int(Cm(height_cm))
+    px = int(Cm(pos_x_cm))
+    py = int(Cm(pos_y_cm))
+
+    doc_pr = inline.find(qn("wp:docPr"))
+    doc_id = doc_pr.get("id", "1") if doc_pr is not None else "1"
+    doc_name = doc_pr.get("name", image_path.name) if doc_pr is not None else image_path.name
+    graphic = inline.find(qn("a:graphic"))
+
+    anchor = parse_xml(
+        f'<wp:anchor {nsdecls("wp")} distT="0" distB="0" distL="0" distR="0" '
+        'simplePos="0" relativeHeight="251658240" behindDoc="1" locked="1" '
+        'layoutInCell="1" allowOverlap="1">'
+        '<wp:simplePos x="0" y="0"/>'
+        f'<wp:positionH relativeFrom="page"><wp:posOffset>{px}</wp:posOffset></wp:positionH>'
+        f'<wp:positionV relativeFrom="page"><wp:posOffset>{py}</wp:posOffset></wp:positionV>'
+        f'<wp:extent cx="{cx}" cy="{cy}"/>'
+        '<wp:effectExtent l="0" t="0" r="0" b="0"/>'
+        '<wp:wrapNone/>'
+        f'<wp:docPr id="{doc_id}" name="{doc_name}"/>'
+        '<wp:cNvGraphicFramePr/>'
+        '</wp:anchor>'
+    )
+    anchor.append(graphic)
+    parent = inline.getparent()
+    parent.replace(inline, anchor)
+
+
+def _set_cell_shading(cell: Any, fill_hex: str) -> None:
+    tc_pr = cell._tc.get_or_add_tcPr()
+    for existing in tc_pr.findall(qn("w:shd")):
+        tc_pr.remove(existing)
+    tc_pr.append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="{fill_hex}"/>'))
+
+
+def _set_cell_margins(cell: Any, *, top: int = 90, bottom: int = 90, left: int = 120, right: int = 120) -> None:
+    tc_pr = cell._tc.get_or_add_tcPr()
+    for existing in tc_pr.findall(qn("w:tcMar")):
+        tc_pr.remove(existing)
+    tc_pr.append(
+        parse_xml(
+            f'<w:tcMar {nsdecls("w")}>'
+            f'<w:top w:w="{top}" w:type="dxa"/>'
+            f'<w:bottom w:w="{bottom}" w:type="dxa"/>'
+            f'<w:left w:w="{left}" w:type="dxa"/>'
+            f'<w:right w:w="{right}" w:type="dxa"/>'
+            "</w:tcMar>"
+        )
+    )
+
+
+def _set_table_borders(
+    table: Any,
+    *,
+    top: tuple[str, str, str] | None = None,
+    bottom: tuple[str, str, str] | None = None,
+    left: tuple[str, str, str] | None = None,
+    right: tuple[str, str, str] | None = None,
+    inside_h: tuple[str, str, str] | None = None,
+    inside_v: tuple[str, str, str] | None = None,
+) -> None:
+    tbl_pr = table._tbl.tblPr
+    for existing in tbl_pr.findall(qn("w:tblBorders")):
+        tbl_pr.remove(existing)
+
+    def _edge(tag: str, spec: tuple[str, str, str] | None) -> str:
+        if spec is None:
+            return f'<w:{tag} w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+        val, sz, color = spec
+        return f'<w:{tag} w:val="{val}" w:sz="{sz}" w:space="0" w:color="{color}"/>'
+
+    xml = (
+        f'<w:tblBorders {nsdecls("w")}>'
+        + _edge("top", top)
+        + _edge("left", left)
+        + _edge("bottom", bottom)
+        + _edge("right", right)
+        + _edge("insideH", inside_h)
+        + _edge("insideV", inside_v)
+        + "</w:tblBorders>"
+    )
+    tbl_pr.append(parse_xml(xml))
+
+
+def _set_table_fixed_width(table: Any, width_cm: float) -> None:
+    tbl_pr = table._tbl.tblPr
+    for tag in ("w:tblW", "w:tblLayout"):
+        for el in tbl_pr.findall(qn(tag)):
+            tbl_pr.remove(el)
+    w_dxa = int(round(width_cm * 566.929))
+    tbl_pr.append(parse_xml(f'<w:tblW {nsdecls("w")} w:w="{w_dxa}" w:type="dxa"/>'))
+    tbl_pr.append(parse_xml(f'<w:tblLayout {nsdecls("w")} w:type="fixed"/>'))
+
+
+def _set_row_cant_split(row: Any) -> None:
+    tr_pr = row._tr.get_or_add_trPr()
+    tr_pr.append(parse_xml(f'<w:cantSplit {nsdecls("w")}/>'))
+
+
+def _set_row_header(row: Any) -> None:
+    tr_pr = row._tr.get_or_add_trPr()
+    tr_pr.append(parse_xml(f'<w:tblHeader {nsdecls("w")}/>'))
+
+
+def _add_pageref_field(paragraph: Any, bookmark_name: str, *, size_pt: float = 10.0, bold: bool = False, color: RGBColor = C_HEADING) -> None:
+    """Insert a dynamic Word PAGEREF field pointing to a heading bookmark."""
+    r1 = paragraph.add_run()
+    _set_run_font(r1, size_pt=size_pt, bold=bold, color=color)
+    r1._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="begin"/>'))
+
+    r2 = paragraph.add_run()
+    _set_run_font(r2, size_pt=size_pt, bold=bold, color=color)
+    instr = OxmlElement("w:instrText")
+    instr.set(qn("xml:space"), "preserve")
+    instr.text = f" PAGEREF {bookmark_name} \\h "
+    r2._r.append(instr)
+
+    r3 = paragraph.add_run()
+    _set_run_font(r3, size_pt=size_pt, bold=bold, color=color)
+    r3._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="separate"/>'))
+
+    r4 = paragraph.add_run("01")
+    _set_run_font(r4, size_pt=size_pt, bold=bold, color=color)
+
+    r5 = paragraph.add_run()
+    _set_run_font(r5, size_pt=size_pt, bold=bold, color=color)
+    r5._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="end"/>'))
+
+
+def _add_bookmark(paragraph: Any, bookmark_id: int, bookmark_name: str) -> None:
+    start = parse_xml(f'<w:bookmarkStart {nsdecls("w")} w:id="{bookmark_id}" w:name="{bookmark_name}"/>')
+    end = parse_xml(f'<w:bookmarkEnd {nsdecls("w")} w:id="{bookmark_id}"/>')
+    paragraph._p.insert(0, start)
+    paragraph._p.append(end)
+
+
+def _add_page_number_field(
+    paragraph: Any,
+    *,
+    size_pt: float = 9.0,
+    bold: bool = False,
+    color: RGBColor = C_FOOTER_NUM,
+) -> None:
+    """Insert a dynamic Word PAGE field."""
+    r1 = paragraph.add_run()
+    _set_run_font(r1, size_pt=size_pt, bold=bold, color=color)
+    r1._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="begin"/>'))
+
+    r2 = paragraph.add_run()
+    _set_run_font(r2, size_pt=size_pt, bold=bold, color=color)
+    instr = OxmlElement("w:instrText")
+    instr.set(qn("xml:space"), "preserve")
+    instr.text = " PAGE "
+    r2._r.append(instr)
+
+    r3 = paragraph.add_run()
+    _set_run_font(r3, size_pt=size_pt, bold=bold, color=color)
+    r3._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="separate"/>'))
+
+    r4 = paragraph.add_run("1")
+    _set_run_font(r4, size_pt=size_pt, bold=bold, color=color)
+
+    r5 = paragraph.add_run()
+    _set_run_font(r5, size_pt=size_pt, bold=bold, color=color)
+    r5._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="end"/>'))
+
+
+def _enable_update_fields_on_open(doc: Document) -> None:
+    settings = doc.settings.element
+    if settings.find(qn("w:updateFields")) is None:
+        settings.append(parse_xml(f'<w:updateFields {nsdecls("w")} w:val="true"/>'))
+
+
+def _configure_section_a4(
+    section: Any,
+    *,
+    top_cm: float,
+    bottom_cm: float,
+    left_cm: float,
+    right_cm: float,
+    header_cm: float = 1.1,
+    footer_cm: float = 1.1,
+) -> None:
+    section.page_width = Cm(A4_WIDTH_CM)
+    section.page_height = Cm(A4_HEIGHT_CM)
+    section.top_margin = Cm(top_cm)
+    section.bottom_margin = Cm(bottom_cm)
+    section.left_margin = Cm(left_cm)
+    section.right_margin = Cm(right_cm)
+    section.header_distance = Cm(header_cm)
+    section.footer_distance = Cm(footer_cm)
+
+
+def _clear_header_footer(section: Any) -> None:
+    for hf in (
+        section.header,
+        section.footer,
+        section.even_page_header,
+        section.even_page_footer,
+        section.first_page_header,
+        section.first_page_footer,
+    ):
+        hf.is_linked_to_previous = False
+        for p in list(hf.paragraphs):
+            p.text = ""
+        for t in list(hf.tables):
+            t._element.getparent().remove(t._element)
+
+
+def _set_paragraph_bottom_border(paragraph: Any, *, color: str = HEX_HEADER_BORDER, sz: str = "4") -> None:
+    ppr = paragraph._p.get_or_add_pPr()
+    for existing in ppr.findall(qn("w:pBdr")):
+        ppr.remove(existing)
+    ppr.append(
+        parse_xml(
+            f'<w:pBdr {nsdecls("w")}>'
+            f'<w:bottom w:val="single" w:sz="{sz}" w:space="1" w:color="{color}"/>'
+            "</w:pBdr>"
+        )
+    )
+
+
+def _build_body_header(header: Any, *, header_title: str, logo_path: Path) -> None:
+    """Uniform body header matching previous cecemate-format: left logo + right title + subtle bottom rule."""
+    header.is_linked_to_previous = False
+    p = header.paragraphs[0] if header.paragraphs else header.add_paragraph()
+    p.text = ""
+    # Use Normal style so Word/LibreOffice's built-in Header center tab stop does not intercept \t
+    p.style = "Normal"
+    p.paragraph_format.space_before = Pt(0)
+    p.paragraph_format.space_after = Pt(0)
+    p.paragraph_format.line_spacing = 1.0
+    p.paragraph_format.tab_stops.clear_all()
+    p.paragraph_format.tab_stops.add_tab_stop(Cm(BODY_WIDTH_CM), WD_TAB_ALIGNMENT.RIGHT)
+    _set_paragraph_bottom_border(p, color=HEX_HEADER_BORDER, sz="4")
+
+    if logo_path.is_file():
+        p.add_run().add_picture(str(logo_path), width=Cm(2.90), height=Cm(0.55))
+    rt = p.add_run(f"\t{header_title}")
+    _set_run_font(rt, size_pt=9.0, bold=False, color=C_HEADER_TITLE)
+
+
+def _build_body_footer(footer: Any) -> None:
+    """Uniform body footer matching previous cecemate-format: right-aligned 9pt PAGE number."""
+    footer.is_linked_to_previous = False
+    p = footer.paragraphs[0] if footer.paragraphs else footer.add_paragraph()
+    p.text = ""
+    p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    p.paragraph_format.space_before = Pt(0)
+    p.paragraph_format.space_after = Pt(0)
+    p.paragraph_format.line_spacing = 1.0
+    _add_page_number_field(p, size_pt=9.0, bold=False, color=C_FOOTER_NUM)
+
+
+def _add_callout_box(doc: Document, text: str, *, tone: str = "info", label: str | None = None) -> None:
+    fill = HEX_WARN_BG if tone == "warning" else HEX_SOURCE_BG
+    border = HEX_WARN_BORDER if tone == "warning" else HEX_SOURCE_BORDER
+    tbl = doc.add_table(rows=1, cols=1)
+    tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    _set_table_fixed_width(tbl, BODY_WIDTH_CM)
+    _set_table_borders(
+        tbl,
+        top=("dashed", "6", border),
+        bottom=("dashed", "6", border),
+        left=("dashed", "6", border),
+        right=("dashed", "6", border),
+    )
+    cell = tbl.cell(0, 0)
+    cell.width = Cm(BODY_WIDTH_CM)
+    _set_cell_shading(cell, fill)
+    _set_cell_margins(cell, top=110, bottom=110, left=160, right=160)
+    p = cell.paragraphs[0]
+    p.paragraph_format.space_before = Pt(0)
+    p.paragraph_format.space_after = Pt(0)
+    p.paragraph_format.line_spacing = 1.45
+    if label:
+        rl = p.add_run(f"{label}  ")
+        _set_run_font(rl, size_pt=8.5, bold=True, color=C_SOURCE_LABEL if tone != "warning" else RGBColor(0xB4, 0x53, 0x09))
+        rt = p.add_run(text)
+        _set_run_font(rt, size_pt=8.5, bold=False, color=C_MUTED)
+    else:
+        _add_inline_markdown_runs(p, text, size_pt=9.5, color=C_BODY)
+
+    sp = doc.add_paragraph()
+    sp.paragraph_format.space_before = Pt(0)
+    sp.paragraph_format.space_after = Pt(6)
+
+
+def _add_styled_table(
+    doc: Document,
+    *,
+    caption: str,
+    columns: list[dict[str, Any]],
+    rows: list[list[str]],
+    source: str | None = None,
+) -> None:
+    if caption:
+        cp = doc.add_paragraph()
+        cp.paragraph_format.space_before = Pt(8)
+        cp.paragraph_format.space_after = Pt(4)
+        cp.paragraph_format.keep_with_next = True
+        rc = cp.add_run(caption)
+        _set_run_font(rc, size_pt=9.5, bold=True, color=C_HEADING)
+
+    ncols = len(columns)
+    tbl = doc.add_table(rows=1 + len(rows), cols=ncols)
+    tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    _set_table_fixed_width(tbl, BODY_WIDTH_CM)
+    _set_table_borders(
+        tbl,
+        top=("single", "4", HEX_TBL_BORDER),
+        bottom=("single", "6", HEX_TBL_BORDER),
+        inside_h=("single", "4", "EDF0F5"),
+    )
+
+    raw_widths = [float(c.get("width_cm") or (BODY_WIDTH_CM / max(1, ncols))) for c in columns]
+    total_raw = sum(raw_widths) or BODY_WIDTH_CM
+    scaled_widths = [w * BODY_WIDTH_CM / total_raw for w in raw_widths]
+
+    # Header row
+    hdr_row = tbl.rows[0]
+    _set_row_header(hdr_row)
+    _set_row_cant_split(hdr_row)
+    for c_idx, col in enumerate(columns):
+        cell = hdr_row.cells[c_idx]
+        cell.width = Cm(scaled_widths[c_idx])
+        cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+        _set_cell_shading(cell, HEX_TBL_HEADER)
+        _set_cell_margins(cell, top=110, bottom=110, left=110, right=110)
+        p = cell.paragraphs[0]
+        p.alignment = WD_ALIGN_PARAGRAPH.RIGHT if col.get("align") == "right" else WD_ALIGN_PARAGRAPH.LEFT
+        p.paragraph_format.space_before = Pt(0)
+        p.paragraph_format.space_after = Pt(0)
+        r = p.add_run(str(col.get("label") or ""))
+        _set_run_font(r, size_pt=9.0, bold=True, color=C_MUTED)
+
+    # Data rows
+    for r_idx, row_vals in enumerate(rows):
+        row_obj = tbl.rows[r_idx + 1]
+        _set_row_cant_split(row_obj)
+        fill = HEX_TBL_ZEBRA if r_idx % 2 == 1 else "FFFFFF"
+        for c_idx in range(ncols):
+            cell = row_obj.cells[c_idx]
+            cell.width = Cm(scaled_widths[c_idx])
+            cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+            if fill != "FFFFFF":
+                _set_cell_shading(cell, fill)
+            _set_cell_margins(cell, top=95, bottom=95, left=110, right=110)
+            p = cell.paragraphs[0]
+            align = columns[c_idx].get("align")
+            p.alignment = WD_ALIGN_PARAGRAPH.RIGHT if align == "right" else WD_ALIGN_PARAGRAPH.LEFT
+            p.paragraph_format.space_before = Pt(0)
+            p.paragraph_format.space_after = Pt(0)
+            p.paragraph_format.line_spacing = 1.35
+            val = str(row_vals[c_idx]) if c_idx < len(row_vals) else ""
+            r = p.add_run(val)
+            _set_run_font(r, size_pt=8.8, bold=False, color=C_BODY)
+
+    # Gap + dashed source box matching Figma 正文1 (6721:83826)
+    if source:
+        sp = doc.add_paragraph()
+        sp.paragraph_format.space_before = Pt(0)
+        sp.paragraph_format.space_after = Pt(4)
+        clean_src = re.sub(r"^(?:数据来源|资料来源)[:：]\s*", "", source.strip())
+        _add_callout_box(doc, clean_src, tone="info", label="资料来源")
+    else:
+        sp = doc.add_paragraph()
+        sp.paragraph_format.space_before = Pt(0)
+        sp.paragraph_format.space_after = Pt(6)
+
+
+def _format_numbered_headings(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Assign chapter numbering ('一、...', '1.1 ...') matching Figma 正文1 & 目录."""
+    out: list[dict[str, Any]] = []
+    h1_idx = 0
+    h2_idx = 0
+    for blk in blocks:
+        if blk.get("type") != "heading":
+            out.append(blk)
+            continue
+        lvl = int(blk.get("level") or 1)
+        text = str(blk.get("text") or "").strip()
+        numbered = blk.get("numbered", True)
+        if lvl == 1:
+            if numbered:
+                h1_idx += 1
+                h2_idx = 0
+                cn = CN_NUMS[h1_idx - 1] if h1_idx <= len(CN_NUMS) else str(h1_idx)
+                display = f"{cn}、{text}"
+            else:
+                display = text
+            out.append({**blk, "_display_text": display})
+        elif lvl == 2:
+            if numbered and h1_idx > 0:
+                h2_idx += 1
+                display = f"{h1_idx}.{h2_idx} {text}"
+            else:
+                display = text
+            out.append({**blk, "_display_text": display})
+        else:
+            out.append({**blk, "_display_text": text})
+    return out
+
+
+def _cover_title_size_pt(title: str) -> float:
+    """Adapt cover title font size to avoid awkward 3-line mid-word wraps."""
+    length = len((title or "").strip())
+    if length <= 18:
+        return 27.0
+    if length <= 25:
+        return 24.0
+    return 21.5
+
+
+def _render_cover_section(
+    doc: Document,
+    *,
+    theme_dir: Path,
+    shared_dir: Path,
+    title: str,
+    month_label: str,
+    subtitle: str,
+) -> None:
+    sec = doc.sections[0]
+    _configure_section_a4(sec, top_cm=4.4, bottom_cm=2.0, left_cm=1.6, right_cm=3.8)
+    _clear_header_footer(sec)
+
+    # Full-bleed cover background (bottom-right dual logo already composited at exact Figma coordinates)
+    bg_p = doc.add_paragraph()
+    bg_p.paragraph_format.space_before = Pt(0)
+    bg_p.paragraph_format.space_after = Pt(0)
+    cover_bg = theme_dir / "cover_bg.png"
+    if cover_bg.is_file():
+        _add_behind_page_image(bg_p, cover_bg, width_cm=A4_WIDTH_CM, height_cm=A4_HEIGHT_CM)
+
+    # Date pill (2026年10月)
+    pill_tbl = doc.add_table(rows=1, cols=1)
+    pill_tbl.alignment = WD_TABLE_ALIGNMENT.LEFT
+    pill_w_cm = max(3.6, min(6.2, len(month_label) * 0.42 + 1.1))
+    _set_table_fixed_width(pill_tbl, pill_w_cm)
+    _set_table_borders(
+        pill_tbl,
+        top=("single", "6", HEX_PILL_BORDER),
+        bottom=("single", "6", HEX_PILL_BORDER),
+        left=("single", "6", HEX_PILL_BORDER),
+        right=("single", "6", HEX_PILL_BORDER),
+    )
+    pcell = pill_tbl.cell(0, 0)
+    pcell.width = Cm(pill_w_cm)
+    pcell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+    _set_cell_shading(pcell, HEX_PILL_BG)
+    _set_cell_margins(pcell, top=55, bottom=55, left=130, right=130)
+    pp = pcell.paragraphs[0]
+    pp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    pp.paragraph_format.space_before = Pt(0)
+    pp.paragraph_format.space_after = Pt(0)
+    pr = pp.add_run(month_label)
+    _set_run_font(pr, size_pt=13.5, bold=True, color=C_PILL_TEXT)
+
+    # Main report title (adaptive size for long titles)
+    tp = doc.add_paragraph()
+    tp.paragraph_format.space_before = Pt(16)
+    tp.paragraph_format.space_after = Pt(14)
+    tp.paragraph_format.line_spacing = 1.25
+    tr = tp.add_run(title)
+    _set_run_font(tr, size_pt=_cover_title_size_pt(title), bold=True, color=C_COVER_TITLE)
+
+    # Fixed subtitle matching Figma design
+    sp = doc.add_paragraph()
+    sp.paragraph_format.space_before = Pt(0)
+    sp.paragraph_format.space_after = Pt(0)
+    sr = sp.add_run(subtitle)
+    _set_run_font(sr, size_pt=16.0, bold=False, color=C_COVER_SUB)
+
+
+def _render_summary_section(doc: Document, *, shared_dir: Path, summary_paragraphs: list[str]) -> None:
+    sec = doc.add_section(WD_SECTION.NEW_PAGE)
+    # Keep right margin open for the Figma light-beam while giving enough width to stay on 1 page
+    _configure_section_a4(sec, top_cm=4.5, bottom_cm=2.2, left_cm=2.3, right_cm=4.8)
+    _clear_header_footer(sec)
+    for el in sec._sectPr.findall(qn("w:pgNumType")):
+        sec._sectPr.remove(el)
+
+    # Anchor summary_bg.png in the section header so it repeats automatically if summary ever spans 2 pages
+    summary_bg = shared_dir / "summary_bg.png"
+    if summary_bg.is_file():
+        sec.header.is_linked_to_previous = False
+        bg_p = sec.header.paragraphs[0] if sec.header.paragraphs else sec.header.add_paragraph()
+        bg_p.text = ""
+        bg_p.paragraph_format.space_before = Pt(0)
+        bg_p.paragraph_format.space_after = Pt(0)
+        _add_behind_page_image(bg_p, summary_bg, width_cm=A4_WIDTH_CM, height_cm=A4_HEIGHT_CM)
+
+    hp = doc.add_paragraph()
+    hp.paragraph_format.space_before = Pt(0)
+    hp.paragraph_format.space_after = Pt(16)
+    hr = hp.add_run("摘要")
+    _set_run_font(hr, size_pt=24.0, bold=True, color=C_HEADING)
+
+    for text in summary_paragraphs:
+        cleaned = str(text or "").strip()
+        if not cleaned:
+            continue
+        p = doc.add_paragraph()
+        p.paragraph_format.first_line_indent = Cm(0.74)
+        p.paragraph_format.line_spacing = 1.65
+        p.paragraph_format.space_before = Pt(0)
+        p.paragraph_format.space_after = Pt(8)
+        _add_inline_markdown_runs(p, cleaned, size_pt=10.5, color=C_BODY)
+
+
+def _render_toc_section(doc: Document, *, shared_dir: Path, toc_items: list[tuple[int, str, str]]) -> None:
+    sec = doc.add_section(WD_SECTION.NEW_PAGE)
+    _configure_section_a4(sec, top_cm=2.2, bottom_cm=2.0, left_cm=1.6, right_cm=1.6)
+    _clear_header_footer(sec)
+    for el in sec._sectPr.findall(qn("w:pgNumType")):
+        sec._sectPr.remove(el)
+
+    bg_p = doc.add_paragraph()
+    bg_p.paragraph_format.space_before = Pt(0)
+    bg_p.paragraph_format.space_after = Pt(0)
+    toc_bg = shared_dir / "toc_bg.png"
+    if toc_bg.is_file():
+        # Figma 6721:84760 is 826x200 -> 21.0cm x 5.08cm at top of page
+        _add_behind_page_image(bg_p, toc_bg, width_cm=A4_WIDTH_CM, height_cm=5.08, pos_x_cm=0.0, pos_y_cm=0.0)
+
+    compact = len(toc_items) > 24
+    hp = doc.add_paragraph()
+    hp.paragraph_format.space_before = Pt(4)
+    hp.paragraph_format.space_after = Pt(20 if compact else 28)
+    hr = hp.add_run("目录")
+    _set_run_font(hr, size_pt=24.0, bold=True, color=C_HEADING)
+
+    # Figma-style TOC entries with dynamic PAGEREF fields (auto-evaluated by Word & LibreOffice)
+    for level, label, bm_name in toc_items:
+        p = doc.add_paragraph()
+        p.paragraph_format.tab_stops.add_tab_stop(Cm(BODY_WIDTH_CM), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
+        if level == 1:
+            p.paragraph_format.left_indent = Cm(0.0)
+            p.paragraph_format.space_before = Pt(4 if compact else 7)
+            p.paragraph_format.space_after = Pt(2 if compact else 3.5)
+            p.paragraph_format.line_spacing = 1.05 if compact else 1.15
+            r = p.add_run(f"{label}\t")
+            _set_run_font(r, size_pt=10.5 if compact else 11.5, bold=True, color=C_HEADING)
+            _add_pageref_field(p, bm_name, size_pt=10.0 if compact else 10.5, bold=True, color=C_HEADING)
+        else:
+            p.paragraph_format.left_indent = Cm(0.9)
+            p.paragraph_format.space_before = Pt(1 if compact else 2)
+            p.paragraph_format.space_after = Pt(1.5 if compact else 2.5)
+            p.paragraph_format.line_spacing = 1.05 if compact else 1.15
+            r = p.add_run(f"{label}\t")
+            _set_run_font(r, size_pt=9.0 if compact else 9.8, bold=False, color=C_TOC_L2)
+            _add_pageref_field(p, bm_name, size_pt=8.8 if compact else 9.5, bold=False, color=C_TOC_L2)
+
+
+def _render_body_section(
+    doc: Document,
+    *,
+    shared_dir: Path,
+    header_title: str,
+    blocks: list[dict[str, Any]],
+) -> None:
+    sec = doc.add_section(WD_SECTION.NEW_PAGE)
+    _configure_section_a4(sec, top_cm=2.5, bottom_cm=2.2, left_cm=1.6, right_cm=1.6, header_cm=1.1, footer_cm=1.1)
+    _clear_header_footer(sec)
+
+    # Restart page numbering at 1 on body section (matches previous cecemate-format)
+    for el in sec._sectPr.findall(qn("w:pgNumType")):
+        sec._sectPr.remove(el)
+    sec._sectPr.append(parse_xml(f'<w:pgNumType {nsdecls("w")} w:start="1"/>'))
+
+    logo_path = shared_dir / "header_logo.png"
+    _build_body_header(sec.header, header_title=header_title, logo_path=logo_path)
+    _build_body_footer(sec.footer)
+
+    for blk in blocks:
+        btype = blk.get("type")
+        if btype == "toc":
+            continue
+        if btype == "heading":
+            lvl = int(blk.get("level") or 1)
+            text = str(blk.get("_display_text") or blk.get("text") or "").strip()
+            style_name = f"Heading {min(max(lvl, 1), 3)}"
+            p = doc.add_paragraph(style=style_name)
+            p.paragraph_format.keep_with_next = True
+            if lvl == 1:
+                p.paragraph_format.space_before = Pt(16)
+                p.paragraph_format.space_after = Pt(8)
+                r = p.add_run(text)
+                _set_run_font(r, size_pt=17.5, bold=True, color=C_HEADING)
+            elif lvl == 2:
+                p.paragraph_format.space_before = Pt(12)
+                p.paragraph_format.space_after = Pt(6)
+                r = p.add_run(text)
+                _set_run_font(r, size_pt=13.0, bold=True, color=C_HEADING)
+            else:
+                p.paragraph_format.space_before = Pt(8)
+                p.paragraph_format.space_after = Pt(4)
+                r = p.add_run(text)
+                _set_run_font(r, size_pt=11.0, bold=True, color=C_HEADING3)
+            bm_id = blk.get("_bm_id")
+            bm_name = blk.get("_bm_name")
+            if bm_id and bm_name:
+                _add_bookmark(p, int(bm_id), str(bm_name))
+        elif btype == "paragraph":
+            raw = str(blk.get("text") or "").strip()
+            if not raw:
+                continue
+            for sub in [s.strip() for s in raw.split("\n\n") if s.strip()]:
+                p = doc.add_paragraph()
+                p.paragraph_format.line_spacing = 1.6
+                p.paragraph_format.space_before = Pt(0)
+                p.paragraph_format.space_after = Pt(6)
+                if not sub.startswith("**【"):
+                    p.paragraph_format.first_line_indent = Cm(0.70)
+                _add_inline_markdown_runs(p, sub, size_pt=10.0, color=C_BODY)
+        elif btype == "list":
+            items = blk.get("items") or []
+            ordered = bool(blk.get("ordered", False))
+            for idx, item in enumerate(items, 1):
+                p = doc.add_paragraph()
+                p.paragraph_format.left_indent = Cm(0.6)
+                p.paragraph_format.line_spacing = 1.55
+                p.paragraph_format.space_before = Pt(0)
+                p.paragraph_format.space_after = Pt(4)
+                prefix = f"{idx}. " if ordered else "• "
+                rp = p.add_run(prefix)
+                _set_run_font(rp, size_pt=10.0, bold=True, color=C_HEADING3)
+                _add_inline_markdown_runs(p, str(item or "").strip(), size_pt=10.0, color=C_BODY)
+        elif btype == "callout":
+            _add_callout_box(doc, str(blk.get("text") or "").strip(), tone=str(blk.get("tone") or "info"))
+        elif btype == "table":
+            _add_styled_table(
+                doc,
+                caption=str(blk.get("caption") or "").strip(),
+                columns=blk.get("columns") or [],
+                rows=blk.get("rows") or [],
+                source=blk.get("source"),
+            )
+
+
+def _render_back_cover_section(doc: Document, *, theme_dir: Path) -> None:
+    sec = doc.add_section(WD_SECTION.NEW_PAGE)
+    _configure_section_a4(sec, top_cm=0.0, bottom_cm=0.0, left_cm=0.0, right_cm=0.0, header_cm=0.0, footer_cm=0.0)
+    _clear_header_footer(sec)
+    for el in sec._sectPr.findall(qn("w:pgNumType")):
+        sec._sectPr.remove(el)
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.paragraph_format.space_before = Pt(0)
+    p.paragraph_format.space_after = Pt(0)
+    p.paragraph_format.line_spacing = 1.0
+    back_bg = theme_dir / "back_cover.png"
+    if back_bg.is_file():
+        # Inline full-page picture (29.65cm height leaves 0.05cm guard against trailing blank page)
+        p.add_run().add_picture(str(back_bg), width=Cm(A4_WIDTH_CM), height=Cm(29.65))
+
+
+def render_risk_docx(
+    content_doc: dict[str, Any],
+    output_path: Path,
+    *,
+    theme: str = "random",
+    summary_paragraphs: list[str] | None = None,
+    include_toc: bool = True,
+    themes_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Render a complete A4 Word report (Cover -> Summary -> TOC -> Body -> Back Cover).
+
+    Returns metadata dict including the resolved theme name.
+    """
+    chosen_theme = resolve_theme(theme)
+    base_dir = themes_dir or THEMES_DIR
+    theme_dir = base_dir / chosen_theme
+    shared_dir = base_dir / "shared"
+
+    meta = content_doc.get("meta") or {}
+    title = str(meta.get("title") or "企业风险监测报告").strip()
+    period = str(meta.get("period") or "").strip()
+    header_title = str(meta.get("header_title") or title)[:40]
+    subtitle = str(meta.get("cover_subtitle") or "中国经济信息社上海总部").strip()
+    _, month_label = _extract_year_and_month_label(period, str(meta.get("date") or ""))
+
+    numbered_blocks = _format_numbered_headings(content_doc.get("blocks") or [])
+
+    doc = Document()
+    doc.settings.odd_and_even_pages_header_footer = False
+    _enable_update_fields_on_open(doc)
+
+    # Set default Normal style font
+    normal = doc.styles["Normal"]
+    normal.font.name = FONT_NAME
+    normal.font.size = Pt(10.0)
+    normal.font.color.rgb = C_BODY
+    rpr = normal.element.get_or_add_rPr()
+    rfonts = rpr.find(qn("w:rFonts"))
+    if rfonts is None:
+        rfonts = OxmlElement("w:rFonts")
+        rpr.insert(0, rfonts)
+    for attr in ("w:ascii", "w:hAnsi", "w:eastAsia"):
+        rfonts.set(qn(attr), FONT_NAME)
+
+    # 1. Fixed Cover
+    _render_cover_section(
+        doc,
+        theme_dir=theme_dir,
+        shared_dir=shared_dir,
+        title=title,
+        month_label=month_label,
+        subtitle=subtitle,
+    )
+
+    # 2. Summary Page (matching Figma 6690:79539)
+    sum_paras = [p for p in (summary_paragraphs or []) if str(p or "").strip()]
+    if sum_paras:
+        _render_summary_section(doc, shared_dir=shared_dir, summary_paragraphs=sum_paras)
+
+    # Assign stable bookmarks to Level 1 & 2 headings for dynamic TOC PAGEREF fields
+    bm_seq = 10
+    for blk in numbered_blocks:
+        if blk.get("type") == "heading" and int(blk.get("level") or 1) in (1, 2):
+            bm_seq += 1
+            blk["_bm_id"] = bm_seq
+            blk["_bm_name"] = f"_sec_h_{bm_seq}"
+
+    # 3. TOC Page (matching Figma 6721:82664; lists numbered body chapters & appendices)
+    if include_toc:
+        toc_items: list[tuple[int, str, str]] = []
+        for blk in numbered_blocks:
+            if blk.get("type") == "heading":
+                lvl = int(blk.get("level") or 1)
+                if lvl in (1, 2) and blk.get("_bm_name"):
+                    toc_items.append((lvl, str(blk.get("_display_text") or blk.get("text") or ""), str(blk["_bm_name"])))
+        _render_toc_section(doc, shared_dir=shared_dir, toc_items=toc_items)
+
+    # 4. Body Pages (uniform header/footer matching previous cecemate-format)
+    _render_body_section(
+        doc,
+        shared_dir=shared_dir,
+        header_title=header_title,
+        blocks=numbered_blocks,
+    )
+
+    # 5. Fixed Back Cover (matching chosen theme)
+    _render_back_cover_section(doc, theme_dir=theme_dir)
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    doc.save(str(output_path))
+    return {
+        "theme": chosen_theme,
+        "output": str(output_path),
+        "has_summary": bool(sum_paras),
+        "has_toc": bool(include_toc),
+    }

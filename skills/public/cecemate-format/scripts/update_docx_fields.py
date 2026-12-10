@@ -91,7 +91,7 @@ def update_with_uno(source: Path, target: Path, port: int) -> None:
 def update_fields(path: Path) -> None:
     executable = shutil.which("soffice") or shutil.which("libreoffice")
     if not executable:
-        raise RuntimeError("更新目录页码需要安装 LibreOffice")
+        raise RuntimeError("更新目录页码缺少 LibreOffice，请先安装")
     candidates = [
         os.environ.get("CECE_UNO_PYTHON"),
         str(Path(executable).parent / "python.exe"),
@@ -109,7 +109,7 @@ def update_fields(path: Path) -> None:
                 break
     if runtime is None:
         raise RuntimeError(
-            "更新目录页码需要 UNO Python，Linux 安装 python3-uno，或配置 CECE_UNO_PYTHON"
+            "更新目录页码缺少 UNO Python，Linux 安装 python3-uno，或配置 CECE_UNO_PYTHON"
         )
     with tempfile.TemporaryDirectory(prefix="cecemate-layout-") as directory:
         root = Path(directory)

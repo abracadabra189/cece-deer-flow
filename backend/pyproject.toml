@@ -40,6 +40,10 @@ dependencies = [
     "pyjwt>=2.13.0",
     "email-validator>=2.0.0",
     "e2b-code-interpreter>=2.8.1",
+    # Public CeCeMate artifact skills render the print HTML to PDF inside the
+    # Gateway sandbox. Keep the engine in the runtime dependency set so PDF is
+    # a real deliverable instead of an environment-dependent degradation.
+    "weasyprint>=70,<71",
 ]
 
 [project.optional-dependencies]

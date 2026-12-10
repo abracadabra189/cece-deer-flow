@@ -18,7 +18,16 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from weekly_brief import RELATIONS, aggregates, amount_alerts, classify, display_amount, metric_facts
+from weekly_brief import (
+    DEFAULT_ROUNDS,
+    RELATIONS,
+    aggregates,
+    amount_alerts,
+    classify,
+    clean_industry_label,
+    display_amount,
+    metric_facts,
+)
 from weekly_checks import check_editorial_compliance, format_violations
 
 SKILL = Path(__file__).resolve().parents[1]
@@ -117,14 +126,25 @@ def event_tables(events: list[dict], verified_controllers: dict[str, str]) -> st
                 )
             )
         groups.append(
-            f'<div class="group"><span class="g-ic" aria-hidden="true"></span><b>{h(chain)}</b></div>'
+            '<div class="industry-group">'
+            f'<h3 class="group"><span class="g-ic" aria-hidden="true"></span>{h(chain)}</h3>'
             + table(
                 "wk",
                 ["序号", "项目", "轮次", "金额", "产业节点", "实控人", "投资机构", "地区"],
                 rows,
             )
+            + "</div>"
         )
     return "".join(groups)
+
+
+def _strip_md(text: str) -> str:
+    """Strip inline Markdown markers (**, __, `, leading # headings) so raw syntax never leaks into HTML."""
+    s = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
+    s = re.sub(r"__(.+?)__", r"\1", s)
+    s = re.sub(r"`([^`]+)`", r"\1", s)
+    s = re.sub(r"^\s*#{1,6}\s+", "", s)
+    return s.replace("**", "").strip(" \u3000")
 
 
 def _resolve_editorial_text(text, facts: dict[str, str], structured: bool, field_name: str) -> str:
@@ -135,6 +155,7 @@ def _resolve_editorial_text(text, facts: dict[str, str], structured: bool, field
 
     if not isinstance(text, str):
         raise ValueError(f"{field_name} 的条目须为文本")
+    text = _strip_md(text)
     if structured and re.search(r"(?:均值|中位数|平均(?:金额)?)[为约是\s]*(?:人民币)?\d+(?:\.\d+)?\s*(?:亿|万)元", text):
         raise ValueError(f"{field_name} 本期汇总均值和中位数请引用 {{{{metric:disclosed}}}}、{{{{metric:after_top1}}}} 或 {{{{metric:after_top3}}}}")
     if structured:
@@ -150,17 +171,99 @@ def _resolve_editorial_text(text, facts: dict[str, str], structured: bool, field
     return re.sub(r"\{\{metric:([^{}]+)\}\}", resolve, text)
 
 
+def _split_long_insight_title(title: str, max_len: int = 28) -> tuple[str, str]:
+    """If an insight title exceeds max_len, split cleanly at punctuation so overflow moves into 现象."""
+    if len(title) <= max_len:
+        return title, ""
+    for sep_re in (r"[。；;]", r"[，,：:、]"):
+        for m in re.finditer(sep_re, title):
+            if 6 <= m.start() <= max_len:
+                head = title[: m.start()].strip(" \u3000：:；;，,")
+                tail = title[m.end() :].strip(" \u3000")
+                if head:
+                    return head, tail
+    return title, ""
+
+
 def insight_cards(lines: list[str]) -> str:
     cards = []
     for i, line in enumerate(lines, 1):
-        parts = re.split(r"(现象|解读|线索)[：:]", line)
-        title = parts[0].strip(" \n：:；;")
-        rows = [(label, value.strip(" \n；;")) for label, value in zip(parts[1::2], parts[2::2])]
+        cleaned = _strip_md(line)
+        parts = re.split(r"(现象|解读|线索)[：:]", cleaned)
+        title = _strip_md(parts[0]).strip(" \u3000\n：:；;*")
+        rows = [(label, _strip_md(value).strip(" \u3000\n；;")) for label, value in zip(parts[1::2], parts[2::2])]
         if not rows:
-            title, rows = "", [("现象", line)]
+            title, rows = "", [("现象", cleaned)]
+        elif len(title) > 28:
+            short_title, overflow = _split_long_insight_title(title, max_len=28)
+            title = short_title
+            if overflow:
+                for idx, (lbl, val) in enumerate(rows):
+                    if lbl == "现象":
+                        rows[idx] = (lbl, f"{overflow}；{val}" if val else overflow)
+                        break
+                else:
+                    rows.insert(0, ("现象", overflow))
         heading = f"<h3>{h(title)}</h3>" if title else ""
         cards.append(f'<div class="insight"><div class="insight-h">{badge(i)}{heading}</div>{key_values(rows, "insight-kv")}</div>')
     return "".join(cards)
+
+
+def _collect_editorial_errors(
+    notes: dict,
+    facts: dict[str, str],
+    events: list[dict],
+    proj_by_name: dict[str, dict],
+) -> list[str]:
+    """Collect all structural, metric-placeholder, and compliance errors in one pass to prevent multi-turn retry loops."""
+    errors: list[str] = []
+
+    ed_projects = notes.get("projects") or []
+    names = [p.get("company_name") for p in ed_projects if isinstance(p, dict)]
+    if len(set(names)) != len(names):
+        errors.append("重点项目主体须唯一")
+    if set(names) - proj_by_name.keys():
+        errors.append("重点项目须来自本次核验名单")
+    if set(names) != proj_by_name.keys() and not str(notes.get("project_gap") or "").strip():
+        errors.append("重点项目证据不足时请在 project_gap 说明未收录原因")
+    for p in ed_projects:
+        if not isinstance(p, dict):
+            errors.append("projects 的条目须为对象")
+            continue
+        pname = p.get("company_name")
+        if pname in proj_by_name and (not str(p.get("facts") or "").strip() or not str(p.get("observation") or "").strip()):
+            errors.append(f"{pname} 的投资理由（facts/observation）未完成")
+
+    def _check_text(val, field_name: str) -> None:
+        try:
+            _resolve_editorial_text(val, facts, True, field_name)
+        except ValueError as exc:
+            errors.append(str(exc))
+
+    for idx, item in enumerate(notes.get("signals") or []):
+        if isinstance(item, dict):
+            _check_text(item.get("title", ""), f"signals[{idx}].title")
+            _check_text(item.get("summary", ""), f"signals[{idx}].summary")
+        else:
+            _check_text(item, f"signals[{idx}]")
+
+    for idx, item in enumerate(notes.get("insights") or []):
+        if not isinstance(item, str) or item.strip():
+            _check_text(item, f"insights[{idx}]")
+
+    for idx, item in enumerate(notes.get("checks") or []):
+        if not isinstance(item, str) or item.strip():
+            _check_text(item, f"checks[{idx}]")
+
+    # Run compliance checks on string-safe copy so type errors in one field don't hide compliance errors in others
+    safe_notes = dict(notes)
+    safe_notes["insights"] = [x for x in (notes.get("insights") or []) if isinstance(x, str)]
+    safe_notes["checks"] = [x for x in (notes.get("checks") or []) if isinstance(x, str)]
+    violations = check_editorial_compliance(safe_notes, events, "")
+    for v in violations:
+        errors.append(f"[{v['rule']}] 字段 `{v['field']}` 命中「{v['snippet']}」→ {v['fix']}")
+
+    return errors
 
 
 def editorial_lines(items, facts: dict[str, str], structured: bool, *, as_insights: bool = False, field_name: str = "文案") -> str:
@@ -232,27 +335,27 @@ def project_card(proj_facts: dict, event: dict, editorial_proj: dict | None) -> 
     tags = "".join(f'<span class="tag">{h(tag)}</span>' for tag in (event["industry_chain"], event["industry_node"] or "待核"))
 
     # Team: deterministic graphy baseline + optional editorial team_note
-    team_text = str(ed.get("team") or "").strip()
+    team_text = _strip_md(str(ed.get("team") or ""))
     if not team_text:
         base_team = proj_facts.get("team_default") or "未公开"
-        note = str(ed.get("team_note") or "").strip()
+        note = _strip_md(str(ed.get("team_note") or ""))
         team_text = f"{base_team} {note}".strip() if note else base_team
     team_html = key_values([("实控人与团队", team_text)])
 
     # 6-row relations: deterministic from Python, optional editorial override if non-empty
     det_relations = proj_facts.get("relations") or {}
     ed_relations = ed.get("relations") if isinstance(ed.get("relations"), dict) else {}
-    rel_rows = [(k, str(ed_relations.get(k) or "").strip() or det_relations.get(k) or "未公开") for k in RELATIONS]
+    rel_rows = [(k, _strip_md(str(ed_relations.get(k) or "")) or det_relations.get(k) or "未公开") for k in RELATIONS]
     relations_html = key_values(rel_rows, "kv2")
 
     # Financing supplemental line
-    fin_note = str(ed.get("financing") or "").strip()
+    fin_note = _strip_md(str(ed.get("financing") or ""))
     if not fin_note:
         fin_note = f"入选依据：{proj_facts.get('reason', '本期重点样本')}。本轮出让比例：{proj_facts.get('equity_transfer_pct') or '未公开'}。"
 
     # Investment rationale (Block 5)
-    facts_text = str(ed.get("facts") or "").strip() or f"本期完成{event['finance_round']}融资，披露金额{event['amount_display']}。"
-    obs_text = str(ed.get("observation") or "").strip() or "后续持续跟踪商业化落地与产品交付进度。"
+    facts_text = _strip_md(str(ed.get("facts") or "")) or f"本期完成{event['finance_round']}融资，披露金额{event['amount_display']}。"
+    obs_text = _strip_md(str(ed.get("observation") or "")) or "后续持续跟踪商业化落地与产品交付进度。"
 
     # Peers (Block 6): Python-locked company/round/amount + editorial comparison text
     peer_rows = []
@@ -297,11 +400,74 @@ def project_card(proj_facts: dict, event: dict, editorial_proj: dict | None) -> 
     )
 
 
-def render(statistics: Path, output: Path, editorial: Path | None = None, *, receipt_dir: Path | None = None) -> dict:
+def _sanitize_filename(name: str) -> str:
+    cleaned = "".join("-" if ch in '\\/:*?"<>|' else ch for ch in (name or "").strip())
+    return cleaned.strip(" .") or "早期科技项目融资周报"
+
+
+def build_report_title(scope: dict, summary: dict) -> str:
+    """Deterministically build a descriptive Chinese report title from scope and period."""
+    regions = scope.get("regions")
+    if isinstance(regions, list) and regions:
+        region_prefix = "·".join(regions[:2]) + ("等" if len(regions) > 2 else "")
+    else:
+        region = str(scope.get("region") or "").strip()
+        region_prefix = region if region and region != "全国" else ""
+
+    industry = str(scope.get("industry") or "").strip()
+    tech_only = bool(scope.get("tech_only") or summary.get("tech_only"))
+    if industry:
+        subject = f"{industry}早期项目"
+    elif tech_only:
+        subject = "早期科技项目"
+    else:
+        subject = "早期项目"
+
+    selected_rounds = [str(r).removesuffix("轮") for r in (summary.get("selected_rounds") or []) if str(r).strip()]
+    if selected_rounds and set(selected_rounds) != set(DEFAULT_ROUNDS):
+        if len(selected_rounds) == 1:
+            round_part = f"{selected_rounds[0]}轮"
+        else:
+            round_part = "·".join(selected_rounds[:2]) + ("等" if len(selected_rounds) > 2 else "") + "轮"
+    else:
+        round_part = ""
+
+    start_d = date.fromisoformat(summary["start_date"])
+    end_d = date.fromisoformat(summary["end_date"])
+    span_days = (end_d - start_d).days + 1
+    if span_days <= 8:
+        period_word = "周报"
+    elif 25 <= span_days <= 35:
+        period_word = "月度盘点"
+    else:
+        period_word = "阶段盘点"
+
+    return f"{region_prefix}{subject}{round_part}融资{period_word}"
+
+
+def build_output_filename(scope: dict, summary: dict) -> str:
+    title = build_report_title(scope, summary)
+    stem = _sanitize_filename(f"{title}_{summary['start_date']}至{summary['end_date']}")
+    return f"{stem}.html"
+
+
+def render(
+    statistics: Path,
+    output: Path | None = None,
+    editorial: Path | None = None,
+    *,
+    out_dir: Path | None = None,
+    receipt_dir: Path | None = None,
+) -> dict:
     """Reuse a validated artifact only for identical inputs, mode, and destination."""
     report_data_path = statistics / "report-data.json"
     if not report_data_path.is_file():
         raise ValueError("缺少 statistics/report-data.json，请先完成后台取数")
+    if output is None:
+        if out_dir is None:
+            raise ValueError("必须提供输出路径或 --out-dir")
+        meta_data = read(report_data_path)
+        output = out_dir / build_output_filename(meta_data.get("scope") or {}, meta_data["summary"])
     sources = [report_data_path]
     if editorial is not None:
         sources.append(editorial)
@@ -353,15 +519,22 @@ def render_page(report_data_path: Path, output: Path, editorial: Path | None):
     indexed = {}
     tag_frequency: Counter = Counter()
     for row in events:
+        if isinstance(row.get("industry_node"), str) and row["industry_node"]:
+            row["industry_node"] = clean_industry_label(row["industry_node"]) or None
         idx_str = str(row["input_index"])
-        raw_labels = raw_ind_map.get(idx_str) or ([row["industry_node"]] if row.get("industry_node") else [])
+        raw_labels = [
+            clean_industry_label(lbl)
+            for lbl in (raw_ind_map.get(idx_str) or ([row["industry_node"]] if row.get("industry_node") else []))
+            if isinstance(lbl, str) and clean_industry_label(lbl)
+        ]
         tag_frequency.update(raw_labels)
         choice = choices.get(idx_str)
         if choice:
-            if choice.get("node") not in raw_labels or not str(choice.get("evidence") or "").strip() or choice.get("company_name") != row["company_name"]:
+            chosen_node = clean_industry_label(str(choice.get("node") or ""))
+            if chosen_node not in raw_labels or not str(choice.get("evidence") or "").strip() or choice.get("company_name") != row["company_name"]:
                 raise ValueError("节点核验须匹配本期事件、原始标签及依据")
-            row["industry_node"] = choice["node"]
-            row["industry_chain"] = classify(choice["node"])
+            row["industry_node"] = chosen_node
+            row["industry_chain"] = classify(chosen_node)
         indexed[idx_str] = row
 
     assigned = aggregates([r for r in events if r["industry_node"]], "industry_node", ranked=True)
@@ -402,22 +575,20 @@ def render_page(report_data_path: Path, output: Path, editorial: Path | None):
     checks_html = ""
     if editorial:
         proj_by_name = {p["company_name"]: p for p in data.get("projects") or []}
+        batch_errors = _collect_editorial_errors(notes, facts, events, proj_by_name)
+        if batch_errors:
+            if len(batch_errors) == 1:
+                raise ValueError(batch_errors[0])
+            numbered = "\n".join(f"{idx}. {msg}" for idx, msg in enumerate(batch_errors, 1))
+            raise ValueError(f"发现 {len(batch_errors)} 处问题，请用 write_file 一次性修正 editorial.json 后重跑渲染：\n{numbered}")
         ed_projects = notes.get("projects") or []
         names = [p["company_name"] for p in ed_projects]
-        if len(set(names)) != len(names):
-            raise ValueError("重点项目主体须唯一")
-        if set(names) - proj_by_name.keys():
-            raise ValueError("重点项目须来自本次核验名单")
-        if set(names) != proj_by_name.keys() and not str(notes.get("project_gap") or "").strip():
-            raise ValueError("重点项目证据不足时请在 project_gap 说明未收录原因")
         ed_by_name = {p["company_name"]: p for p in ed_projects}
         cards = []
         for pname in names:
             pf = proj_by_name[pname]
             ev = indexed[str(pf["input_index"])]
             ed_p = ed_by_name[pname]
-            if not str(ed_p.get("facts") or "").strip() or not str(ed_p.get("observation") or "").strip():
-                raise ValueError(f"{pname} 的投资理由（facts/observation）未完成")
             cards.append(project_card(pf, ev, ed_p))
         project_count = len(cards)
         projects_html = "".join(cards)
@@ -487,7 +658,16 @@ def render_page(report_data_path: Path, output: Path, editorial: Path | None):
         pending_text = f"待核节点 {len(pending)} 起，其中已披露合计 {amount(pending_sum)}"
     else:
         pending_text = f"待核节点 {len(pending)} 起（均未披露金额）"
-    nodes_html += paragraphs([f"{rest_text}；{pending_text}。"])
+    nodes_html += (
+        '<aside class="ranking-note"><h3><span class="ranking-note-icon" aria-hidden="true"></span>数据说明</h3>'
+        + paragraphs(
+            [
+                f"本期 {s['event_count']} 起融资事件覆盖 {len(chains)} 个产业，"
+                f"其中 {s['undisclosed_count']} 起未披露金额。{rest_text}；{pending_text}。"
+            ]
+        )
+        + "</aside>"
+    )
 
     region_scope_label = (
         "、".join(scope["regions"])
@@ -535,8 +715,9 @@ def render_page(report_data_path: Path, output: Path, editorial: Path | None):
         overview += f"，其中{round_overview}"
     overview += f"。{s['disclosed_count']} 起披露金额，合计 {amount(s['disclosed_amount_wan'])}。"
 
+    report_title = build_report_title(scope, s)
     slots = dict(
-        document_title="早期科技项目融资周报",
+        document_title=h(report_title),
         common_css=(VISUALS / "common.css").read_text(encoding="utf8").replace("{{cover_src}}", uri(VISUALS / "cover.jpg", "jpeg")),
         header_logo=(VISUALS / "header-logo.html").read_text(encoding="utf8").strip(),
         period_label=period,
@@ -573,7 +754,9 @@ def render_page(report_data_path: Path, output: Path, editorial: Path | None):
         draft.replace(output)
     return (
         {
+            "title": report_title,
             "path": str(output),
+            "files": [str(output)],
             "events": n,
             "disclosed_amount": amount(s["disclosed_amount_wan"]),
             "industries": len(chains),
@@ -589,11 +772,17 @@ def render_page(report_data_path: Path, output: Path, editorial: Path | None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("statistics", type=Path)
-    parser.add_argument("output", type=Path)
+    parser.add_argument("output", nargs="?", type=Path, default=None)
+    parser.add_argument("--out-dir", type=Path, default=None, help="output directory; filename is derived from scope and period")
     parser.add_argument("--editorial", type=Path)
     parser.add_argument("--receipt-dir", type=Path, help="writable cache for render receipts")
     args = parser.parse_args()
     try:
-        print(json.dumps(render(args.statistics, args.output, args.editorial, receipt_dir=args.receipt_dir), ensure_ascii=False))
+        print(
+            json.dumps(
+                render(args.statistics, args.output, args.editorial, out_dir=args.out_dir, receipt_dir=args.receipt_dir),
+                ensure_ascii=False,
+            )
+        )
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
         sys.exit(f"周报生成失败 {exc}")

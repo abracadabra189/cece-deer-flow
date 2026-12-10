@@ -1824,7 +1824,7 @@ License: MIT.
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
     THE SOFTWARE.
 
-## docx-preview 0.3.7
+## docx-preview 0.4.1
 
 License: Apache-2.0.
 

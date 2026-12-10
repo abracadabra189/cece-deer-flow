@@ -648,7 +648,7 @@ export async function mountOffice(root, context) {
     await new Promise((resolve) => setTimeout(resolve, 0));
     context.signal.throwIfAborted();
     try {
-      await renderDocument(view.document, paper, paper, {
+      const nodes = await renderDocument(view.document, {
         inWrapper: true,
         breakPages: true,
         ignoreWidth: false,
@@ -657,6 +657,8 @@ export async function mountOffice(root, context) {
         useBase64URL: false,
         ignoreFonts: true,
       });
+      context.signal.throwIfAborted();
+      paper.replaceChildren(...nodes);
     } catch (error) {
       view.dispose();
       throw error;
