@@ -34,9 +34,7 @@ import {
   buildComposerDraftKey,
   getSessionComposerDraftStorage,
   writeComposerDraft,
-  type ComposerDraftArtifactReference,
 } from "@/core/threads/composer-draft";
-import { getFileName } from "@/core/utils/files";
 
 import { ArtifactsProvider } from "../artifacts";
 import { CeceMateArtifactPanel } from "../artifacts/cecemate-artifact-panel";
@@ -167,11 +165,11 @@ function SkillCard({
 }
 
 function referencePreviewFilename(reference: SkillReferenceCase) {
-  const imageName = getFileName(reference.preview_image_path.trim());
-  return nonEmptyOr(
-    reference.artifact_name,
-    imageName ? imageName : `${reference.title}.png`,
+  const title = nonEmptyOr(reference.title, "参考案例").replace(
+    /\.(?:apng|avif|bmp|gif|ico|jpe?g|png|svg|webp)$/i,
+    "",
   );
+  return `${title}.png`;
 }
 
 function ReferenceCase({ reference }: { reference: SkillReferenceCase }) {
@@ -310,22 +308,7 @@ function CeceMateSkillsPageContent() {
     [catalogSkills, filter],
   );
 
-  const startSkill = (
-    skill: Skill,
-    prompt?: string | null,
-    includeReferences = false,
-  ) => {
-    const artifactReferences: ComposerDraftArtifactReference[] =
-      includeReferences
-        ? (skill.starter_references ?? []).map((reference, index) => ({
-            id: nonEmptyOr(
-              reference.id,
-              `skill:${skill.name}:reference:${index + 1}`,
-            ),
-            label: reference.name,
-            path: reference.path,
-          }))
-        : [];
+  const startSkill = (skill: Skill, prompt?: string | null) => {
     const skillToken = referenceToken(
       "skill",
       skill.name,
@@ -341,7 +324,7 @@ function CeceMateSkillsPageContent() {
       {
         text,
         skillName: null,
-        artifactReferences,
+        artifactReferences: [],
       },
     );
     router.push("/workspace/chats/new");
@@ -456,6 +439,10 @@ function CeceMateSkillsPageContent() {
                 </div>
               </DialogHeader>
 
+              {selected.reference_cases?.[0] && (
+                <ReferenceCase reference={selected.reference_cases[0]} />
+              )}
+
               {(selected.example_queries?.length ?? 0) > 0 && (
                 <section className="cecemate-skill-examples">
                   <h2>
@@ -484,24 +471,6 @@ function CeceMateSkillsPageContent() {
                   </div>
                 </section>
               )}
-
-              {selected.reference_cases?.[0] && (
-                <ReferenceCase reference={selected.reference_cases[0]} />
-              )}
-
-              <button
-                className="cecemate-skill-create-same"
-                onClick={() =>
-                  startSkill(selected, selected.starter_prompt, true)
-                }
-                type="button"
-              >
-                <span
-                  aria-hidden="true"
-                  style={catalogIcon("skills-create-same.svg")}
-                />
-                制作同款
-              </button>
             </>
           )}
         </DialogContent>

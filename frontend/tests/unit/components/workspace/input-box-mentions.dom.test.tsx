@@ -303,12 +303,32 @@ describe("mention selection focus", () => {
     expect(document.activeElement).toBe(editor);
     expect(referenceCaret(editor)).toBe(0);
     expect(window.getSelection()?.anchorNode?.nodeType).toBe(Node.TEXT_NODE);
-    expect(window.getSelection()?.anchorNode?.parentNode).toBe(editor);
+    expect(window.getSelection()?.anchorNode?.parentNode).toBe(boundaries[0]);
     expect(window.getSelection()?.anchorOffset).toBe(1);
 
     const range = window.getSelection()!.getRangeAt(0);
     range.insertNode(document.createTextNode("1"));
     expect(readReferenceEditor(editor)).toBe(`1${token}`);
+  });
+
+  it("shares one caret boundary between adjacent reference chips", () => {
+    const first = referenceToken("skill", "research", "research");
+    const second = referenceToken("skill", "analysis", "analysis");
+    saveDraft("adjacent-reference-carets", `${first}${second}`);
+    const { container } = renderComposer("adjacent-reference-carets");
+    const editor = container.querySelector<HTMLElement>(
+      '[contenteditable="true"]',
+    )!;
+    const boundaries = Array.from(
+      editor.querySelectorAll<HTMLElement>("[data-reference-caret-boundary]"),
+    );
+
+    expect(
+      boundaries.map((boundary) =>
+        Number(boundary.dataset.referenceCaretOffset),
+      ),
+    ).toEqual([0, first.length, first.length + second.length]);
+    expect(readReferenceEditor(editor)).toBe(`${first}${second}`);
   });
 
   it("selects a sole skill chip for copying on primary mouse down", () => {
