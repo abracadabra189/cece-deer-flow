@@ -79,6 +79,8 @@ config.yaml.bak
 /frontend/playwright-report/
 .gstack/
 .worktrees
+# Local skill/report run outputs (generated; never source)
+/runs/
 
 # CECE deployment runtime state: copied templates, the runtime home volume and its
 # dotenv. The baseline README says these must never be committed; ignoring the whole
