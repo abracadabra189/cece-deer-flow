@@ -16,6 +16,23 @@ const defaultAvatarAnimationDurationMs = 4042;
 const defaultAvatarAnimationSrc = `${assetRoot}/cecemate-avatar.webp`;
 const smallAvatarAnimationSrc = `${assetRoot}/cecemate-avatar-samll.apng`;
 const PROMPT_ONLY_FEATURED_SKILL = "商机清单";
+const featuredSkillBadgeDimensions: Record<
+  string,
+  { width: number; height: number }
+> = {
+  [`${assetRoot}/hot-skills/early-stage-project-weekly-badge.svg`]: {
+    width: 43,
+    height: 17,
+  },
+  [`${assetRoot}/hot-skills/business-opportunities-badge.svg`]: {
+    width: 33,
+    height: 17,
+  },
+  [`${assetRoot}/hot-skills/enterprise-risk-scan-badge.svg`]: {
+    width: 33,
+    height: 17,
+  },
+};
 
 function HiCeceMateTitle() {
   const [animationRevision, setAnimationRevision] = useState(0);
@@ -239,6 +256,12 @@ function FeaturedSkillCard({
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [previewing, setPreviewing] = useState(false);
+  const badgeDimensions = skill.badge_icon_path
+    ? (featuredSkillBadgeDimensions[skill.badge_icon_path] ?? {
+        width: 48,
+        height: 18,
+      })
+    : null;
   const showPreview = () => {
     if (!skill.hover_video_path) return;
     setPreviewing(true);
@@ -280,15 +303,15 @@ function FeaturedSkillCard({
       <div>
         <strong>
           <span>{skill.name}</span>
-          {skill.badge_icon_path && (
+          {skill.badge_icon_path && badgeDimensions && (
             <Image
               alt=""
               aria-hidden="true"
               className="home-card-badge"
-              height={18}
+              height={badgeDimensions.height}
               src={skill.badge_icon_path}
               unoptimized
-              width={48}
+              width={badgeDimensions.width}
             />
           )}
         </strong>

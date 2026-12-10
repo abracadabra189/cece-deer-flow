@@ -260,8 +260,8 @@ export function HomeNavigation() {
                 className="home-nav-content-reveal home-new-task-label"
                 src={assets + "new-task-label.svg"}
                 alt=""
-                width={80}
-                height={22}
+                width={78}
+                height={15}
               />
             )}
           </HomeNavigationLink>
