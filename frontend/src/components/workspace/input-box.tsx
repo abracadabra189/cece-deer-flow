@@ -198,6 +198,7 @@ import {
   extensionMentionMetadata,
   INLINE_REFERENCE_CLIPBOARD_TYPE,
   inlineReferences,
+  moveReferenceCaretAcrossChip,
   reconcileConversationReferences,
   MAX_EXPLICIT_SKILLS,
   referenceToken,
@@ -3278,6 +3279,20 @@ export function InputBox({
       // over Enter-to-submit. Skip it mid-composition, where Enter belongs to
       // the IME candidate rather than the list.
       if (!isIMEComposing(event, inlineSkillComposingRef.current)) {
+        if (
+          !event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.shiftKey &&
+          (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
+          moveReferenceCaretAcrossChip(
+            event.currentTarget,
+            event.key === "ArrowLeft" ? "left" : "right",
+          )
+        ) {
+          event.preventDefault();
+          return;
+        }
         if (
           !composerLocked &&
           !event.altKey &&

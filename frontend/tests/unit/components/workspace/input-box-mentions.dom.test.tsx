@@ -331,6 +331,22 @@ describe("mention selection focus", () => {
     expect(readReferenceEditor(editor)).toBe(`${first}${second}`);
   });
 
+  it("crosses a reference chip with one horizontal arrow press", () => {
+    const token = referenceToken("skill", "research", "research");
+    saveDraft("reference-arrow-navigation", token);
+    const { container } = renderComposer("reference-arrow-navigation");
+    const editor = container.querySelector<HTMLElement>(
+      '[contenteditable="true"]',
+    )!;
+
+    act(() => focusReferenceAt(editor, 0));
+    fireEvent.keyDown(editor, { key: "ArrowRight" });
+    expect(referenceCaret(editor)).toBe(token.length);
+
+    fireEvent.keyDown(editor, { key: "ArrowLeft" });
+    expect(referenceCaret(editor)).toBe(0);
+  });
+
   it("selects a sole skill chip for copying on primary mouse down", () => {
     const token = referenceToken("skill", "research", "research");
     saveDraft("sole-reference-copy", token);
