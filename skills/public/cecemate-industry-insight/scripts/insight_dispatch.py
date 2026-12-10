@@ -1,7 +1,7 @@
 """本地 MCP 调度器：实现监测技能 `UpstreamDispatcher` 的 `.call(alias, arguments)` 契约。
 
 与监测技能自带的 `region_client.UpstreamDispatcher`（读取 `REGION_MCP_CONFIG`）
-不同，本调度器直接复用 `industry-insight-report/scripts/mcp_client.py` 的
+不同，本调度器直接复用内部移植副本 `vendor/industry-insight-report/scripts/mcp_client.py` 的
 `MCPClient`，并按《全量工具说明-2026-12-08》的六服务拓扑路由：
 
 | 服务 | 端口 | 承载别名 |
@@ -341,8 +341,8 @@ class _Session:
 def _default_client_factory(service: str, url: str, timeout: float) -> Any:
     module = load_mcp_client()
     client_class = getattr(module, "MCPClient", None)
-    if client_class is None:  # pragma: no cover - 兄弟脚本结构变化
-        raise SkillDependencyError("industry-insight-report 的 mcp_client.py 未提供 MCPClient")
+    if client_class is None:  # pragma: no cover - 移植副本结构变化
+        raise SkillDependencyError("内部移植副本 mcp_client.py 未提供 MCPClient")
     return client_class(url, timeout=timeout)
 
 

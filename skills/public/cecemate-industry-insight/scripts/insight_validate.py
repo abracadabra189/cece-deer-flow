@@ -84,10 +84,10 @@ SECTION_HEADINGS = {
 
 
 def _validator_constants() -> tuple[set[float], set[float]]:
-    """复用 industry-insight-report 的豁免常量；兄弟脚本缺失时使用等价内置值。"""
+    """复用内部移植副本的豁免常量；副本缺失时使用等价内置值。"""
     try:
         module = load_validate_data()
-    except SkillDependencyError:  # pragma: no cover - 兄弟技能缺失时降级
+    except SkillDependencyError:  # pragma: no cover - 移植副本缺失时降级
         return set(range(1900, 2101)), {0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 100.0, 1000.0, 10000.0}
     years = {float(value) for value in getattr(module, "EXEMPT_YEARS", set())}
     consts = {float(value) for value in getattr(module, "EXEMPT_CONSTS", set())}
@@ -577,7 +577,7 @@ def build_allowed_numbers(materials: Materials, derived_values: Sequence[float] 
     # 口径字段（产业编码、地区编码、截至日）与可选补充数据同样是合法数字来源。
     _collect_numbers(materials.scope, allowed)
     _collect_numbers(materials.optional, allowed)
-    # 附录引用的重点分析方向框架来自已提交的兄弟技能参考文件，表格来源已注明。
+    # 附录引用的重点分析方向框架来自内部移植的参考数据，表格来源已注明。
     try:
         framework = load_framework_focus(
             materials.scope.get("industry_code") or "", materials.industry_name

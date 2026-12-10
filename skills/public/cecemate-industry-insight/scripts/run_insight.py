@@ -26,7 +26,7 @@ from insight_content import build_content  # noqa: E402
 from insight_dispatch import FixtureDispatcher, LocalDispatcher  # noqa: E402
 from insight_editorial import build_editorial  # noqa: E402
 from insight_materials import load_materials  # noqa: E402
-from insight_paths import FORMAT_RENDER, sibling_status  # noqa: E402
+from insight_paths import FORMAT_RENDER, dependency_status  # noqa: E402
 from insight_render import DEFAULT_FORMATS, render_artifacts  # noqa: E402
 from insight_validate import validate  # noqa: E402
 
@@ -71,9 +71,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--formats", default=",".join(DEFAULT_FORMATS), help="制品格式，逗号分隔")
     parser.add_argument("--title", default="", help="自定义报告标题")
-    parser.add_argument("--renderer", type=Path, default=None, help="渲染器路径，默认兄弟技能 render.py")
+    parser.add_argument("--renderer", type=Path, default=None, help="渲染器路径，默认内部 vendor/cecemate-format/scripts/render.py")
     parser.add_argument("--skip-render", action="store_true", help="只构建与校验，不渲染制品")
-    parser.add_argument("--skip-brand-checks", action="store_true", help="跳过兄弟技能品牌校验器")
+    parser.add_argument("--skip-brand-checks", action="store_true", help="跳过内部品牌校验器")
     parser.add_argument("--fixture", type=Path, default=None, help="离线夹具 JSON（不访问任何服务）")
     parser.add_argument("--mcp-host", default="", help="本地服务主机，默认自动探测")
     parser.add_argument("--timeout", type=float, default=900.0, help="渲染超时秒数")
@@ -132,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"调度器初始化失败：{exc}", file=sys.stderr)
         return 1
 
-    _progress(progress_path, "S1_scope", "running", siblings=sibling_status())
+    _progress(progress_path, "S1_scope", "running", dependencies=dependency_status())
     inspection = resolve_scope(dispatcher, params)
     if inspection["status"] not in ("resolved", "unique"):
         _progress(progress_path, "S1_scope", "needs_clarification", inspection=inspection)

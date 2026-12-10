@@ -1,4 +1,4 @@
-"""SVG 图表：复用 `industry-insight-report/scripts/charts_svg.py` 渲染。
+"""SVG 图表：复用内部移植副本 `vendor/industry-insight-report/scripts/charts_svg.py` 渲染。
 
 同一份 SVG 被 MD/HTML/DOCX/PDF 全部复用，不按格式重复渲染。
 图表规格缺数据时整张跳过，由内容构建阶段删除对应图号并顺延编号。
@@ -23,7 +23,7 @@ GRADE_INDEX = {"E": 0, "D": 1, "C": 2, "B": 3, "A": 4}
 
 
 def load_theme() -> dict[str, Any]:
-    """读取兄弟技能主题；缺失时使用等价内置主题，保证离线可渲染。"""
+    """读取内部移植副本的主题；缺失时使用等价内置主题，保证离线可渲染。"""
     if INSIGHT_THEME.is_file():
         try:
             loaded = json.loads(INSIGHT_THEME.read_text(encoding="utf-8"))

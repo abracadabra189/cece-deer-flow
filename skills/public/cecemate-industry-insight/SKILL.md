@@ -12,15 +12,16 @@ reference_cases: []
 starter_prompt: 生成一份[区域]的[产业]产业洞察报告，重点关注产业政策、优质主体、重点环节与区域对标，输出 MD、DOCX、HTML、PDF
 starter_references: []
 description: 撰写区域产业洞察报告时使用。面向省、市、区县或园区，围绕单一产业，程序化采集本地行业洞察平台数据，确定性生成执行摘要、五章正文、结论与建议及方法论附录，并统一交付 CeCeMate 规范的 MD、DOCX、HTML、PDF。不适用于单家企业尽调与风险排查，不适用于纯政策查询或纯资讯检索。
-version: 1.2.0
+version: 1.3.0
 ---
 
 # 区域产业洞察报告（CeCeMate 交付）
 
-本技能是 `cecemate-region-industry-monitor`（内容生成逻辑）与 `industry-insight-report`
-（数据处理与校验纪律）的推荐组合：采集、分章材料与自检复用监测技能，数字回溯与
-图表复用产业洞察技能，制品统一交给 `cecemate-format` 渲染，**不再维护第二套
-HTML/DOCX/PDF 渲染器**。分析内容口径以
+本技能把制品生成与图表、口径、词典、校验常量**完整移植到技能内部**（`vendor/`），
+使用本技能时不再依赖 `cecemate-format` 与 `industry-insight-report`；采集、分章材料、
+自检与禁用词仍复用 `cecemate-region-industry-monitor`（唯一外部依赖）。内部渲染器
+仍是 content.json → MD/HTML/DOCX/PDF 的唯一实现，**不维护第二套渲染路径**。
+分析内容口径以
 `docs/地区产业洞察报告-补充分析建议261130.xlsx` 为唯一需求来源，见
 [补充分析契约](references/补充分析契约.md)。
 
@@ -32,6 +33,20 @@ HTML/DOCX/PDF 渲染器**。分析内容口径以
   见 [输出命名](references/输出命名.md)），以及 `validation_report.json`、
   `artifact_check.json` 两份校验回执。
 
+## 依赖与移植
+
+| 依赖 | 位置 | 说明 |
+| --- | --- | --- |
+| 制品生成与品牌校验 | `vendor/cecemate-format/` | 渲染（MD/HTML/DOCX/PDF）、编号、命名、模板、Logo、brand-config 与 `check_*` 校验器，逐字节移植 |
+| 图表、MCP 客户端、口径与词典、校验常量、主题、产业框架 | `vendor/industry-insight-report/` | `charts_svg.py`、`mcp_client.py`、`normalize_mcp.py`、`validate_data.py`、`assets/theme.json`、`references/frameworks/industry_focus.json` |
+| 采集、分章材料、自检、禁用词 | 外部 `cecemate-region-industry-monitor/scripts` | 唯一保留的外部依赖，按需求不迁移其内部内容 |
+
+- 移植副本保持原目录结构与原文件内容，`scripts/insight_paths.py` 统一解析这些路径；
+- 任务规划与制品生成工具都在本技能内闭环：S6 直接调用
+  `vendor/cecemate-format/scripts/render.py`，再由 `vendor/cecemate-format/scripts/check_artifact.py`
+  与 `check_doc_required.py` / `check_web_required.py` / `check_pdf_required.py` 出具校验；
+- 移植来源与差异见 [vendor/README.md](vendor/README.md)。
+
 ## 六个阶段
 
 | 阶段 | 动作 | 产物 | 门禁 |
@@ -41,7 +56,7 @@ HTML/DOCX/PDF 渲染器**。分析内容口径以
 | S3 编辑稿 | 依据 `editorial.template.json` 与分章材料确定性生成判断句 | `editorial.json`、`editorial_meta.json` | 无外部事实；正文不含禁用词；删除小节对应字段留空 |
 | S4 内容构建 | 材料 + 编辑稿 + 派生结构 → CeCeMate `content.json` 与 SVG 图形 | `content/content.json`、`content/figures/*.svg`、`content_plan.json` | 缺模块整节删除并顺延图表编号，绝不输出占位 |
 | S5 校验 | 监测自检复核 + 内容结构 + 合规词 + 内部标识 + 数字回溯 | `validation_report.json` | 任一阻断项命中即失败，不出制品 |
-| S6 制品渲染 | 兄弟技能 `render.py --formats md,html,docx,pdf` + 品牌校验 | 四类制品、`artifact_check.json` | 全部格式生成且品牌校验通过为 `ok`；部分格式不可用为 `degraded`；无制品或校验失败为 `failed` |
+| S6 制品渲染 | 内部 `vendor/cecemate-format/scripts/render.py --formats md,html,docx,pdf` + 品牌校验 | 四类制品、`artifact_check.json` | 全部格式生成且品牌校验通过为 `ok`；部分格式不可用为 `degraded`；无制品或校验失败为 `failed` |
 
 ## 一键执行
 
@@ -55,7 +70,8 @@ python scripts/run_insight.py \
 - 取数固定走 CECE MCP（默认主机 `172.25.18.172`，可用 `MCP_HOST` 或 `--mcp-host`
   覆盖），六服务拓扑与别名映射见 [数据源与别名映射](references/数据源与别名映射.md)；
 - 离线演练与测试用 `--fixture <夹具.json>`，不访问任何服务；
-- `--skip-render` 只构建与校验；`--skip-brand-checks` 跳过兄弟技能品牌校验器（仅调试用）；
+- `--skip-render` 只构建与校验；`--skip-brand-checks` 跳过内部品牌校验器（仅调试用）；
+- `--renderer` 默认指向内部 `vendor/cecemate-format/scripts/render.py`；
 - Gateway 镜像提供 WeasyPrint、Pango/HarfBuzz、Noto CJK 与 LibreOffice Writer/UNO，
   因此 PDF 和带目录 DOCX 可在容器内完整生成；宿主机缺少引擎时按降级规则交付。
 - 退出码：`0` 成功（含降级交付）、`1` 失败、`2` 需要澄清口径。诊断信息在 stderr，
@@ -101,7 +117,7 @@ $PYBIN scripts/run_insight.py --region 上海市 --industry 集成电路 \
 - 可选服务（knowledge / entity / finance）不可用：对应模块按缺项删除，其余章节照常生成；
 - 可选补充数据（专利样本、研报、龙头明细、区县—节点矩阵、同体量对标）缺失：
   对应分析整段省略或按平台既有字段降级，缺口写入 `data_note`，绝不推测填充；
-- 兄弟渲染器不支持某格式或缺少引擎（如 WeasyPrint）：该格式记为不可用并降级交付，
+- 内部渲染器不支持某格式或缺少引擎（如 WeasyPrint）：该格式记为不可用并降级交付，
   不重跑、不伪造；
 - 详见 [降级规则](references/降级规则.md)。
 

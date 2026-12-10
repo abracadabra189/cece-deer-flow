@@ -11,7 +11,7 @@
   供校验阶段做数字回溯；正文里出现的每个数字都必须能回溯到材料或这里；
 - 采集不到的数据返回空结构，由上层整段省略并如实披露，不做零值填充或推测；
 - 口径算法（CAGR、分位区间、集中度、关键词词典、政策主题词表）复用
-  `industry-insight-report/scripts/normalize_mcp.py`，不在本技能复制第二套。
+  内部移植副本 `vendor/industry-insight-report/scripts/normalize_mcp.py`，不在本技能复制第二套。
 """
 
 from __future__ import annotations
@@ -1054,7 +1054,7 @@ def _policy_block(materials: Materials, analysis: Analysis) -> dict[str, Any]:
     try:
         normalizer = load_normalize_mcp()
         keyword_groups = dict(getattr(normalizer, "POLICY_KEYWORDS", {}) or {})
-    except SkillDependencyError:  # pragma: no cover - 兄弟脚本缺失时按无主题词表处理
+    except SkillDependencyError:  # pragma: no cover - 移植副本缺失时按无主题词表处理
         keyword_groups = {}
         analysis.note("未能加载政策主题词表，政策工具分析整段省略")
     national = [row for row in (materials.ch02.get("national_policies") or []) if isinstance(row, dict)]
