@@ -1,7 +1,7 @@
 ---
 name: cecemate-industry-insight
 display_name: 区域产业洞察报告
-display_description: 对指定区域与产业生成产业洞察报告，覆盖产业政策、优质主体、重点环节与区域对标，统一输出 CeCeMate 规范的 MD、DOCX、HTML、PDF 四类制品。
+display_description: 看懂一个地区的产业发展现状，梳理产业规模、重点环节、政策和企业动向，并与同层级地区对标。
 catalog_category: business_scenario
 icon_path: /images/skills/industry-insight.svg
 example_queries:
