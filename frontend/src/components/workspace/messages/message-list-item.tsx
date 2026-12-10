@@ -1,4 +1,5 @@
 import type { Message } from "@langchain/langgraph-sdk";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   CheckIcon,
   FileIcon,
@@ -11,6 +12,7 @@ import {
 import {
   memo,
   useCallback,
+  useEffect,
   useId,
   useMemo,
   useState,
@@ -23,6 +25,7 @@ import {
   MessageContent as AIElementMessageContent,
   MessageToolbar,
 } from "@/components/ai-elements/message";
+import { Shimmer } from "@/components/ai-elements/shimmer";
 import { Task, TaskTrigger } from "@/components/ai-elements/task";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -37,10 +40,16 @@ import {
   resolveMessageImageURL,
 } from "@/core/artifacts/utils";
 import {
+  backgroundTasksQueryKey,
+  isActiveBackgroundTask,
+  useBackgroundTasks,
+} from "@/core/background-tasks";
+import {
   type RetrievalSource,
   extractCitationSources,
 } from "@/core/citations/sources";
 import { readConversationReferences } from "@/core/conversation-references";
+import { useMcpTasksEnabled } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 import {
   extractContentFromMessage,
@@ -486,6 +495,103 @@ function HumanSlashSkillText({ content }: { content: string }) {
   );
 }
 
+const LEGACY_BACKGROUND_TASK_SUBMISSION_TEXT =
+  "已提交后台取数任务。取数完成后会在当前会话继续处理。";
+
+function readBackgroundTaskSubmission(
+  message: Message,
+  content: string,
+): { taskId: string | null } | null {
+  if (message.type !== "ai") {
+    return null;
+  }
+  const submission = (
+    message.additional_kwargs as
+      | { background_task_submission?: unknown }
+      | undefined
+  )?.background_task_submission;
+  if (submission && typeof submission === "object") {
+    const taskId = (submission as { task_id?: unknown }).task_id;
+    if (typeof taskId === "string" && taskId.trim().length > 0) {
+      return { taskId: taskId.trim() };
+    }
+  }
+  if (content.trim() === LEGACY_BACKGROUND_TASK_SUBMISSION_TEXT) {
+    return { taskId: null };
+  }
+  return null;
+}
+
+function BackgroundTaskSubmissionText({
+  threadId,
+  content,
+  taskId,
+  isLoading,
+  components,
+}: {
+  threadId: string;
+  content: string;
+  taskId: string | null;
+  isLoading: boolean;
+  components: Record<string, unknown>;
+}) {
+  const queryClient = useQueryClient();
+  const { enabled: mcpTasksEnabled } = useMcpTasksEnabled();
+  const tasksQuery = useBackgroundTasks(threadId, {
+    enabled: mcpTasksEnabled,
+  });
+
+  useEffect(() => {
+    if (!mcpTasksEnabled || !threadId) {
+      return;
+    }
+    const alreadyKnown =
+      taskId !== null &&
+      Boolean(tasksQuery.data?.some((task) => task.task_id === taskId));
+    if (!alreadyKnown) {
+      void queryClient.invalidateQueries({
+        queryKey: backgroundTasksQueryKey(threadId),
+        exact: true,
+      });
+    }
+  }, [mcpTasksEnabled, queryClient, taskId, threadId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const isRunning = useMemo(() => {
+    if (!mcpTasksEnabled) {
+      return false;
+    }
+    const tasks = tasksQuery.data;
+    if (taskId !== null) {
+      const matched = tasks?.find((task) => task.task_id === taskId);
+      if (matched) {
+        return isActiveBackgroundTask(matched);
+      }
+      return tasksQuery.isPending;
+    }
+    return Boolean(tasks?.some(isActiveBackgroundTask));
+  }, [mcpTasksEnabled, taskId, tasksQuery.data, tasksQuery.isPending]);
+
+  if (isRunning) {
+    return (
+      <div
+        className="my-3 text-sm"
+        data-testid="background-task-submission-shimmer"
+      >
+        <Shimmer duration={1.5}>{content}</Shimmer>
+      </div>
+    );
+  }
+
+  return (
+    <MarkdownContent
+      content={content}
+      isLoading={isLoading}
+      className="my-3"
+      components={components}
+    />
+  );
+}
+
 function MessageContent_({
   className,
   message,
@@ -578,6 +684,10 @@ function MessageContent_({
     () =>
       isHuman ? [] : extractCitationSources(contentToDisplay, knowledgeSources),
     [contentToDisplay, isHuman, knowledgeSources],
+  );
+  const backgroundTaskSubmission = useMemo(
+    () => readBackgroundTaskSubmission(message, contentToDisplay),
+    [message, contentToDisplay],
   );
 
   const filesList =
@@ -726,12 +836,22 @@ function MessageContent_({
         </MessageReasoning>
       )}
       <MessageArtifactPathsContext.Provider value={artifactPaths}>
-        <MarkdownContent
-          content={contentToDisplay}
-          isLoading={isLoading}
-          className="my-3"
-          components={components}
-        />
+        {backgroundTaskSubmission ? (
+          <BackgroundTaskSubmissionText
+            threadId={threadId}
+            content={contentToDisplay}
+            taskId={backgroundTaskSubmission.taskId}
+            isLoading={isLoading}
+            components={components}
+          />
+        ) : (
+          <MarkdownContent
+            content={contentToDisplay}
+            isLoading={isLoading}
+            className="my-3"
+            components={components}
+          />
+        )}
       </MessageArtifactPathsContext.Provider>
       <CitationSourcesPanel sources={citationSources} />
       <KnowledgeSourcesPanel content={contentToDisplay} />

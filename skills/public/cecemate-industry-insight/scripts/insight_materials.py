@@ -10,13 +10,24 @@ from insight_collect import (
     CHAPTER_FILES,
     DISPATCH_LOG_FILE,
     MISSING_FILE,
+    load_optional_data,
     load_policy_details,
     read_json,
 )
+from insight_text import scrub_internal_names
 
 CHART_TREE_FILE = "chart_data/chain_tree.json"
 META_FILE = "分章材料/meta.json"
 TEMPLATE_FILE = "editorial.template.json"
+# 取数服务在数据说明里只写中文业务名称，不出现服务代号与工具英文名。
+SERVICE_LABELS: dict[str, str] = {
+    "NER": "口径解析服务",
+    "enterprise": "企业数据服务",
+    "industry": "产业数据服务",
+    "knowledge": "研报政策舆情服务",
+    "entity": "园区与人才服务",
+    "finance": "基金数据服务",
+}
 
 
 @dataclass
@@ -32,6 +43,7 @@ class Materials:
     policy_details: dict[str, Any]
     dispatch: dict[str, Any]
     template: dict[str, Any] = field(default_factory=dict)
+    optional: dict[str, Any] = field(default_factory=dict)
 
     # ------------------------------------------------------------ 便捷访问
     @property
@@ -110,6 +122,7 @@ def load_materials(work_dir: Path) -> Materials:
         policy_details=load_policy_details(work_dir),
         dispatch=dict(dispatch or {}),
         template=dict(template or {}),
+        optional=load_optional_data(work_dir),
     )
 
 
@@ -179,7 +192,7 @@ def missing_modules(materials: Materials) -> list[dict[str, Any]]:
 
 
 def data_limitations(materials: Materials) -> list[str]:
-    """数据说明里需要披露的事实性限制（缺项模块 + 取数问题）。"""
+    """数据说明里需要披露的事实性限制（缺项模块 + 取数问题 + 可选补充缺口）。"""
     limits: list[str] = []
     for row in missing_modules(materials):
         module = str(row.get("module") or "").strip()
@@ -191,17 +204,26 @@ def data_limitations(materials: Materials) -> list[str]:
     for issue in materials.dispatch.get("issues") or []:
         if not isinstance(issue, dict):
             continue
-        alias = str(issue.get("alias") or "").strip()
         reason = str(issue.get("reason") or "").strip()
-        if alias and reason:
-            limits.append(f"取数服务 {issue.get('service') or ''}（{alias}）：{reason}".replace("  ", " "))
+        if not reason:
+            continue
+        service = str(issue.get("service") or "").strip()
+        limits.append(f"{SERVICE_LABELS.get(service, '数据服务')}：{reason}")
     for issue in materials.policy_details.get("issues") or []:
         if isinstance(issue, dict) and issue.get("reason"):
             limits.append(f"政策明细：{issue['reason']}")
+    for issue in materials.optional.get("issues") or []:
+        if not isinstance(issue, dict) or not issue.get("reason"):
+            continue
+        module = str(issue.get("module") or "可选补充数据").strip()
+        scope = str(issue.get("district") or issue.get("company") or issue.get("year") or "").strip()
+        head = f"{module}（{scope}）" if scope else module
+        limits.append(f"{head}：{issue['reason']}")
     seen: set[str] = set()
     unique: list[str] = []
     for item in limits:
-        if item not in seen:
-            seen.add(item)
-            unique.append(item)
+        cleaned = scrub_internal_names(item)
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            unique.append(cleaned)
     return unique

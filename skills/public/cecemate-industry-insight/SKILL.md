@@ -1,45 +1,63 @@
 ---
 name: cecemate-industry-insight
 display_name: 区域产业洞察报告
-display_description: 看懂一个地区的产业发展现状，梳理产业规模、重点环节、政策和企业动向，并与同层级地区对标。
+display_description: 对指定区域与产业生成产业洞察报告，覆盖产业政策、优质主体、重点环节与区域对标，统一输出 CeCeMate 规范的 MD、DOCX、HTML、PDF 四类制品。
 catalog_category: business_scenario
-icon_path: /images/skills/industry-insight.svg
+icon_path: /images/skills/region-industry-monitor.svg
 example_queries:
-  - 帮我写一份苏州市集成电路产业洞察报告，梳理产业链重点环节和代表企业，输出 HTML。
-  - 分析深圳市人工智能产业的发展情况，与北京市、杭州市对标，比较企业规模、创新产出和融资活跃度。
-  - 请整理成都市生物医药产业发展监测报告，重点关注近两年的产业政策和重点企业最新动向，交付 Word。
-reference_cases: []
-starter_prompt: 生成一份[区域]的[产业]产业发展监测报告，重点关注产业政策、优质主体、重点环节与区域对标，输出 MD、DOCX、HTML、PDF
+  - 帮我生成一份广东省智能网联汽车产业洞察报告，输出 Word 和 PDF
+  - 上海市集成电路产业，出一份产业洞察报告，和全国主要城市对标，要 Markdown 和网页版
+  - 请生成一份北京市大兴区生物医药产业洞察报告，重点关注产业政策与企业动向
+reference_cases:
+  - title: 上海市绿色能源产业洞察报告
+    preview_image_path: /images/skills/industry-insight-case.png
+    artifact_name: 上海市绿色能源产业洞察报告.docx
+starter_prompt: 生成一份[区域]的[产业]产业洞察报告，重点关注产业政策、优质主体、重点环节与区域对标，输出 MD、DOCX、HTML、PDF
 starter_references: []
-description: 撰写区域产业洞察/产业发展监测报告时使用。面向省、市、区县或园区，围绕单一产业，程序化采集本地行业洞察平台数据，确定性生成五章正文，并统一交付 CeCeMate 规范的 MD、DOCX、HTML、PDF。不适用于单家企业尽调与风险排查，不适用于纯政策查询或纯资讯检索。
-version: 1.0.0
+description: 撰写区域产业洞察报告时使用。面向省、市、区县或园区，围绕单一产业，程序化采集本地行业洞察平台数据，确定性生成执行摘要、五章正文、结论与建议及方法论附录，并统一交付 CeCeMate 规范的 MD、DOCX、HTML、PDF。不适用于单家企业尽调与风险排查，不适用于纯政策查询或纯资讯检索。
+version: 1.3.0
 ---
 
 # 区域产业洞察报告（CeCeMate 交付）
 
-本技能是 `cecemate-region-industry-monitor`（内容生成逻辑）与 `industry-insight-report`
-（数据处理与校验纪律）的推荐组合：采集、分章材料与自检复用监测技能，数字回溯与
-图表复用产业洞察技能，制品统一交给 `cecemate-format` 渲染，**不再维护第二套
-HTML/DOCX/PDF 渲染器**。
+本技能把制品生成与图表、口径、词典、校验常量**完整移植到技能内部**（`vendor/`），
+。内部渲染器
+仍是 content.json → MD/HTML/DOCX/PDF 的唯一实现，**不维护第二套渲染路径**。
+分析内容口径以
+[补充分析契约](references/补充分析契约.md)。
 
 ## 输入与输出
 
 - 输入：`region`（地区）、`industry`（产业）必填；`as_of`、`benchmark_regions`、
   `mode`（`full` / `quick`）可选；已明确编码时可直接给 `region_code` / `industry_code`。
-- 输出：`<区域><产业>产业发展监测报告.md / .html / .docx / .pdf`（标题命名，
+- 输出：`<区域><产业>产业洞察报告.md / .html / .docx / .pdf`（标题命名，
   见 [输出命名](references/输出命名.md)），以及 `validation_report.json`、
   `artifact_check.json` 两份校验回执。
+
+## 依赖与移植
+
+| 依赖 | 位置 | 说明 |
+| --- | --- | --- |
+| 制品生成与品牌校验 | `vendor/cecemate-format/` | 渲染（MD/HTML/DOCX/PDF）、编号、命名、模板、Logo、brand-config 与 `check_*` 校验器，逐字节移植 |
+| 图表、MCP 客户端、口径与词典、校验常量、主题、产业框架 | `vendor/industry-insight-report/` | `charts_svg.py`、`mcp_client.py`、`normalize_mcp.py`、`validate_data.py`、`assets/theme.json`、`references/frameworks/industry_focus.json` |
+| 采集、分章材料、自检、禁用词 | 外部 `cecemate-region-industry-monitor/scripts` | 唯一保留的外部依赖，按需求不迁移其内部内容 |
+
+- 移植副本保持原目录结构与原文件内容，`scripts/insight_paths.py` 统一解析这些路径；
+- 任务规划与制品生成工具都在本技能内闭环：S6 直接调用
+  `vendor/cecemate-format/scripts/render.py`，再由 `vendor/cecemate-format/scripts/check_artifact.py`
+  与 `check_doc_required.py` / `check_web_required.py` / `check_pdf_required.py` 出具校验；
+- 移植来源与差异见 [vendor/README.md](vendor/README.md)。
 
 ## 六个阶段
 
 | 阶段 | 动作 | 产物 | 门禁 |
 | --- | --- | --- | --- |
 | S1 口径解析 | `region_collection.inspect_scope` 四层漏斗解析地区与产业 | `submit_args` 或候选清单 | 地区与产业均唯一命中；歧义/未命中必须向用户澄清，不自行假设 |
-| S2 全量采集 | `region_collection.run_collection(..., dispatcher=LocalDispatcher)` 九阶段采集 + 政策明细补充 | `取数记录.json`、`evidence/`、`分章材料/`、`chart_data/`、`缺项.json`、`policy_details.json` | 根节点及 L2 下钻仍无数据时任务失败；可选服务缺失只登记问题 |
+| S2 全量采集 | `region_collection.run_collection(..., dispatcher=LocalDispatcher)` 九阶段采集 + 政策明细补充 + 可选补充（专利样本、研报、龙头明细、区县—节点矩阵、同体量对标） | `取数记录.json`、`evidence/`、`分章材料/`、`chart_data/`、`缺项.json`、`policy_details.json`、`optional_data.json` | 根节点及 L2 下钻仍无数据时任务失败；可选服务缺失只登记问题 |
 | S3 编辑稿 | 依据 `editorial.template.json` 与分章材料确定性生成判断句 | `editorial.json`、`editorial_meta.json` | 无外部事实；正文不含禁用词；删除小节对应字段留空 |
-| S4 内容构建 | 材料 + 编辑稿 → CeCeMate `content.json` 与 SVG 图形 | `content/content.json`、`content/figures/*.svg`、`content_plan.json` | 缺模块整节删除并顺延图表编号，绝不输出占位 |
-| S5 校验 | 监测自检复核 + 内容结构 + 合规词 + 数字回溯 | `validation_report.json` | 任一阻断项命中即失败，不出制品 |
-| S6 制品渲染 | 兄弟技能 `render.py --formats md,html,docx,pdf` + 品牌校验 | 四类制品、`artifact_check.json` | 全部格式生成且品牌校验通过为 `ok`；部分格式不可用为 `degraded`；无制品或校验失败为 `failed` |
+| S4 内容构建 | 材料 + 编辑稿 + 派生结构 → CeCeMate `content.json` 与 SVG 图形 | `content/content.json`、`content/figures/*.svg`、`content_plan.json` | 缺模块整节删除并顺延图表编号，绝不输出占位 |
+| S5 校验 | 监测自检复核 + 内容结构 + 合规词 + 内部标识 + 数字回溯 | `validation_report.json` | 任一阻断项命中即失败，不出制品 |
+| S6 制品渲染 | 内部 `vendor/cecemate-format/scripts/render.py --formats md,html,docx,pdf` + 品牌校验 | 四类制品、`artifact_check.json` | 全部格式生成且品牌校验通过为 `ok`；部分格式不可用为 `degraded`；无制品或校验失败为 `failed` |
 
 ## 一键执行
 
@@ -50,10 +68,11 @@ python scripts/run_insight.py \
   --out /mnt/user-data/outputs/cecemate-industry-insight
 ```
 
-- 取数固定走本地 CECE MCP（自动探测 `127.0.0.1` / `host.docker.internal`，可用 `MCP_HOST`
-  或 `--mcp-host` 覆盖），别名与端口映射见 [数据源与别名映射](references/数据源与别名映射.md)；
+- 取数固定走 CECE MCP（默认主机 `172.25.18.172`，可用 `MCP_HOST` 或 `--mcp-host`
+  覆盖），六服务拓扑与别名映射见 [数据源与别名映射](references/数据源与别名映射.md)；
 - 离线演练与测试用 `--fixture <夹具.json>`，不访问任何服务；
-- `--skip-render` 只构建与校验；`--skip-brand-checks` 跳过兄弟技能品牌校验器（仅调试用）；
+- `--skip-render` 只构建与校验；`--skip-brand-checks` 跳过内部品牌校验器（仅调试用）；
+- `--renderer` 默认指向内部 `vendor/cecemate-format/scripts/render.py`；
 - Gateway 镜像提供 WeasyPrint、Pango/HarfBuzz、Noto CJK 与 LibreOffice Writer/UNO，
   因此 PDF 和带目录 DOCX 可在容器内完整生成；宿主机缺少引擎时按降级规则交付。
 - 退出码：`0` 成功（含降级交付）、`1` 失败、`2` 需要澄清口径。诊断信息在 stderr，
@@ -70,20 +89,36 @@ $PYBIN scripts/run_insight.py --region 上海市 --industry 集成电路 \
 
 ## 内容纪律
 
-- **五章结构、无附录、文上图下**：区域产业概况 → 产业政策 → 产业活跃度监测 →
-  区域对标分析 → 重点企业动向；删除缺数据的小节后由渲染器自动顺延章节与图表编号。
-- **正向/中性表述**：每段至少突出 1 处本地亮点；缺口只陈述数据，不使用
+- **结构固定**：执行摘要（摘要区，不占章节编号）→ 区域产业概况 → 产业政策 →
+  产业活跃度监测 → 区域对标分析 → 重点企业动向 → 结论与建议 → 附录：方法论与数据口径；
+  删除缺数据的小节后由渲染器自动顺延章节与图表编号。
+- **增强分析块**：工作簿要求的分析（评分解读与同体量对标、产业范畴与定位、规模与结构、
+  企业画像深化、创新、投融资、政策工具、结论建议、方法论）带私有标记
+  `_enhanced_analysis`，**只豁免监测禁用词扫描**，数字回溯与来源校验照常生效。
+- **正向/中性表述**：监测口径的正文每段至少突出 1 处本地亮点，缺口只陈述数据，不使用
   `偏弱 / 薄弱 / 短板 / 单极 / 错位 / 建议 / 应当 / 举措` 等禁用词（词表以监测技能为准）。
 - **术语与地区规范**：产业链分类体系首次写「行业洞察新华产业链」，后文可简写
-  「新华产业链」；评分口径写「行业洞察平台」；地区统一用省/市/区三级全称。
+  「新华产业链」；评分口径写「行业洞察平台」；地区统一用省/市/区三级全称；正文不出现
+  平台内部枚举值。
+- **不出现内部标识**：制品里的正文、表格、图注与数据说明都不得出现技能名、工具英文名与
+  运行环境名（如 `industry-insight-report`、`get_industry_*`、`MCP`、`weasyprint`），
+  生成侧统一改写为中文业务口径，校验阶段按 `internal_name_leak` 兜底阻断；表格后也不得
+  出现「左右滑动查看完整表格」一类版式提示。
+- **对标口径**：对标地区必须同时满足同能级（同一 `contrast_type` / `contrast_range`）
+  与同体量（按企业数对数比接近度选取 2—3 个），三张对标表使用同一组地区；
+  不足 2 个同体量地区时回退到平台对标地区并如实披露体量差异。
 - **不编造**：政策核心内容取政策详情摘要，舆情核心内容取事件摘要；无摘要时用
-  采集字段拼结构化事实句，不引入外部来源。
-- **数据说明如实披露**：`data_note` 里写明缺项模块与取数问题，这部分不参与禁用词扫描。
+  采集字段拼结构化事实句，不引入外部来源；产业定位引用报告分析框架时明确标注
+  「非官方产业分类」。
+- **数据说明如实披露**：`data_note` 里写明缺项模块、取数问题与可选补充缺口，
+  这部分不参与禁用词扫描。
 
 ## 降级
 
-- 可选服务（news / policy / research）不可用：对应模块按缺项删除，其余章节照常生成；
-- 兄弟渲染器不支持某格式或缺少引擎（如 WeasyPrint）：该格式记为不可用并降级交付，
+- 可选服务（knowledge / entity / finance）不可用：对应模块按缺项删除，其余章节照常生成；
+- 可选补充数据（专利样本、研报、龙头明细、区县—节点矩阵、同体量对标）缺失：
+  对应分析整段省略或按平台既有字段降级，缺口写入 `data_note`，绝不推测填充；
+- 内部渲染器不支持某格式或缺少引擎（如 WeasyPrint）：该格式记为不可用并降级交付，
   不重跑、不伪造；
 - 详见 [降级规则](references/降级规则.md)。
 
@@ -95,9 +130,10 @@ $PYBIN scripts/run_insight.py --region 上海市 --industry 集成电路 \
 
 ## 参考
 
+- [补充分析契约](references/补充分析契约.md)
 - [数据源与别名映射](references/数据源与别名映射.md)
 - [口径与区域对标规则](references/口径与区域对标.md)
-- [五章内容逻辑](references/五章内容逻辑.md)
+- [报告内容逻辑](references/五章内容逻辑.md)
 - [校验与门禁](references/校验与门禁.md)
 - [降级规则](references/降级规则.md)
 - [输出命名](references/输出命名.md)

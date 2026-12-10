@@ -549,7 +549,8 @@ If the sample cuts a CRLF line ending in half, the preview keeps the earlier com
 
 Text artifacts are streamed with HTTP byte-range support. A resumed download
 validates its ETag against the file version that supplies its response bytes.
-The Web UI initially loads at most 1 MiB, shows the preview size for larger files, and waits for
+The Web UI initially loads at most 2 MiB for HTML artifacts and 1 MiB for other text artifacts.
+It shows the preview size for larger files and waits for
 an explicit **Load full file** action before fetching the remainder or mounting
 the full code editor. Editing becomes available once the complete file has loaded;
 unsaved-change detection uses the full content, including when reverting edits

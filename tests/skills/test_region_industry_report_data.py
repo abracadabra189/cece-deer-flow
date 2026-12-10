@@ -482,7 +482,8 @@ def test_full_collection_render_and_compliance_gate(tmp_path):
     assert res["figure_count"] >= 10
     html_text = out_html.read_text("utf-8")
     assert "张江科学城" in html_text
-    assert "新华社中国经济信息社" in html_text
+    assert "数据截至 2026 年 12 月 7 日" in html_text
+    assert "新华社中国经济信息社" not in html_text
     # v9.0 graceful fallback (no search_pro): 5-chapter order & NO appendix
     assert (
         html_text.index("一、产业政策指引")

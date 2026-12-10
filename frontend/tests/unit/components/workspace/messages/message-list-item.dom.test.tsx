@@ -1,5 +1,6 @@
 import type { Message } from "@langchain/langgraph-sdk";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -8,12 +9,33 @@ import {
   screen,
 } from "@testing-library/react";
 
-import { MessageListItem } from "@/components/workspace/messages/message-list-item";
 import * as inlineReferenceUtils from "@/components/workspace/mentions/inline-references";
+import { MessageListItem } from "@/components/workspace/messages/message-list-item";
+import type { BackgroundTask } from "@/core/background-tasks";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
 import { zhCN } from "@/core/i18n/locales/zh-CN";
 import * as messageUtils from "@/core/messages/utils";
+
+let mockedMcpTasksEnabled = true;
+let mockedBackgroundTasks: BackgroundTask[] = [];
+
+rs.mock("@/core/features", () => ({
+  useMcpTasksEnabled: () => ({ enabled: mockedMcpTasksEnabled }),
+}));
+
+rs.mock("@/core/background-tasks", () => ({
+  backgroundTasksQueryKey: (threadId: string) => ["background-tasks", threadId],
+  isActiveBackgroundTask: (task: BackgroundTask) =>
+    task.status === "submitted" ||
+    task.status === "working" ||
+    task.status === "input_required",
+  useBackgroundTasks: () => ({
+    data: mockedBackgroundTasks,
+    isPending: false,
+    isFetching: false,
+  }),
+}));
 
 rs.mock("@/core/skills/hooks", () => ({
   useSkills: () => ({
@@ -359,5 +381,92 @@ describe("MessageListItem edit lock while a goal is set", () => {
   it("renders no pencil when neither flag is set", () => {
     renderHumanRow({});
     expect(screen.queryByRole("button", { name: "Edit and rerun" })).toBeNull();
+  });
+});
+
+describe("MessageListItem background task submission shimmer", () => {
+  afterEach(() => {
+    mockedMcpTasksEnabled = true;
+    mockedBackgroundTasks = [];
+  });
+
+  function renderWithQueryClient(message: Message) {
+    const queryClient = new QueryClient();
+    return render(
+      <QueryClientProvider client={queryClient}>
+        {withI18n(
+          <MessageListItem
+            message={message}
+            threadId="thread-1"
+            showCopyButton={false}
+          />,
+        )}
+      </QueryClientProvider>,
+    );
+  }
+
+  it("renders shimmer while the submitted background task is active", () => {
+    mockedBackgroundTasks = [
+      {
+        task_id: "task-123",
+        task_name: "weekly-financing-collection",
+        status: "working",
+        created_at: "2026-12-10T08:00:00Z",
+        updated_at: "2026-12-10T08:00:05Z",
+        error: null,
+        tracking_degraded: false,
+        cancel_requested: false,
+      },
+    ];
+    const message = {
+      id: "ai-bg-1",
+      type: "ai",
+      content: "已提交后台取数任务。取数完成后会在当前会话继续处理。",
+      additional_kwargs: {
+        background_task_submission: {
+          task_id: "task-123",
+          task_name: "weekly-financing-collection",
+        },
+      },
+    } as unknown as Message;
+
+    renderWithQueryClient(message);
+
+    const shimmer = screen.getByTestId("background-task-submission-shimmer");
+    expect(shimmer.textContent).toBe(
+      "已提交后台取数任务。取数完成后会在当前会话继续处理。",
+    );
+  });
+
+  it("stops shimmering once the submitted background task finishes", () => {
+    mockedBackgroundTasks = [
+      {
+        task_id: "task-123",
+        task_name: "weekly-financing-collection",
+        status: "completed",
+        created_at: "2026-12-10T08:00:00Z",
+        updated_at: "2026-12-10T08:01:00Z",
+        error: null,
+        tracking_degraded: false,
+        cancel_requested: false,
+      },
+    ];
+    const message = {
+      id: "ai-bg-2",
+      type: "ai",
+      content: "已提交后台取数任务。取数完成后会在当前会话继续处理。",
+      additional_kwargs: {
+        background_task_submission: {
+          task_id: "task-123",
+          task_name: "weekly-financing-collection",
+        },
+      },
+    } as unknown as Message;
+
+    renderWithQueryClient(message);
+
+    expect(
+      screen.queryByTestId("background-task-submission-shimmer"),
+    ).toBeNull();
   });
 });

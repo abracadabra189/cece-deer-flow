@@ -131,7 +131,15 @@ class SkillToolPolicyMiddleware(AgentMiddleware):
             except ValueError:
                 continue
             if isinstance(receipt, dict) and receipt.get("status") == "submitted" and receipt.get("task_name") in task_names and receipt.get("task_id"):
-                return AIMessage(content="已提交后台取数任务。取数完成后会在当前会话继续处理。")
+                return AIMessage(
+                    content="已提交后台取数任务。取数完成后会在当前会话继续处理。",
+                    additional_kwargs={
+                        "background_task_submission": {
+                            "task_id": receipt["task_id"],
+                            "task_name": receipt["task_name"],
+                        }
+                    },
+                )
         return request.override(tools=active)
 
     def wrap_model_call(self, request, handler):

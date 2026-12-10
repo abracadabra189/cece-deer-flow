@@ -8,7 +8,10 @@ example_queries:
   - 帮我生成一份广东省智能网联汽车产业发展监测报告，看看产业链关键环节的布局情况
   - 上海市集成电路产业，出一份产业发展监测报告，对标全国主要城市看下差异
   - 请生成一份北京市大兴区生物医药产业的发展监测报告，重点关注产业政策与企业动向
-reference_cases: []
+reference_cases:
+  - title: 上海市集成电路产业发展监测报告
+    preview_image_path: /images/skills/region-industry-monitor-case.png
+    artifact_name: 上海市集成电路产业发展监测报告.html
 starter_prompt: 生成一份[区域]的[产业]产业发展监测报告，重点关注产业政策、优质主体、重点环节与区域对标，输出 HTML 报告
 starter_references: []
 description: 撰写区域产业发展监测报告时使用。面向省、市、区县或园区，围绕单一产业，程序化采集平台数据并输出可直接报送的离线 HTML 报告。不适用于单家企业尽调与风险排查，不适用于纯政策查询或纯资讯检索。

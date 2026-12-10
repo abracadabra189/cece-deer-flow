@@ -39,6 +39,7 @@ async function sha256OfText(content: string): Promise<string> {
 }
 
 export const ARTIFACT_PREVIEW_MAX_BYTES = 1024 * 1024;
+const HTML_PREVIEW_MAX_BYTES = 2 * 1024 * 1024;
 
 export function parseContentRange(value: string | null) {
   const match = value?.match(/^bytes (?:(\d+)-(\d+)|\*)\/(\d+)$/);
@@ -67,12 +68,15 @@ export async function loadArtifactContent({
     enhancedFilepath = filepath + "/SKILL.md";
   }
   const url = urlOfArtifact({ filepath: enhancedFilepath, threadId, isMock });
+  const extension = getFileExtension(enhancedFilepath);
+  const previewMaxBytes =
+    extension === "html" || extension === "htm"
+      ? HTML_PREVIEW_MAX_BYTES
+      : ARTIFACT_PREVIEW_MAX_BYTES;
   const response = await fetch(url, {
     cache: "no-store",
     signal,
-    headers: full
-      ? undefined
-      : { Range: `bytes=0-${ARTIFACT_PREVIEW_MAX_BYTES - 1}` },
+    headers: full ? undefined : { Range: `bytes=0-${previewMaxBytes - 1}` },
   });
   const contentRange = parseContentRange(response.headers.get("Content-Range"));
   if (response.status === 416 && contentRange?.total === 0) {
@@ -97,7 +101,7 @@ export async function loadArtifactContent({
     (contentRange?.end === undefined ||
       contentRange.total > contentRange.end + 1);
   // A bounded text excerpt may end partway through an encoded character.
-  const isSvg = getFileExtension(filepath) === "svg";
+  const isSvg = extension === "svg";
   const bom =
     isSvg && bytes.byteLength >= 2 ? new DataView(bytes).getUint16(0) : 0;
   const encoding =
