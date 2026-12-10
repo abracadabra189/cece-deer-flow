@@ -367,3 +367,87 @@ def test_optional_enrichment_degrades_without_fabricating(tmp_path: Path) -> Non
     assert "专利名称样本" in joined
     assert "研报观点" in joined
     assert "龙头企业明细" in joined
+
+
+def _section_blocks(blocks: list[dict], heading: str, level: int) -> list[dict]:
+    """取某个标题下的块，直到同级或更高级标题。"""
+    start = next(
+        index
+        for index, block in enumerate(blocks)
+        if block["type"] == "heading" and block["text"] == heading and block["level"] == level
+    )
+    end = len(blocks)
+    for index in range(start + 1, len(blocks)):
+        block = blocks[index]
+        if block["type"] == "heading" and block["level"] <= level:
+            end = index
+            break
+    return blocks[start:end]
+
+
+def test_subject_activity_is_split_into_three_subsections(tmp_path: Path) -> None:
+    _, _, result = prepare(tmp_path)
+    section = _section_blocks(result["content"]["blocks"], "主体活跃度", 2)
+    level3 = [block["text"] for block in section if block["type"] == "heading" and block["level"] == 3]
+    assert level3 == ["企业结构", "优质企业", "产业创新"]
+
+    structure = _section_blocks(section, "企业结构", 3)
+    quality = _section_blocks(section, "优质企业", 3)
+    innovation = _section_blocks(section, "产业创新", 3)
+
+    structure_srcs = {block["src"] for block in structure if block["type"] == "figure"}
+    assert {"figures/capital_dist.svg", "figures/age_dist.svg"} <= structure_srcs
+    structure_text = json.dumps(structure, ensure_ascii=False)
+    assert "注册资本" in structure_text and "经营年限" in structure_text
+    assert "CR3" in structure_text  # 地区分布
+
+    quality_captions = [block["caption"] for block in quality if block["type"] == "table"]
+    assert any("十一类优质主体" in caption for caption in quality_captions)
+    assert any("重点企业清单" in caption for caption in quality_captions)
+    assert "龙头企业" in json.dumps(quality, ensure_ascii=False)
+
+    innovation_srcs = {block["src"] for block in innovation if block["type"] == "figure"}
+    assert "figures/innovation.svg" in innovation_srcs
+    assert "专利" in json.dumps(innovation, ensure_ascii=False)
+
+
+def test_policy_chapter_keeps_only_the_workbook_table(tmp_path: Path) -> None:
+    _, _, result = prepare(tmp_path)
+    section = _section_blocks(result["content"]["blocks"], "产业政策", 1)
+
+    captions = [block["caption"] for block in section if block["type"] == "table"]
+    assert len(captions) == 1
+    assert "政策环境" in captions[0]
+    assert not any("重点产业政策" in caption for caption in captions)
+
+    paragraphs = [block["text"] for block in section if block["type"] == "paragraph"]
+    assert len(paragraphs) == 3
+    assert paragraphs[0].startswith("从政策层级看")
+    assert paragraphs[1].startswith("国家层面")
+    assert paragraphs[2].startswith("省市级与区级层面")
+
+
+def test_scale_section_carries_stock_and_new_registration_charts(tmp_path: Path) -> None:
+    _, _, result = prepare(tmp_path)
+    section = _section_blocks(result["content"]["blocks"], "产业规模与结构", 2)
+    srcs = [block["src"] for block in section if block["type"] == "figure"]
+    assert "figures/stock_trend.svg" in srcs
+    assert "figures/new_reg_trend.svg" in srcs
+
+    scale_index = next(
+        index
+        for index, block in enumerate(section)
+        if block["type"] == "paragraph" and "登记口径存量企业" in block["text"]
+    )
+    assert section[scale_index + 1]["src"] == "figures/stock_trend.svg"
+    assert section[scale_index + 2]["src"] == "figures/new_reg_trend.svg"
+
+
+def test_structure_paragraph_does_not_repeat_segment_counts(tmp_path: Path) -> None:
+    _, _, result = prepare(tmp_path)
+    section = _section_blocks(result["content"]["blocks"], "产业规模与结构", 2)
+    paragraphs = [block["text"] for block in section if block["type"] == "paragraph"]
+
+    # 各环节企业数与占比只出现一次，增强段落只补充集中度、缺口与口径披露。
+    assert sum(1 for text in paragraphs if "占本地" in text) == 1
+    assert any("首位占比" in text for text in paragraphs)

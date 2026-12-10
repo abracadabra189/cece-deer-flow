@@ -119,6 +119,17 @@ def test_collect_writes_optional_enrichment(tmp_path: Path) -> None:
     assert optional["node_region"][0]["nodes"][0]["name"] == "支撑层"
 
 
+def test_collect_writes_the_fetch_task_manifest(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    helpers.collect_workdir(work)
+
+    manifest = json.loads((work / "fetch_tasks.json").read_text(encoding="utf-8"))
+    assert manifest["workers"] >= 1
+    groups = {task["group"] for task in manifest["tasks"]}
+    assert {"policy", "patent_samples", "top_companies", "node_region"} <= groups
+    assert all(task["status"] in ("ok", "error") for task in manifest["tasks"])
+
+
 def test_collect_records_missing_optional_data_without_failing(tmp_path: Path) -> None:
     work = tmp_path / "work"
     receipt = helpers.collect_workdir(work, helpers.fixture_spec_without_optional())
