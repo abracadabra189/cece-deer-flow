@@ -5,9 +5,9 @@ display_description: 看懂一个地区的产业发展现状，梳理产业规�
 catalog_category: business_scenario
 icon_path: /images/skills/industry-insight.svg
 example_queries:
-  - 帮我写一份苏州市集成电路产业洞察报告，梳理产业链重点环节和代表企业，输出 HTML。
-  - 分析深圳市人工智能产业的发展情况，与北京市、杭州市对标，比较企业规模、创新产出和融资活跃度。
-  - 请整理成都市生物医药产业发展监测报告，重点关注近两年的产业政策和重点企业最新动向，交付 Word。
+  - 帮我写一份苏州市集成电路产业洞察报告，梳理产业链重点环节和代表企业。
+  - 分析深圳市人工智能产业的发展情况，与北京市、杭州市对标。
+  - 请整理成都市生物医药产业洞察报告，重点关注近两年的产业政策和重点企业最新动向。
 reference_cases:
   - title: 上海市绿色能源产业洞察报告
     preview_image_path: /images/skills/industry-insight-case.png
@@ -78,14 +78,6 @@ python scripts/run_insight.py \
 - 退出码：`0` 成功（含降级交付）、`1` 失败、`2` 需要澄清口径。诊断信息在 stderr，
   结果路径在 stdout。
 
-### 本地 2026 栈内运行（agent bash）
-
-```bash
-cd /app/skills/public/cecemate-industry-insight
-PYBIN=/app/backend/.venv/bin/python; [ -x "$PYBIN" ] || PYBIN=python3
-$PYBIN scripts/run_insight.py --region 上海市 --industry 集成电路 \
-  --out /mnt/user-data/outputs/cecemate-industry-insight
-```
 
 ## 内容纪律
 
