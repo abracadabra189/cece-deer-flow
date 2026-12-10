@@ -150,6 +150,7 @@ def spec_age(materials: Materials) -> tuple[dict[str, Any] | None, list[float]]:
 
 
 def spec_innovation(materials: Materials) -> dict[str, Any] | None:
+    """创新产出累计量：优先用旧口径三件套，缺失时回退到专利类型分布。"""
     innovation = materials.ch03.get("innovation_local") or {}
     categories: list[str] = []
     values: list[float] = []
@@ -159,6 +160,17 @@ def spec_innovation(materials: Materials) -> dict[str, Any] | None:
             continue
         categories.append(label)
         values.append(value)
+    if not categories:
+        full = materials.optional.get("patent_full") or {}
+        for row in full.get("专利类型分布") or []:
+            if not isinstance(row, dict):
+                continue
+            label = str(row.get("类型") or row.get("名称") or "").strip()
+            value = to_float(row.get("数量"))
+            if not label or value is None:
+                continue
+            categories.append(label)
+            values.append(value)
     if not categories:
         return None
     return {
@@ -245,6 +257,7 @@ def spec_financing_amounts(materials: Materials) -> tuple[dict[str, Any] | None,
 
 
 def spec_vc_trend(materials: Materials) -> tuple[dict[str, Any] | None, list[float]]:
+    """近 5 年创投融资趋势；年度键兼容「年份」与「年度」，金额按返回单位折亿元。"""
     trend = materials.ch03.get("financing_trend") or {}
     rows = [row for row in (trend.get("历年趋势") or []) if isinstance(row, dict)][-5:]
     categories: list[str] = []
@@ -252,11 +265,13 @@ def spec_vc_trend(materials: Materials) -> tuple[dict[str, Any] | None, list[flo
     counts: list[float] = []
     derived: list[float] = []
     for row in rows:
-        year = str(row.get("年份") or "").strip()
-        amount_wan = to_float(row.get("金额"))
+        year = str(row.get("年份") or row.get("年度") or "").strip()
+        amount = to_float(row.get("金额"))
         count = to_float(row.get("事件数"))
-        if not year or amount_wan is None or count is None:
+        if not year or amount is None or count is None:
             continue
+        unit = str(row.get("单位") or "万元").strip()
+        amount_wan = amount * 10000.0 if unit.startswith("亿") else amount
         amount_yi = round(amount_wan / 10000.0, 2)
         derived.append(amount_yi)
         categories.append(year)

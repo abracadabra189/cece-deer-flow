@@ -3,7 +3,8 @@
 本技能不重复实现采集、图表与渲染：通过兄弟技能的脚本目录复用
 
 - `cecemate-region-industry-monitor/scripts`（九阶段采集、分章材料、自检、禁用词）
-- `industry-insight-report/scripts`（本地 MCP 客户端、内置 SVG 图表、数据校验纪律）
+- `industry-insight-report/scripts`（本地 MCP 客户端、内置 SVG 图表、数据校验纪律、
+  确定性关键词词典与集中度/分位数口径）
 - `cecemate-format/scripts`（content.json → MD/HTML/DOCX/PDF 渲染与品牌校验）
 
 所有兄弟模块均以只读方式加载；本模块不会写入兄弟技能目录，也不会在
@@ -13,6 +14,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import threading
 from contextlib import contextmanager
@@ -33,12 +35,14 @@ FORMAT_SCRIPTS = FORMAT_SKILL / "scripts"
 
 FORMAT_RENDER = FORMAT_SCRIPTS / "render.py"
 INSIGHT_THEME = INSIGHT_SKILL / "assets" / "theme.json"
+INSIGHT_FRAMEWORK = INSIGHT_SKILL / "references" / "frameworks" / "industry_focus.json"
 
 # 兄弟模块以独立名字注册，避免与本技能或测试进程中的同名模块互相覆盖。
 SIBLING_MODULE_NAMES = {
     "charts_svg": "insight_sibling_charts_svg",
     "mcp_client": "insight_sibling_mcp_client",
     "validate_data": "insight_sibling_validate_data",
+    "normalize_mcp": "insight_sibling_normalize_mcp",
 }
 _MODULE_LOAD_LOCK = threading.RLock()
 
@@ -116,6 +120,92 @@ def load_validate_data() -> ModuleType:
     return load_module("validate_data", INSIGHT_SCRIPTS / "validate_data.py")
 
 
+def load_normalize_mcp() -> ModuleType:
+    """加载 `industry-insight-report/scripts/normalize_mcp.py`。
+
+    只取其中的确定性口径：专利名称关键词词典（`extract_terms`）、政策主题词表
+    （`POLICY_KEYWORDS`）与 CAGR / 分位区间 / 集中度算法，避免在本技能里复制
+    第二套算法。该脚本只依赖标准库，加载无副作用。
+    """
+    return load_module("normalize_mcp", INSIGHT_SCRIPTS / "normalize_mcp.py")
+
+
+def load_framework_focus(industry_code: str, industry_name: str) -> dict[str, Any]:
+    """读取 `industry_focus.json` 并按产业解析重点分析方向与产业定位。
+
+    解析顺序与 `industry-insight-report/scripts/run_report.py` 的 S1 保持一致：
+    节点编码 → 节点名称包含匹配 → 分类分析方向标题匹配。命中不到时返回空结构，
+    由上层按「未采集到权威分类」如实说明，不臆造定位。
+    """
+    if not INSIGHT_FRAMEWORK.is_file():
+        return {}
+    try:
+        registry = json.loads(INSIGHT_FRAMEWORK.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:  # pragma: no cover - 框架文件损坏时按缺失处理
+        raise SkillDependencyError(f"重点分析方向框架不可读：{exc}") from exc
+    if not isinstance(registry, dict):
+        return {}
+
+    nodes = registry.get("nodes") or {}
+    node: dict[str, Any] | None = None
+    code = str(industry_code or "").strip()
+    name = str(industry_name or "").strip()
+    if code and isinstance(nodes, dict):
+        candidate = nodes.get(code)
+        if isinstance(candidate, dict):
+            node = dict(candidate, code=code)
+    if node is None and name and isinstance(nodes, dict):
+        matches = [
+            dict(value, code=key)
+            for key, value in nodes.items()
+            if isinstance(value, dict)
+            and str(value.get("name") or "")
+            and (str(value.get("name")) in name or name in str(value.get("name")))
+        ]
+        if matches:
+            node = max(matches, key=lambda item: len(str(item.get("name") or "")))
+
+    categories = registry.get("categories") or {}
+    focus_id = str((node or {}).get("category") or "").strip()
+    if not focus_id and name and isinstance(categories, dict):
+        for key, value in categories.items():
+            if not isinstance(value, dict):
+                continue
+            if any(
+                str(item.get("title") or "") in name
+                for item in (value.get("analysis_focus") or [])
+                if isinstance(item, dict)
+            ):
+                focus_id = key
+                break
+    if not focus_id or focus_id not in categories:
+        return {}
+    focus = categories[focus_id]
+    positioning = (registry.get("positioning") or {}).get(focus_id) or {}
+    special = (registry.get("node_focus") or {}).get(str((node or {}).get("name") or "")) or []
+    items = [row for row in (focus.get("analysis_focus") or []) if isinstance(row, dict)]
+    if special:
+        items = [
+            {
+                "title": "产业专属关注",
+                "questions": [str(item) for item in special],
+                "metrics": [],
+                "charts": [],
+            }
+        ] + items
+    return {
+        "category_id": focus_id,
+        "category_name": str(focus.get("name") or ""),
+        "node_code": str((node or {}).get("code") or code),
+        "node_name": str((node or {}).get("name") or name),
+        "positioning": dict(positioning) if isinstance(positioning, dict) else {},
+        "analysis_focus": items,
+        "watch_risks": [str(item) for item in (focus.get("watch_risks") or [])],
+        "sources": [row for row in (registry.get("sources") or []) if isinstance(row, dict)],
+        "updated": str(registry.get("updated") or ""),
+    }
+
+
 def require_monitor() -> dict[str, ModuleType]:
     """把监测技能脚本目录挂到 sys.path 并导入采集链路模块。
 
@@ -164,4 +254,5 @@ def sibling_status() -> dict[str, Any]:
         "format_scripts": FORMAT_SCRIPTS.is_dir(),
         "format_render": FORMAT_RENDER.is_file(),
         "insight_theme": INSIGHT_THEME.is_file(),
+        "insight_framework": INSIGHT_FRAMEWORK.is_file(),
     }

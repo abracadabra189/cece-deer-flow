@@ -20,6 +20,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from insight_analysis import build_analysis  # noqa: E402
 from insight_collect import collect, resolve_scope, write_json  # noqa: E402
 from insight_content import build_content  # noqa: E402
 from insight_dispatch import FixtureDispatcher, LocalDispatcher  # noqa: E402
@@ -163,7 +164,8 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     materials = load_materials(work_dir)
-    editorial_result = build_editorial(work_dir, materials=materials)
+    analysis = build_analysis(materials)
+    editorial_result = build_editorial(work_dir, materials=materials, analysis=analysis)
     _progress(progress_path, "S3_editorial", "passed", notes=editorial_result["notes"])
 
     content_result = build_content(
@@ -172,6 +174,7 @@ def main(argv: list[str] | None = None) -> int:
         content_dir=content_dir,
         title=args.title or None,
         derived_values=editorial_result["derived"],
+        analysis=analysis,
     )
     _progress(
         progress_path,

@@ -10,6 +10,7 @@ from insight_collect import (
     CHAPTER_FILES,
     DISPATCH_LOG_FILE,
     MISSING_FILE,
+    load_optional_data,
     load_policy_details,
     read_json,
 )
@@ -32,6 +33,7 @@ class Materials:
     policy_details: dict[str, Any]
     dispatch: dict[str, Any]
     template: dict[str, Any] = field(default_factory=dict)
+    optional: dict[str, Any] = field(default_factory=dict)
 
     # ------------------------------------------------------------ 便捷访问
     @property
@@ -110,6 +112,7 @@ def load_materials(work_dir: Path) -> Materials:
         policy_details=load_policy_details(work_dir),
         dispatch=dict(dispatch or {}),
         template=dict(template or {}),
+        optional=load_optional_data(work_dir),
     )
 
 
@@ -179,7 +182,7 @@ def missing_modules(materials: Materials) -> list[dict[str, Any]]:
 
 
 def data_limitations(materials: Materials) -> list[str]:
-    """数据说明里需要披露的事实性限制（缺项模块 + 取数问题）。"""
+    """数据说明里需要披露的事实性限制（缺项模块 + 取数问题 + 可选补充缺口）。"""
     limits: list[str] = []
     for row in missing_modules(materials):
         module = str(row.get("module") or "").strip()
@@ -198,6 +201,13 @@ def data_limitations(materials: Materials) -> list[str]:
     for issue in materials.policy_details.get("issues") or []:
         if isinstance(issue, dict) and issue.get("reason"):
             limits.append(f"政策明细：{issue['reason']}")
+    for issue in materials.optional.get("issues") or []:
+        if not isinstance(issue, dict) or not issue.get("reason"):
+            continue
+        module = str(issue.get("module") or "可选补充数据").strip()
+        scope = str(issue.get("district") or issue.get("company") or issue.get("year") or "").strip()
+        head = f"{module}（{scope}）" if scope else module
+        limits.append(f"{head}：{issue['reason']}")
     seen: set[str] = set()
     unique: list[str] = []
     for item in limits:
