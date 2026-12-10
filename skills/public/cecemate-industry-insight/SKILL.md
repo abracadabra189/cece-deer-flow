@@ -1,6 +1,6 @@
 ---
 name: cecemate-industry-insight
-display_name: 区域产业洞察报告
+display_name: 产业洞察报告
 display_description: 对指定区域与产业生成产业洞察报告，覆盖产业政策、优质主体、重点环节与区域对标，统一输出 CeCeMate 规范的 MD、DOCX、HTML、PDF 四类制品。
 catalog_category: business_scenario
 icon_path: /images/skills/region-industry-monitor.svg
@@ -8,7 +8,10 @@ example_queries:
   - 帮我生成一份广东省智能网联汽车产业洞察报告
   - 上海市集成电路产业，出一份产业洞察报告，和全国主要城市对标
   - 请生成一份北京市大兴区生物医药产业洞察报告，重点关注产业政策与企业动向
-reference_cases: []
+reference_cases:
+  - title: 上海市绿色能源产业洞察报告
+    preview_image_path: /images/skills/industry-insight-case.png
+    artifact_name: 上海市绿色能源产业洞察报告.docx
 starter_prompt: 生成一份[区域]的[产业]产业洞察报告，重点关注产业政策、优质主体、重点环节与区域对标，输出 MD、DOCX、HTML、PDF
 starter_references: []
 description: 撰写区域产业洞察报告时使用。面向省、市、区县或园区，围绕单一产业，程序化采集本地行业洞察平台数据，确定性生成执行摘要、五章正文、结论与建议及方法论附录，并统一交付 CeCeMate 规范的 MD、DOCX、HTML、PDF。不适用于单家企业尽调与风险排查，不适用于纯政策查询或纯资讯检索。
@@ -65,7 +68,7 @@ python scripts/run_insight.py \
   --out /mnt/user-data/outputs/cecemate-industry-insight
 ```
 
-- 取数固定走 CECE MCP（默认主机 `172.25.18.172`，可用 `MCP_HOST` 或 `--mcp-host`
+- 取数固定走 CECE MCP（可用 `MCP_HOST` 或 `--mcp-host`
   覆盖），六服务拓扑与别名映射见 [数据源与别名映射](references/数据源与别名映射.md)；
 - 离线演练与测试用 `--fixture <夹具.json>`，不访问任何服务；
 - `--skip-render` 只构建与校验；`--skip-brand-checks` 跳过内部品牌校验器（仅调试用）；
