@@ -7,7 +7,7 @@ icon_path: /images/skills/industry-insight.svg
 example_queries:
   - 帮我写一份苏州市集成电路产业洞察报告，梳理产业链重点环节和代表企业。
   - 分析深圳市人工智能产业的发展情况，与北京市、杭州市对标。
-  - 请整理成都市生物医药产业洞察报告，重点关注近两年的产业政策和重点企业最新动向。
+  - 请整理成都生物医药产业洞察报告，重点关注近两年产业政策和重点企业最新动向。
 reference_cases:
   - title: 上海市绿色能源产业洞察报告
     preview_image_path: /images/skills/industry-insight-case.png
