@@ -121,7 +121,10 @@ def display_amount(value: Decimal | str | None) -> str:
     return f"{decimal_text(num)} 万元"
 
 
-TAG_CODE_SUFFIX_RE = re.compile(r"\s*[（(](?:xh_|XHICC|shsjj_|gb_|csf_|nsei_|de_)[^）)]*[）)]\s*", re.I)
+TAG_CODE_SUFFIX_RE = re.compile(
+    r"\s*[（(](?:xh\d*_|XHICC|shsjj\d*_|gb\d*_|csf\d*_|nsei\d*_|de\d*_)[^）)]*[）)]\s*",
+    re.I,
+)
 
 
 def clean_industry_label(label: str) -> str:

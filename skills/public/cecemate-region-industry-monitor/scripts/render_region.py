@@ -32,10 +32,9 @@ FORBIDDEN_WORDS = (
     "暂无数据",
     "无法获取",
     "有待补充",
-    # Advisory / meta forbidden words
+    # Advisory / meta forbidden words ("应加快" checked via regex (?<!相)应加快 below)
     "建议",
     "应当",
-    "应加快",
     "举措",
     "抓手",
     # G2: banned negative qualitative words
@@ -73,13 +72,16 @@ class FigCounter:
         return self.n, f"<i>图表 {self.n}</i>{html.escape(title)}"
 
 
-def _region_level_labels(region_level: Any) -> tuple[str, str]:
-    """1209(1): Return (kpi_subtitle, chart_level_tag) for 省级 / 地级市 / 区县."""
-    lv = str(region_level or "")
+def _region_level_labels(region_level: Any, contrast_type: Any = None) -> tuple[str, str]:
+    """1209(1): Return (kpi_subtitle, chart_level_tag); prefer actual contrast_type (e.g. 城市级 for municipalities)."""
+    ct = str(contrast_type or "").strip()
+    lv = ct or str(region_level or "").strip()
+    if lv == "城市级":
+        return "城市级对标", "城市级"
+    if lv in ("地级市", "市级"):
+        return "地级市对标", "地级市"
     if lv in ("省级", "直辖市"):
         return "省级区域对标", "省级"
-    if lv in ("市级", "地级市", "城市级"):
-        return "地级市对标", "地级市"
     return "区县级对标", "区县级"
 
 
@@ -158,7 +160,8 @@ def _svg_bar_chart(
     if not points:
         return ""
     # 1209(5): pad_r >= 52px so end value labels never clip; X-axis step-2 when > 5 points; font-size >= 10px
-    pad_l, pad_r, pad_t, pad_b = 58, 52, 28, 38
+    # Reserve 14% top headroom (ch * 0.86) so bar-top labels always sit cleanly above the tallest bar
+    pad_l, pad_r, pad_t, pad_b = 58, 52, 30, 38
     cw = w - pad_l - pad_r
     ch = h - pad_t - pad_b
     vmax = max((v for _, v in points), default=0.0) or 1.0
@@ -168,8 +171,9 @@ def _svg_bar_chart(
     parts = [
         f'<line x1="{pad_l}" y1="{pad_t + ch}" x2="{w - pad_r}" y2="{pad_t + ch}" stroke="#cfd6e0" stroke-width="1"/>',
     ]
+    plot_h = ch * 0.86
     for i in range(5):
-        gy = pad_t + ch * i / 4
+        gy = pad_t + ch - plot_h * (4 - i) / 4
         gv = vmax * (4 - i) / 4
         parts.append(f'<line x1="{pad_l}" y1="{gy:.1f}" x2="{w - pad_r}" y2="{gy:.1f}" stroke="#eef1f5" stroke-width="1"/>')
         parts.append(
@@ -179,13 +183,13 @@ def _svg_bar_chart(
         parts.append(f'<text x="{pad_l}" y="15" font-size="10.5" fill="#465061">单位：{html.escape(unit)}</text>')
     x_step = 2 if len(points) > 5 else 1
     for idx, (lbl, val) in enumerate(points):
-        bh = (val / vmax) * ch if val > 0 else 0.0
+        bh = (val / vmax) * plot_h if val > 0 else 0.0
         x = pad_l + idx * step + (step - bw) / 2
         y = pad_t + ch - bh
         parts.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{bw:.1f}" height="{bh:.1f}" rx="2" fill="{color}"/>')
         if idx % x_step == 0 or idx == len(points) - 1:
             parts.append(
-                f'<text x="{x + bw / 2:.1f}" y="{max(pad_t + 10, y - 5):.1f}" text-anchor="middle" font-size="10" fill="#1a2230">{val:,.1f}</text>'
+                f'<text x="{x + bw / 2:.1f}" y="{y - 5:.1f}" text-anchor="middle" font-size="10" fill="#1a2230">{val:,.1f}</text>'
             )
             parts.append(
                 f'<text x="{x + bw / 2:.1f}" y="{pad_t + ch + 18}" text-anchor="middle" font-size="10" fill="#465061">{html.escape(lbl)}</text>'
@@ -209,6 +213,7 @@ def _svg_combo_bar_line_chart(
     pad_l, pad_r, pad_t, pad_b = 64, 62, 34, 38
     cw = w - pad_l - pad_r
     ch = h - pad_t - pad_b
+    plot_h = ch * 0.85
     max_amt = max((amt for _, amt, _ in points), default=0.0) or 1.0
     max_cnt = max((cnt for _, _, cnt in points), default=0) or 1
     step = cw / max(1, len(points))
@@ -224,7 +229,7 @@ def _svg_combo_bar_line_chart(
         f'<line x1="{pad_l}" y1="{pad_t + ch}" x2="{w - pad_r}" y2="{pad_t + ch}" stroke="#cfd6e0" stroke-width="1"/>',
     ]
     for i in range(5):
-        gy = pad_t + ch * i / 4
+        gy = pad_t + ch - plot_h * (4 - i) / 4
         gv_amt = max_amt * (4 - i) / 4
         gv_cnt = int(round(max_cnt * (4 - i) / 4))
         parts.append(f'<line x1="{pad_l}" y1="{gy:.1f}" x2="{w - pad_r}" y2="{gy:.1f}" stroke="#eef1f5" stroke-width="1"/>')
@@ -234,17 +239,17 @@ def _svg_combo_bar_line_chart(
     line_coords: list[tuple[float, float, int]] = []
     for idx, (yr, amt, cnt) in enumerate(points):
         cx = pad_l + idx * step + step / 2
-        bh = (amt / max_amt) * ch if amt > 0 else 0.0
+        bh = (amt / max_amt) * plot_h if amt > 0 else 0.0
         bx = cx - bw / 2
         by = pad_t + ch - bh
         parts.append(f'<rect x="{bx:.1f}" y="{by:.1f}" width="{bw:.1f}" height="{bh:.1f}" rx="2" fill="{bar_color}" opacity="0.88"/>')
         parts.append(
-            f'<text x="{cx:.1f}" y="{max(pad_t + 10, by - 5):.1f}" text-anchor="middle" font-size="9.5" fill="#1a2230">{amt:,.1f}</text>'
+            f'<text x="{cx:.1f}" y="{by - 5:.1f}" text-anchor="middle" font-size="9.5" fill="#1a2230">{amt:,.1f}</text>'
         )
         parts.append(
             f'<text x="{cx:.1f}" y="{pad_t + ch + 18}" text-anchor="middle" font-size="10.5" fill="#465061">{html.escape(yr)}</text>'
         )
-        ly = pad_t + ch - ((cnt / max_cnt) * ch if cnt > 0 else 0.0)
+        ly = pad_t + ch - ((cnt / max_cnt) * plot_h if cnt > 0 else 0.0)
         line_coords.append((cx, ly, cnt))
 
     if len(line_coords) >= 2:
@@ -253,7 +258,7 @@ def _svg_combo_bar_line_chart(
     for x, y, cnt in line_coords:
         parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.4" fill="#fff" stroke="{line_color}" stroke-width="2"/>')
         parts.append(
-            f'<text x="{x:.1f}" y="{max(pad_t + 10, y - 8):.1f}" text-anchor="middle" font-size="9.5" font-weight="600" fill="{line_color}">{cnt}次</text>'
+            f'<text x="{x:.1f}" y="{y - 8:.1f}" text-anchor="middle" font-size="9.5" font-weight="600" fill="{line_color}">{cnt}次</text>'
         )
     return f'<svg viewBox="0 0 {w} {h}" width="100%" style="display:block">{"".join(parts)}</svg>'
 
@@ -271,11 +276,40 @@ def _svg_line_chart(
     vals = [v for _, pts, _ in series for v in pts if isinstance(v, (int, float))]
     if not vals:
         return ""
-    vmin = min(0.0, min(vals))
-    vmax = max(vals) or 1.0
-    span = (vmax - vmin) or 1.0
-    # 1209(5): pad_r >= 52px, font-size >= 10px, step-2 X-axis labels, end value centered safely
-    pad_l, pad_r, pad_t, pad_b = 54, 52, 28, 38
+
+    # Detect extreme scale divergence between 2 series (e.g. gross margin 68% vs net margin -26176%) -> auto dual Y-axis
+    use_dual_y = False
+    s0_vals = [v for v in series[0][1] if isinstance(v, (int, float))] if len(series) >= 1 else []
+    s1_vals = [v for v in series[1][1] if isinstance(v, (int, float))] if len(series) == 2 else []
+    if len(series) == 2 and s0_vals and s1_vals:
+        s0_span = max(1.0, max(s0_vals) - min(0.0, min(s0_vals)))
+        s1_span = max(1.0, max(s1_vals) - min(0.0, min(s1_vals)))
+        if max(s0_span, s1_span) > min(s0_span, s1_span) * 10.0:
+            use_dual_y = True
+
+    def _range_of(vlist: list[float]) -> tuple[float, float, float]:
+        lo = min(0.0, min(vlist))
+        hi = max(vlist) or 1.0
+        if hi <= lo:
+            hi = lo + 1.0
+        return lo, hi, hi - lo
+
+    if use_dual_y:
+        l_min, l_max, l_span = _range_of(s0_vals)
+        r_min, r_max, r_span = _range_of(s1_vals)
+        l_ticks = [f"{l_max - l_span * i / 4:.1f}" for i in range(5)]
+        r_ticks = [f"{r_max - r_span * i / 4:.1f}" for i in range(5)]
+        pad_l = max(56, max(len(t) for t in l_ticks) * 6 + 16)
+        pad_r = max(58, max(len(t) for t in r_ticks) * 6 + 18)
+    else:
+        l_min, l_max, l_span = _range_of(vals)
+        r_min, r_max, r_span = l_min, l_max, l_span
+        l_ticks = [f"{l_max - l_span * i / 4:.1f}" for i in range(5)]
+        r_ticks = []
+        pad_l = max(56, max(len(t) for t in l_ticks) * 6 + 16)
+        pad_r = 52
+
+    pad_t, pad_b = 30, 38
     cw = w - pad_l - pad_r
     ch = h - pad_t - pad_b
     n = max(1, len(labels) - 1)
@@ -283,15 +317,17 @@ def _svg_line_chart(
     parts = [f'<line x1="{pad_l}" y1="{pad_t + ch}" x2="{w - pad_r}" y2="{pad_t + ch}" stroke="#cfd6e0" stroke-width="1"/>']
     for i in range(5):
         gy = pad_t + ch * i / 4
-        gv = vmax - span * i / 4
         parts.append(f'<line x1="{pad_l}" y1="{gy:.1f}" x2="{w - pad_r}" y2="{gy:.1f}" stroke="#eef1f5" stroke-width="1"/>')
-        parts.append(f'<text x="{pad_l - 6}" y="{gy + 3.5:.1f}" text-anchor="end" font-size="10" fill="#8b94a3">{gv:.1f}</text>')
+        parts.append(f'<text x="{pad_l - 6}" y="{gy + 3.5:.1f}" text-anchor="end" font-size="10" fill="#8b94a3">{l_ticks[i]}</text>')
+        if use_dual_y:
+            parts.append(f'<text x="{w - pad_r + 6}" y="{gy + 3.5:.1f}" text-anchor="start" font-size="10" fill="{series[1][2]}">{r_ticks[i]}</text>')
 
     lx = pad_l
-    for name, _, col in series:
+    for s_idx, (name, _, col) in enumerate(series):
+        disp_name = f"{name}（{'右轴' if s_idx == 1 else '左轴'}）" if use_dual_y else name
         parts.append(f'<rect x="{lx}" y="8" width="9" height="9" rx="2" fill="{col}"/>')
-        parts.append(f'<text x="{lx + 13}" y="16" font-size="10.5" fill="#465061">{html.escape(name)}</text>')
-        lx += 14 + len(name) * 11 + 14
+        parts.append(f'<text x="{lx + 13}" y="16" font-size="10.5" fill="#465061">{html.escape(disp_name)}</text>')
+        lx += 14 + len(disp_name) * 11 + 12
     if unit:
         parts.append(f'<text x="{w - pad_r}" y="16" text-anchor="end" font-size="10.5" fill="#465061">单位：{html.escape(unit)}</text>')
 
@@ -302,12 +338,13 @@ def _svg_line_chart(
             parts.append(f'<text x="{x:.1f}" y="{pad_t + ch + 18}" text-anchor="middle" font-size="10" fill="#465061">{html.escape(lbl)}</text>')
 
     for s_idx, (_, pts, col) in enumerate(series):
+        s_lo, s_sp = (r_min, r_span) if (use_dual_y and s_idx == 1) else (l_min, l_span)
         coords = []
         for i, v in enumerate(pts):
             if not isinstance(v, (int, float)):
                 continue
             x = pad_l + (i / n) * cw if len(labels) > 1 else pad_l + cw / 2
-            y = pad_t + ch - ((v - vmin) / span) * ch
+            y = pad_t + ch - ((v - s_lo) / s_sp) * ch
             coords.append((x, y, v))
         if len(coords) >= 2:
             d = " ".join(f"{'M' if idx == 0 else 'L'}{x:.1f},{y:.1f}" for idx, (x, y, _) in enumerate(coords))
@@ -323,27 +360,44 @@ def _svg_line_chart(
     return f'<svg viewBox="0 0 {w} {h}" width="100%" style="display:block">{"".join(parts)}</svg>'
 
 
-def _svg_stage_timeline(nodes: list[dict[str, Any]], *, w: int = 720, h: int = 138) -> str:
-    """v9.0 Ch1(2): Horizontal industry development stage timeline SVG."""
+def _svg_stage_timeline(nodes: list[dict[str, Any]], *, w: int = 720, h: int = 176) -> str:
+    """v9.0 Ch1(2): Horizontal industry development stage timeline SVG with safe margins and multi-line wrapping."""
     valid = [n for n in (nodes or []) if isinstance(n, dict) and n.get("stage") and n.get("period")][:5]
     if len(valid) < 2:
         return ""
-    pad_x = 56
+    pad_x = max(92, min(115, int(w / (len(valid) * 2 + 1))))
     cw = w - pad_x * 2
     cy = 58
     colors = ["#4a6b8a", "#2e7d6b", "#1f3a5f", "#c97b36", "#6b5b95"]
     parts = [f'<line x1="{pad_x}" y1="{cy}" x2="{w - pad_x}" y2="{cy}" stroke="#cfd6e0" stroke-width="3" stroke-linecap="round"/>']
     step = cw / max(1, len(valid) - 1)
+    chars_per_line = 11 if len(valid) <= 3 else 9
     for i, node in enumerate(valid):
         cx = pad_x + i * step
         col = colors[i % len(colors)]
         period = str(node.get("period") or "")[:14]
         stage = str(node.get("stage") or "")[:12]
-        ev = str(node.get("event") or "")[:22]
+        ev_raw = str(node.get("event") or "").strip()
+        lines: list[str] = []
+        while ev_raw and len(lines) < 3:
+            if len(ev_raw) <= chars_per_line:
+                lines.append(ev_raw)
+                ev_raw = ""
+            elif len(lines) == 2:
+                lines.append(ev_raw[: chars_per_line - 1] + "…")
+                ev_raw = ""
+            else:
+                lines.append(ev_raw[:chars_per_line])
+                ev_raw = ev_raw[chars_per_line:]
         parts.append(f'<circle cx="{cx:.1f}" cy="{cy}" r="7" fill="#fff" stroke="{col}" stroke-width="3"/>')
-        parts.append(f'<text x="{cx:.1f}" y="{cy - 24}" text-anchor="middle" font-size="11" font-weight="700" fill="{col}">{html.escape(stage)}</text>')
+        parts.append(f'<text x="{cx:.1f}" y="{cy - 24}" text-anchor="middle" font-size="11.5" font-weight="700" fill="{col}">{html.escape(stage)}</text>')
         parts.append(f'<text x="{cx:.1f}" y="{cy - 10}" text-anchor="middle" font-size="10" fill="#8b94a3">{html.escape(period)}</text>')
-        parts.append(f'<text x="{cx:.1f}" y="{cy + 24}" text-anchor="middle" font-size="10.5" fill="#1a2230">{html.escape(ev)}</text>')
+        if lines:
+            tspans = "".join(
+                f'<tspan x="{cx:.1f}" dy="{"0" if li == 0 else "15"}">{html.escape(ln)}</tspan>'
+                for li, ln in enumerate(lines)
+            )
+            parts.append(f'<text x="{cx:.1f}" y="{cy + 24}" text-anchor="middle" font-size="10.5" fill="#1a2230">{tspans}</text>')
     return f'<svg viewBox="0 0 {w} {h}" width="100%" style="display:block">{"".join(parts)}</svg>'
 
 
@@ -545,6 +599,10 @@ def _check_compliance(
             locs = _find_editorial_hits(editorial or {}, w)
             loc_str = f"（定位：{'; '.join(locs)}）" if locs else ""
             violations.append({"code": "forbidden_word", "detail": f"正文出现禁用词「{w}」{loc_str}"})
+    if re.search(r"(?<!相)应加快", main_plain):
+        locs = _find_editorial_hits(editorial or {}, "应加快")
+        loc_str = f"（定位：{'; '.join(locs)}）" if locs else ""
+        violations.append({"code": "forbidden_word", "detail": f"正文出现禁用词「应加快」{loc_str}"})
 
     # 1209(2): Unified term 产业评分 (forbid 综合评分 / 行业洞察平台综合评分 / 产业产业评分)
     for bad_score_term in ("行业洞察平台综合评分", "平台综合评分", "产业产业评分", "综合评分"):
@@ -634,7 +692,7 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
     ym_str = f"{d.year} 年 {d.month} 月"
     as_of_cn = f"{d.year} 年 {d.month} 月 {d.day} 日"
     report_title = f"{region_name}{industry_name}产业发展监测报告"
-    kpi_bench_label, level_tag = _region_level_labels(scope.get("region_level"))
+    kpi_bench_label, level_tag = _region_level_labels(scope.get("region_level"), ch04.get("contrast_type"))
 
     css = CSS_PATH.read_text(encoding="utf-8") if CSS_PATH.is_file() else ""
     v9_extra_css = (
@@ -864,8 +922,9 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
                     "</div>"
                     for c in ch1_scale_china_cards[:3]
                 )
+                dual_style = ' style="grid-template-columns:1fr"' if (bool(g_cards_html) ^ bool(c_cards_html)) else ""
                 c0_parts.append(
-                    '<div class="scale-dual">'
+                    f'<div class="scale-dual"{dual_style}>'
                     + (
                         f'<div class="scale-box"><div class="scale-box-hd">全球市场规模核心指标</div><div class="scale-cards">{g_cards_html}</div></div>'
                         if g_cards_html
@@ -1291,12 +1350,12 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
             '<div class="fig-src">资料来源：中经社行业洞察</div></div>'
         )
 
-    # Innovation narrative
+    # Innovation narrative (skip fallback sentence when all 3 counts are missing)
     innov = ch03.get("innovation_local") or {}
     innov_narr = _pick_ed(editorial, "ch3_innovation_narrative", "ch2_innovation_narrative")
     if innov_narr:
         c3_parts.append(f"<p>{_esc(innov_narr)}</p>")
-    elif innov:
+    elif any(innov.get(k) is not None for k in ("专利总量", "软件著作权总量", "商标总量")):
         c3_parts.append(
             f"<p>创新产出方面，截至 {_esc(innov.get('年份') or d.year)} 年，{full_region_name}{industry_name}产业累计专利 "
             f"{_fmt_num(innov.get('专利总量'))} 件、软件著作权 {_fmt_num(innov.get('软件著作权总量'))} 件、"
@@ -1398,13 +1457,24 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
         yearly = (fin_tr.get("历年趋势") or [])[-5:]
         if yearly:
             _, ft_tr = figs.next(f"{region_name}{industry_name}近 5 年创投融资趋势")
+            tr_unit = str(fin_tr.get("金额单位") or fin_tr.get("口径说明") or "")
+            raw_amts = [float(y.get("金额") or 0) for y in yearly]
+            max_raw_amt = max(raw_amts) if raw_amts else 0.0
+            amt_div = 10000.0 if ("万元" in tr_unit or max_raw_amt >= 50000.0) else 1.0
             combo_pts = [
                 (
-                    str(y.get("年份") or ""),
-                    float(y.get("金额") or 0) / 10000.0,
+                    str(
+                        y.get("年份")
+                        or y.get("年度")
+                        or y.get("统计年份")
+                        or y.get("时间")
+                        or y.get("year")
+                        or (d.year - len(yearly) + 1 + y_i)
+                    ),
+                    float(y.get("金额") or 0) / amt_div,
                     int(y.get("事件数") or 0),
                 )
-                for y in yearly
+                for y_i, y in enumerate(yearly)
             ]
             c3_parts.append(
                 f'<div class="fig"><div class="fig-title">{ft_tr}</div>'

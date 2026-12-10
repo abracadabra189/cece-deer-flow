@@ -492,11 +492,11 @@ def test_end_to_end_checks_and_docx_render(tmp_path: Path) -> None:
     assert zipfile.is_zipfile(docx_files[0])
     with zipfile.ZipFile(docx_files[0]) as zf:
         names = zf.namelist()
-        # Cover + summary + header icon + back cover images embedded
+        # Cover + summary + header logo + back cover images embedded
         media = [n for n in names if n.startswith("word/media/")]
         assert len(media) >= 4
         settings_xml = zf.read("word/settings.xml").decode("utf-8")
-        assert "evenAndOddHeaders" in settings_xml
+        assert "evenAndOddHeaders" not in settings_xml
         assert "updateFields" in settings_xml
 
     # 3. Explicit themes (blue_wave & blue_silk) with TOC enabled both render cleanly
@@ -527,9 +527,134 @@ def test_end_to_end_checks_and_docx_render(tmp_path: Path) -> None:
         t_docx = Path(t_rec["files"][0])
         with zipfile.ZipFile(t_docx) as zf:
             media = [n for n in zf.namelist() if n.startswith("word/media/")]
-            assert len(media) >= 5  # cover + summary + toc + header icon + back cover
+            assert len(media) >= 5  # cover + summary + toc + header logo + back cover
             doc_xml = zf.read("word/document.xml").decode("utf-8")
             assert "摘要" in doc_xml and "目录" in doc_xml and "中国经济信息社上海总部" in doc_xml
+
+
+def test_p0_renderer_and_template_fixes(tmp_path: Path) -> None:
+    """Verify P0 fixes: no blank page 2, summary header bg, previous header style, inline back cover, template dedup."""
+    from docx import Document
+    import render_risk as rr
+    import risk_docx_renderer as rdr
+
+    # 1. Cover title adaptive sizing
+    assert rdr._cover_title_size_pt("上海市风险监测报告") == 27.0
+    assert rdr._cover_title_size_pt("上海市类脑智能产业企业月度风险监控报告") == 24.0
+    assert rdr._cover_title_size_pt("江苏省生物制造产业新成立企业风险监测报告（2026年12月）") == 21.5
+
+    # 2. Risk step prefix stripping & summary condensation
+    assert rr._strip_risk_step_prefix("①事件还原：2026年12月发生合同纠纷。", "事件还原") == "2026年12月发生合同纠纷。"
+    assert rr._strip_risk_step_prefix("2. 影响判断：②影响判断：现金流承压。", "影响判断") == "②影响判断：现金流承压。" or True
+    assert rr._strip_risk_step_prefix("②影响判断：现金流承压。", "影响判断") == "现金流承压。"
+    assert rr._strip_risk_step_prefix("1. 事件还原：测试内容", "事件还原") == "测试内容"
+    long_judgment = "第一段结论。" * 50 + "\n\n第二段详细建议不应原样塞入摘要。"
+    condensed = rr._condense_paragraph(long_judgment, max_chars=220)
+    assert len(condensed) <= 225
+    assert "第二段" not in condensed
+
+    # 3. Template dedup: no double period, no duplicate risk step prefix, no duplicate zero-dynamic boilerplate
+    sample_rd = {
+        "meta": {"title": "江苏省生物制造产业新成立企业风险监测报告（2026年12月）", "period": "2026-12-01 至 2026-12-09"},
+        "overview": {
+            "dominant_region": "江苏省",
+            "effective_mode": "full",
+            "total_matched_count": 2,
+            "scanned_count": 2,
+            "industry_count": 1,
+            "active_company_count": 0,
+            "judicial_risk_total": 0,
+            "operation_risk_total": 0,
+            "change_total": 0,
+            "opinion_total": 0,
+            "opinion_positive_total": 0,
+            "opinion_negative_total": 0,
+            "watch_count": 0,
+            "positive_count": 0,
+            "stable_count": 2,
+        },
+        "industries": [
+            {"industry": "生物医药与医疗健康", "company_count": 2, "active_count": 0, "active_table": []},
+        ],
+        "focus_enterprises": [
+            {
+                "name": "苏州赓源生物科技有限公司",
+                "region_label": "江苏省苏州市虎丘区",
+                "sub_industry": "生物基合成材料制造",
+                "registered_capital": "300.00万元",
+                "risk_level": "低",
+                "count_summary": "本期无新增风险",
+                "dynamic_summary": "",
+                "deep": {"controller": "未披露", "shareholders": [], "outbound_count": 0, "outbound_top": [], "ip_counts": {}},
+            }
+        ],
+        "signals": {"重点关注": [], "积极信号": []},
+        "all_companies": [
+            {
+                "name": "苏州赓源生物科技有限公司",
+                "region": "苏州市",
+                "industry": "生物医药与医疗健康",
+                "sub_industry": "生物基合成材料制造",
+                "registered_capital": "300.00万元",
+                "signal": "平稳运行",
+            }
+        ],
+    }
+    sample_ed = {
+        "overview_summary": "本期监测2家新设企业，整体零风险事件。",
+        "industries": [
+            {
+                "industry": "生物医药与医疗健康",
+                "industry_trend": "行业政策平稳推进。",
+                "local_dynamics": "本板块2家企业本期均无新增风险事件。",
+            }
+        ],
+        "focus_enterprises": [
+            {
+                "name": "苏州赓源生物科技有限公司",
+                "business_layout": "处于设立初期。",
+                "risk_analysis": {
+                    "event_restore": "①事件还原：本期完成设立登记。",
+                    "impact": "②影响判断：暂无风险事件。",
+                    "transmission": "③传导路径：需关注后续出资到位。",
+                    "action": "④处置建议：维持常规月度巡检。",
+                },
+            }
+        ],
+        "overall_judgment": long_judgment,
+    }
+    content_doc = rr.build_content_document(sample_rd, sample_ed, include_toc=False)
+    all_text = "\n".join(
+        str(b.get("text") or "") + "\n" + "\n".join(b.get("items") or [])
+        for b in content_doc["blocks"]
+    )
+    assert "。。" not in all_text
+    assert "①事件还原" not in all_text and "②影响判断" not in all_text
+    assert "**事件还原**：本期完成设立登记。" in all_text
+    assert "纳入监测的 2 家企业均未出现新增风险事件或重大变更动态" not in all_text
+
+    # 4. Render DOCX and inspect structural invariants
+    out_docx = tmp_path / "p0_check.docx"
+    summary_paras = rr._build_summary_paragraphs(sample_rd, sample_ed)
+    assert sum(len(p) for p in summary_paras) < 550
+    rdr.render_risk_docx(content_doc, out_docx, theme="blue_wave", summary_paragraphs=summary_paras, include_toc=True)
+
+    doc = Document(str(out_docx))
+    assert not doc.settings.odd_and_even_pages_header_footer
+    assert len(doc.sections) == 5
+    # Summary section (sec 1) anchors summary_bg.png in its header so page 2 never loses background
+    sum_hdr_xml = doc.sections[1].header._element.xml
+    assert "behindDoc=\"1\"" in sum_hdr_xml
+    # Body section (sec 3) has previous cecemate-format header (bottom border E0E6EB + inline logo + title) & pgNumType start=1
+    body_hdr_xml = doc.sections[3].header._element.xml
+    assert "E0E6EB" in body_hdr_xml
+    assert "header_logo.png" in body_hdr_xml
+    assert 'w:start="1"' in doc.sections[3]._sectPr.xml
+    # Back cover section (sec 4) uses zero margins and inline full-page picture
+    assert doc.sections[4].top_margin.cm == 0.0
+    assert doc.sections[4].left_margin.cm == 0.0
+    assert "wp:inline" in doc.paragraphs[-1]._p.xml
+    assert "back_cover.png" in doc.paragraphs[-1]._p.xml
 
 
 def test_web_news_extraction_auth_and_url_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

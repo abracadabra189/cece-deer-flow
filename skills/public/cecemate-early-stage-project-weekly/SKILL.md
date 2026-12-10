@@ -44,11 +44,11 @@ description: 当用户要求早期科技项目投资周报、天使轮周报、�
    - `insights`：3–5 条，每条格式为「`10-18字短判断标题（最多22字、不含句号）` 现象：… 解读：… 线索：…」（用 `{{metric:disclosed}}`、`{{metric:after_top1}}`、`{{metric:after_top3}}`、`{{metric:period}}`、`{{metric:coverage}}`、`{{metric:nodes}}` 引用统计值）；
    - `checks`：按洞察编号对应的「已核查说明」。
    - 正文禁止出现「建议关注/回避」、工具/接口/文件名、版块序号、版式说明、「0 元」及「行业」误用。
-3. **执行固定渲染命令**（替换本次回执中的路径与任务标识，标准报告追加 `--editorial <文案路径>`）：
+3. **执行固定渲染命令**（替换本次回执中的路径与任务标识，标准报告追加 `--editorial <文案路径>`；程序会按报告范围与周期自动生成不重名的 `.html` 文件）：
 
 ```bash
-python3 /mnt/skills/public/cecemate-early-stage-project-weekly/scripts/render_weekly.py <统计目录> /mnt/user-data/outputs/早期科技项目融资周报.html --editorial /mnt/user-data/workspace/editorial.json --receipt-dir /mnt/user-data/workspace/render-本次任务标识
+python3 /mnt/skills/public/cecemate-early-stage-project-weekly/scripts/render_weekly.py <统计目录> --out-dir /mnt/user-data/outputs --editorial /mnt/user-data/workspace/editorial.json --receipt-dir /mnt/user-data/workspace/render-本次任务标识
 ```
 
 若渲染器返回合规报错，直接按报错中的字段路径定向修改 `editorial.json` 后重跑，禁止运行 `grep` 或自写检查脚本。
-4. **立即交付**：收到 `"status": "ready"` 后，**立即**调用 `present_files(filepaths=["/mnt/user-data/outputs/早期科技项目融资周报.html"])`，**禁止**再运行任何额外的 `bash` 检查命令。一次给出本期关键数字（事件数、披露金额合计、覆盖产业数、重点项目数、剔除非早期轮次条数、剔除占位投资方处数及非科技剔除条数）与缺口说明。
+4. **立即交付**：收到 `"status": "ready"` 后，**立即**调用 `present_files(filepaths=receipt["files"])`（即回执中 `files` 返回的最终 `.html` 路径），**禁止**再运行任何额外的 `bash` 检查命令。一次给出本期关键数字（事件数、披露金额合计、覆盖产业数、重点项目数、剔除非早期轮次条数、剔除占位投资方处数及非科技剔除条数）与缺口说明。

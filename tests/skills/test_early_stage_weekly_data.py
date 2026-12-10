@@ -407,7 +407,21 @@ def test_multilabel_tag_strips_code_suffixes_and_selects_tech_node(tmp_path):
                 "新华产业": ["现代服务业", "光伏组件（xh_010007001001002004004）", "光伏装备（shsjj_080103）"],
                 "融资金额（万元）": "240000",
             }
-        )
+        ),
+        raw_event(
+            {
+                "融资方": ["安徽冰启生命科技有限公司"],
+                "新华产业": "基础软件开发（xh1_30000355）",
+                "融资金额（万元）": "5000",
+            }
+        ),
+        raw_event(
+            {
+                "融资方": ["杭州亦立医药有限公司"],
+                "新华产业": "生物技术推广服务（xh2_713060102）",
+                "融资金额（万元）": "40000",
+            }
+        ),
     ]
     scope = {
         "start_date": "2026-11-23",
@@ -416,10 +430,24 @@ def test_multilabel_tag_strips_code_suffixes_and_selects_tech_node(tmp_path):
         "regions": ["上海市", "北京市"],
     }
     norm = wb.process_financing(rows, scope)
-    ev = norm["events"][0]
-    assert ev["industry_node"] == "光伏组件"
-    assert ev["industry_chain"] == "新能源"
-    assert "xh_" not in ev["industry_node"]
+    assert norm["events"][0]["industry_node"] == "光伏组件"
+    assert norm["events"][0]["industry_chain"] == "新能源"
+    assert norm["events"][1]["industry_node"] == "基础软件开发"
+    assert norm["events"][2]["industry_node"] == "生物技术推广服务"
+    for ev in norm["events"]:
+        assert "xh" not in (ev["industry_node"] or "").lower()
+
+    # Compliance checker catches numbered xh1_/xh2_ prefixes in both editorial and HTML.
+    v_num = wc.check_editorial_compliance(
+        {"insights": ["涉及基础软件开发（xh1_30000355）与生物技术（xh2_713060102）。"]},
+        [],
+        "<html><body><td>生物技术推广服务（xh2_713060102）</td></body></html>",
+    )
+    assert any(v["field"] == "insights[0]" and v["rule"] == "no_industry_code" for v in v_num)
+    v_num_html = wc.check_editorial_compliance(
+        None, [], "<html><body><td>集成电路制造（xh1_30000555）</td></body></html>"
+    )
+    assert any(v["field"] == "rendered_html" and v["rule"] == "no_industry_code" for v in v_num_html)
 
     selected = wb.rank_candidate_pool(norm["events"], norm["rankings"], norm["raw_events"], Decimal(10000))[:1]
     artifacts = wb.build_report_artifacts(
@@ -432,6 +460,8 @@ def test_multilabel_tag_strips_code_suffixes_and_selects_tech_node(tmp_path):
         substituted_notes=[],
         mode="quick",
     )
+    # Simulate an older report-data.json that still carries an uncleaned xh2_ suffix; render_weekly must sanitize it.
+    artifacts["report_data"]["events"][2]["industry_node"] = "生物技术推广服务（xh2_713060102）"
     stats = tmp_path / "statistics"
     stats.mkdir()
     (stats / "report-data.json").write_text(json.dumps(artifacts["report_data"], ensure_ascii=False), encoding="utf8")
@@ -441,6 +471,88 @@ def test_multilabel_tag_strips_code_suffixes_and_selects_tech_node(tmp_path):
     html = out_html.read_text(encoding="utf8")
     assert "上海市、北京市" in html
     assert "xh_010007" not in html
+    assert "xh1_30000355" not in html
+    assert "xh2_713060102" not in html
+
+
+def test_render_weekly_out_dir_generates_distinct_filenames_and_titles(tmp_path):
+    cases = [
+        (
+            {
+                "start_date": "2026-12-03",
+                "end_date": "2026-12-09",
+                "rounds": ["天使轮", "Pre-A轮", "A轮", "A+轮"],
+                "tech_only": True,
+            },
+            "2026-12-05",
+            "早期科技项目融资周报",
+            "早期科技项目融资周报_2026-12-03至2026-12-09.html",
+        ),
+        (
+            {
+                "start_date": "2026-11-10",
+                "end_date": "2026-12-09",
+                "rounds": ["天使轮"],
+                "tech_only": True,
+            },
+            "2026-12-05",
+            "早期科技项目天使轮融资月度盘点",
+            "早期科技项目天使轮融资月度盘点_2026-11-10至2026-12-09.html",
+        ),
+        (
+            {
+                "start_date": "2026-11-09",
+                "end_date": "2026-12-09",
+                "rounds": ["天使轮", "Pre-A轮", "A轮", "A+轮"],
+                "tech_only": False,
+            },
+            "2026-12-05",
+            "早期项目融资月度盘点",
+            "早期项目融资月度盘点_2026-11-09至2026-12-09.html",
+        ),
+    ]
+    out_dir = tmp_path / "outputs"
+    produced_names = set()
+    for idx, (scope, ev_date, expected_title, expected_name) in enumerate(cases):
+        norm = wb.process_financing([raw_event({"融资日期": ev_date})], scope)
+        selected = wb.rank_candidate_pool(norm["events"], norm["rankings"], norm["raw_events"], Decimal(10000))[:1]
+        artifacts = wb.build_report_artifacts(
+            normalized=norm,
+            selected_projects=selected,
+            project_limit=5,
+            company_bundles={},
+            fund_bundles=[],
+            failed_calls=[],
+            substituted_notes=[],
+            mode="quick",
+        )
+        stats = tmp_path / f"stats-{idx}"
+        stats.mkdir()
+        (stats / "report-data.json").write_text(json.dumps(artifacts["report_data"], ensure_ascii=False), encoding="utf8")
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPTS / "render_weekly.py"),
+                str(stats),
+                "--out-dir",
+                str(out_dir),
+                "--receipt-dir",
+                str(tmp_path / f"rcache-{idx}"),
+            ],
+            capture_output=True,
+            encoding="utf8",
+        )
+        assert proc.returncode == 0, proc.stderr
+        receipt = json.loads(proc.stdout)
+        assert receipt["status"] == "ready"
+        assert receipt["title"] == expected_title
+        assert len(receipt["files"]) == 1
+        out_path = Path(receipt["files"][0])
+        assert out_path.is_file()
+        assert out_path.name == expected_name
+        assert f"<title>{expected_title}</title>" in out_path.read_text(encoding="utf8")
+        produced_names.add(out_path.name)
+    assert len(produced_names) == 3
 
 
 def test_collect_editorial_errors_batches_all_failures_in_one_pass():

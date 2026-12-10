@@ -11,7 +11,7 @@ LEAK_RE = re.compile(
     r"|company_id|credit_code|risk_submit_collection|risk_resolve_scope"
     r"|qwen[-_]enhanced[-_]search|EnhancedSearch|BaiLianMcpServer|\bsearch_pro\b"
     r"|report-data\.json|editorial\.json|editorial-input\.json|hydc|queryCompanyEvents|queryElasticInfo"
-    r"|\b(?:XHICC\d+|xh_\d+)\b",
+    r"|\b(?:XHICC\d+|xh\d*_\d+|shsjj\d*_\d+|gb\d*_\d+|csf\d*_\d+|nsei\d*_\d+|de\d*_\d+)\b",
     re.I,
 )
 URL_RE = re.compile(r"https?://\S+")

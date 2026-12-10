@@ -493,11 +493,11 @@ def test_full_collection_render_and_compliance_gate(tmp_path):
     )
     assert 'id="sa"' not in html_text
     assert "缺失模块说明" not in html_text
-    # 1209(1)+(2): 3 KPI cards with 产业评分与等级 & 省级区域对标
+    # 1209(1)+(2): 3 KPI cards with 产业评分与等级 & 城市级对标 (municipality contrast_type="城市级")
     assert html_text.count('<div class="kpi">') == 3
     assert "产业评分与等级" in html_text
-    assert "省级区域对标" in html_text
-    assert "全国同层级（省级）集成电路产业评分及分维度对标" in html_text
+    assert "城市级对标" in html_text
+    assert "全国同层级（城市级）集成电路产业评分及分维度对标" in html_text
     # v9.0: L1 card removed from Ch3(1), replaced by hierarchy tree + summary line
     assert "产业链一级结构" not in html_text
     assert "一级环节分布概览" in html_text
@@ -1225,4 +1225,77 @@ def test_v9_six_chapter_architecture_with_search_pro(tmp_path):
     assert 'class="ext-link"' in html_text
     assert "https://www.xinhuanet.com/tech/2026-07-05/waic.htm" in html_text
     assert "https://www.beijing.gov.cn/ai-action-2026.html" in html_text
+
+
+def test_v9_p0_p1_chart_data_quota_and_dedup_fixes():
+    """Regression suite for P0/P1 visual, data, quota, and compliance fixes."""
+    # 1. Stage timeline wraps long text into <tspan> with safe horizontal margins
+    tl_svg = render_region._svg_stage_timeline(
+        [
+            {"period": "1947-1958", "stage": "萌芽期", "event": "晶体管问世，基尔比与诺伊斯相继发明集成电路"},
+            {"period": "2000s至今", "stage": "爆发期", "event": "产能与需求重心向亚太转移，占全球约54%"},
+        ]
+    )
+    assert "<tspan " in tl_svg
+    assert 'x="56.0"' not in tl_svg  # pad_x widened >= 92
+
+    # 2. Bar chart top label sits strictly above tallest bar (never inside bar)
+    bar_svg = render_region._svg_bar_chart([("2025Q4", 3801.0), ("2026Q3", 3902.5)], unit="亿元")
+    assert "3,902.5" in bar_svg
+    import re as _re
+    rect_ys = [float(m) for m in _re.findall(r'<rect [^>]*y="([\d.]+)"', bar_svg)]
+    label_ys = [float(m) for m in _re.findall(r'<text [^>]*y="([\d.]+)"[^>]*>3,902\.5</text>', bar_svg)]
+    assert rect_ys and label_ys and label_ys[-1] < min(rect_ys)
+
+    # 3. Line chart auto dual Y-axis when 2 series diverge >10x (e.g. bio-pharma -26176.6% net margin)
+    line_svg = render_region._svg_line_chart(
+        ["2025Q4", "2026Q1", "2026Q2", "2026Q3"],
+        [("毛利率", [67.0, 67.5, 67.15, 68.1], "#1f3a5f"), ("净利率", [-500.0, -26176.6, -1200.0, -2893.9], "#2e7d6b")],
+        unit="%",
+    )
+    assert "毛利率（左轴）" in line_svg and "净利率（右轴）" in line_svg
+
+    # 4. _select_benchmark_peers tops up to 4 when requested_names only partially matches
+    ranking = [
+        {"区域代码": "440000", "区域名称": "广东省", "产业综合得分": 91.33},
+        {"区域代码": "320000", "区域名称": "江苏省", "产业综合得分": 87.15},
+        {"区域代码": "330000", "区域名称": "浙江省", "产业综合得分": 85.41},
+        {"区域代码": "340000", "区域名称": "安徽省", "产业综合得分": 84.44},
+        {"区域代码": "370000", "区域名称": "山东省", "产业综合得分": 82.73},
+    ]
+    peers = region_collection._select_benchmark_peers(ranking, "440000", 91.33, ["江苏省", "上海市"], max_peers=4)
+    assert len(peers) == 4
+    assert peers[0]["区域名称"] == "江苏省"
+    assert {p["区域名称"] for p in peers} == {"江苏省", "浙江省", "安徽省", "山东省"}
+
+    # 5. Policy dedup strips trailing doc-number parens
+    pols = report_data.extract_policies(
+        {
+            "政策列表": [
+                {"政策编号": 1, "政策标题": "关于推进中药注射剂上市后研究和评价工作的公告（2026年第112号）", "发布时间": "2026-11-30", "发布机构": "国家药监局"},
+                {"政策编号": 2, "政策标题": "关于推进中药注射剂上市后研究和评价工作的公告", "发布时间": "2026-11-20", "发布机构": "国家药监局"},
+            ]
+        },
+        filter_notices=True,
+    )["policies"]
+    assert len(pols) == 1
+
+    # 6. Park dedup keeps higher count entry
+    parks, _ = region_brief._build_park_rows(
+        [
+            {"园区名称": "中关村科技园区亦庄园", "园区级别": "省级", "本产业企业数": 1818, "园区企业总数": 95572},
+            {"园区名称": "中关村科技园区亦庄园", "园区级别": "其他", "本产业企业数": 102, "园区企业总数": 7072},
+        ]
+    )
+    assert len(parks) == 1 and parks[0]["count"] == 1818
+
+    # 7. Municipality contrast_type="城市级" overrides region_level="直辖市"
+    assert render_region._region_level_labels("直辖市", "城市级") == ("城市级对标", "城市级")
+
+    # 8. Compliance allows 相应加快 while still flagging 应加快
+    ok_v = render_region._check_compliance("<body><p>产业链上下游协同节奏相应加快。</p></body>", "", 0)
+    assert not any(v["code"] == "forbidden_word" for v in ok_v)
+    bad_v = render_region._check_compliance("<body><p>本地应加快推进产业升级。</p></body>", "", 0)
+    assert any(v["code"] == "forbidden_word" and "应加快" in v["detail"] for v in bad_v)
+
 

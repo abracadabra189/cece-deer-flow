@@ -508,7 +508,13 @@ def _select_benchmark_peers(
             )
         ]
         if picked:
-            return picked[:max_peers]
+            if len(picked) >= max_peers:
+                return picked[:max_peers]
+            picked_codes = {str(r.get("区域代码") or "") for r in picked}
+            rem = [r for r in others if str(r.get("区域代码") or "") not in picked_codes]
+            if isinstance(local_score, (int, float)):
+                rem.sort(key=lambda r: abs(float(r.get("产业综合得分") or 0.0) - float(local_score)))
+            return (picked + rem)[:max_peers]
 
     if isinstance(local_score, (int, float)):
         scored = sorted(
@@ -1105,6 +1111,15 @@ def run_collection(
                             display_companies[idx]["established_date"] = est_v
                             display_companies[idx]["established_year"] = est_v[:4]
 
+    # District-level report fallback: if a company's district is empty or bare municipality name, fill local full name
+    if scope.get("region_level") in ("区县", "区县级"):
+        local_full = str(scope.get("full_region_name") or scope.get("region_name") or "")
+        bare_munis = {"北京市", "上海市", "天津市", "重庆市"}
+        for c in display_companies:
+            d_val = str(c.get("district") or "").strip()
+            if not d_val or d_val in bare_munis:
+                c["district"] = local_full
+
     # v9.0 External Web Search (qwen-enhanced-search.search_pro) for Ch1 Overview & Ch6(1)(2)
     external_search: dict[str, Any] = {
         "enabled": False,
@@ -1178,24 +1193,56 @@ def run_collection(
             elif bucket == "ch6_reg":
                 ch6_reg_pages.extend(pages)
 
-        def _dedup_pages(plist: list[dict[str, Any]], cap: int) -> list[dict[str, Any]]:
-            seen_u: set[str] = set()
+        def _dedup_pages(
+            plist: list[dict[str, Any]],
+            cap: int,
+            *,
+            max_per_host: int = 3,
+            exclude_urls: set[str] | None = None,
+        ) -> list[dict[str, Any]]:
+            seen_u: set[str] = set(exclude_urls or ())
+            host_cnt: dict[str, int] = {}
             out_p: list[dict[str, Any]] = []
             for p in plist:
                 u = p.get("url") or ""
                 if not u or u in seen_u:
                     continue
+                h = str(p.get("hostname") or "").strip().lower()
+                if h and host_cnt.get(h, 0) >= max_per_host:
+                    continue
                 seen_u.add(u)
+                if h:
+                    host_cnt[h] = host_cnt.get(h, 0) + 1
                 out_p.append(p)
                 if len(out_p) >= cap:
                     break
             return out_p
 
+        # Interleave ch1 sub-tags (intro/scale/pattern) so no single query crowds out the others
+        ch1_by_tag: dict[str, list[dict[str, Any]]] = {}
+        for p in ch1_pages:
+            ch1_by_tag.setdefault(str(p.get("query_tag") or "ch1"), []).append(p)
+        ch1_interleaved: list[dict[str, Any]] = []
+        max_len_t = max((len(v) for v in ch1_by_tag.values()), default=0)
+        for i_t in range(max_len_t):
+            for tag_k in ("ch1_scale", "ch1_scale_fb", "ch1_pattern", "ch1_intro"):
+                lst = ch1_by_tag.get(tag_k) or []
+                if i_t < len(lst):
+                    ch1_interleaved.append(lst[i_t])
+        for tag_k, lst in ch1_by_tag.items():
+            if tag_k not in ("ch1_scale", "ch1_scale_fb", "ch1_pattern", "ch1_intro"):
+                ch1_interleaved.extend(lst)
+
+        dedup_ch1 = _dedup_pages(ch1_interleaved, 8, max_per_host=2)
+        dedup_ch6_ind = _dedup_pages(ch6_ind_pages, 10, max_per_host=2)
+        ind_urls = {p["url"] for p in dedup_ch6_ind if p.get("url")}
+        dedup_ch6_reg = _dedup_pages(ch6_reg_pages, 12, max_per_host=3, exclude_urls=ind_urls)
+
         external_search = {
             "enabled": any_ok,
-            "ch1_pages": _dedup_pages(ch1_pages, 12),
-            "ch6_industry_pages": _dedup_pages(ch6_ind_pages, 8),
-            "ch6_region_pages": _dedup_pages(ch6_reg_pages, 12),
+            "ch1_pages": dedup_ch1,
+            "ch6_industry_pages": dedup_ch6_ind,
+            "ch6_region_pages": dedup_ch6_reg,
         }
 
     # Resolve parent city_name for district-level Ch3(2) city-wide horizontal comparison

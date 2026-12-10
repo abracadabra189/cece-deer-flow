@@ -18,7 +18,16 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from weekly_brief import RELATIONS, aggregates, amount_alerts, classify, display_amount, metric_facts
+from weekly_brief import (
+    DEFAULT_ROUNDS,
+    RELATIONS,
+    aggregates,
+    amount_alerts,
+    classify,
+    clean_industry_label,
+    display_amount,
+    metric_facts,
+)
 from weekly_checks import check_editorial_compliance, format_violations
 
 SKILL = Path(__file__).resolve().parents[1]
@@ -391,11 +400,74 @@ def project_card(proj_facts: dict, event: dict, editorial_proj: dict | None) -> 
     )
 
 
-def render(statistics: Path, output: Path, editorial: Path | None = None, *, receipt_dir: Path | None = None) -> dict:
+def _sanitize_filename(name: str) -> str:
+    cleaned = "".join("-" if ch in '\\/:*?"<>|' else ch for ch in (name or "").strip())
+    return cleaned.strip(" .") or "早期科技项目融资周报"
+
+
+def build_report_title(scope: dict, summary: dict) -> str:
+    """Deterministically build a descriptive Chinese report title from scope and period."""
+    regions = scope.get("regions")
+    if isinstance(regions, list) and regions:
+        region_prefix = "·".join(regions[:2]) + ("等" if len(regions) > 2 else "")
+    else:
+        region = str(scope.get("region") or "").strip()
+        region_prefix = region if region and region != "全国" else ""
+
+    industry = str(scope.get("industry") or "").strip()
+    tech_only = bool(scope.get("tech_only") or summary.get("tech_only"))
+    if industry:
+        subject = f"{industry}早期项目"
+    elif tech_only:
+        subject = "早期科技项目"
+    else:
+        subject = "早期项目"
+
+    selected_rounds = [str(r).removesuffix("轮") for r in (summary.get("selected_rounds") or []) if str(r).strip()]
+    if selected_rounds and set(selected_rounds) != set(DEFAULT_ROUNDS):
+        if len(selected_rounds) == 1:
+            round_part = f"{selected_rounds[0]}轮"
+        else:
+            round_part = "·".join(selected_rounds[:2]) + ("等" if len(selected_rounds) > 2 else "") + "轮"
+    else:
+        round_part = ""
+
+    start_d = date.fromisoformat(summary["start_date"])
+    end_d = date.fromisoformat(summary["end_date"])
+    span_days = (end_d - start_d).days + 1
+    if span_days <= 8:
+        period_word = "周报"
+    elif 25 <= span_days <= 35:
+        period_word = "月度盘点"
+    else:
+        period_word = "阶段盘点"
+
+    return f"{region_prefix}{subject}{round_part}融资{period_word}"
+
+
+def build_output_filename(scope: dict, summary: dict) -> str:
+    title = build_report_title(scope, summary)
+    stem = _sanitize_filename(f"{title}_{summary['start_date']}至{summary['end_date']}")
+    return f"{stem}.html"
+
+
+def render(
+    statistics: Path,
+    output: Path | None = None,
+    editorial: Path | None = None,
+    *,
+    out_dir: Path | None = None,
+    receipt_dir: Path | None = None,
+) -> dict:
     """Reuse a validated artifact only for identical inputs, mode, and destination."""
     report_data_path = statistics / "report-data.json"
     if not report_data_path.is_file():
         raise ValueError("缺少 statistics/report-data.json，请先完成后台取数")
+    if output is None:
+        if out_dir is None:
+            raise ValueError("必须提供输出路径或 --out-dir")
+        meta_data = read(report_data_path)
+        output = out_dir / build_output_filename(meta_data.get("scope") or {}, meta_data["summary"])
     sources = [report_data_path]
     if editorial is not None:
         sources.append(editorial)
@@ -447,15 +519,22 @@ def render_page(report_data_path: Path, output: Path, editorial: Path | None):
     indexed = {}
     tag_frequency: Counter = Counter()
     for row in events:
+        if isinstance(row.get("industry_node"), str) and row["industry_node"]:
+            row["industry_node"] = clean_industry_label(row["industry_node"]) or None
         idx_str = str(row["input_index"])
-        raw_labels = raw_ind_map.get(idx_str) or ([row["industry_node"]] if row.get("industry_node") else [])
+        raw_labels = [
+            clean_industry_label(lbl)
+            for lbl in (raw_ind_map.get(idx_str) or ([row["industry_node"]] if row.get("industry_node") else []))
+            if isinstance(lbl, str) and clean_industry_label(lbl)
+        ]
         tag_frequency.update(raw_labels)
         choice = choices.get(idx_str)
         if choice:
-            if choice.get("node") not in raw_labels or not str(choice.get("evidence") or "").strip() or choice.get("company_name") != row["company_name"]:
+            chosen_node = clean_industry_label(str(choice.get("node") or ""))
+            if chosen_node not in raw_labels or not str(choice.get("evidence") or "").strip() or choice.get("company_name") != row["company_name"]:
                 raise ValueError("节点核验须匹配本期事件、原始标签及依据")
-            row["industry_node"] = choice["node"]
-            row["industry_chain"] = classify(choice["node"])
+            row["industry_node"] = chosen_node
+            row["industry_chain"] = classify(chosen_node)
         indexed[idx_str] = row
 
     assigned = aggregates([r for r in events if r["industry_node"]], "industry_node", ranked=True)
@@ -636,8 +715,9 @@ def render_page(report_data_path: Path, output: Path, editorial: Path | None):
         overview += f"，其中{round_overview}"
     overview += f"。{s['disclosed_count']} 起披露金额，合计 {amount(s['disclosed_amount_wan'])}。"
 
+    report_title = build_report_title(scope, s)
     slots = dict(
-        document_title="早期科技项目融资周报",
+        document_title=h(report_title),
         common_css=(VISUALS / "common.css").read_text(encoding="utf8").replace("{{cover_src}}", uri(VISUALS / "cover.jpg", "jpeg")),
         header_logo=(VISUALS / "header-logo.html").read_text(encoding="utf8").strip(),
         period_label=period,
@@ -674,7 +754,9 @@ def render_page(report_data_path: Path, output: Path, editorial: Path | None):
         draft.replace(output)
     return (
         {
+            "title": report_title,
             "path": str(output),
+            "files": [str(output)],
             "events": n,
             "disclosed_amount": amount(s["disclosed_amount_wan"]),
             "industries": len(chains),
@@ -690,11 +772,17 @@ def render_page(report_data_path: Path, output: Path, editorial: Path | None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("statistics", type=Path)
-    parser.add_argument("output", type=Path)
+    parser.add_argument("output", nargs="?", type=Path, default=None)
+    parser.add_argument("--out-dir", type=Path, default=None, help="output directory; filename is derived from scope and period")
     parser.add_argument("--editorial", type=Path)
     parser.add_argument("--receipt-dir", type=Path, help="writable cache for render receipts")
     args = parser.parse_args()
     try:
-        print(json.dumps(render(args.statistics, args.output, args.editorial, receipt_dir=args.receipt_dir), ensure_ascii=False))
+        print(
+            json.dumps(
+                render(args.statistics, args.output, args.editorial, out_dir=args.out_dir, receipt_dir=args.receipt_dir),
+                ensure_ascii=False,
+            )
+        )
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
         sys.exit(f"周报生成失败 {exc}")

@@ -7,6 +7,7 @@ from datetime import date
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -50,6 +51,39 @@ def supports_uno_toc() -> bool:
             except Exception:
                 continue
     return False
+
+
+def _strip_risk_step_prefix(text: str, label: str) -> str:
+    """Strip redundant leading step numbers/labels like '①事件还原：' or '1. 事件还原：'."""
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return ""
+    pattern = (
+        r"^(?:\*{0,2})"
+        r"(?:[①②③④]|[（(]?\d+[）).、\s])*\s*"
+        r"(?:\*{0,2})"
+        + re.escape(label)
+        + r"(?:\*{0,2})\s*[:：]\s*"
+    )
+    cleaned = re.sub(pattern, "", cleaned)
+    # Also strip bare leading circled numerals if label wasn't repeated
+    cleaned = re.sub(r"^[①②③④]\s*", "", cleaned)
+    return cleaned.strip()
+
+
+def _condense_paragraph(text: str, *, max_chars: int = 220) -> str:
+    """Keep the first paragraph of a long commentary, trimmed cleanly at a sentence boundary."""
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+    first_para = next((p.strip() for p in re.split(r"\n\s*\n", raw) if p.strip()), "")
+    if len(first_para) <= max_chars:
+        return first_para
+    window = first_para[: max_chars + 1]
+    cut = max(window.rfind("。"), window.rfind("；"), window.rfind("！"), window.rfind("？"))
+    if cut >= int(max_chars * 0.45):
+        return window[: cut + 1].rstrip("；") + ("。" if window[cut] == "；" else "")
+    return first_para[:max_chars].rstrip("，、；：") + "。"
 
 
 def _sanitize_filename(title: str) -> str:
@@ -194,7 +228,8 @@ def build_content_document(
             trend_text = f"**【行业动态】**{trend_text}"
         blocks.append({"type": "paragraph", "text": trend_text or "【行业动态】本期行业政策与研报信号保持平稳推进。"})
 
-        local_text = str(ed_ind.get("local_dynamics") or "").strip()
+        raw_local_text = str(ed_ind.get("local_dynamics") or "").strip()
+        local_text = raw_local_text
         if local_text and not local_text.startswith("【区内动态】"):
             local_text = f"**【区内动态】**{local_text}"
         blocks.append(
@@ -232,7 +267,7 @@ def build_content_document(
                     t_rows,
                 )
             )
-        else:
+        elif not raw_local_text:
             blocks.append(
                 {
                     "type": "paragraph",
@@ -257,7 +292,7 @@ def build_content_document(
 
             # 1) 重要动态
             blocks.append({"type": "heading", "level": 3, "text": "重要动态"})
-            dyn = rec.get("dynamic_summary") or "本期未监测到新增风险事件与重大变更。"
+            dyn = str(rec.get("dynamic_summary") or "本期未监测到新增风险事件与重大变更").strip().rstrip("。")
             blocks.append(
                 {
                     "type": "paragraph",
@@ -341,10 +376,10 @@ def build_content_document(
             blocks.append({"type": "heading", "level": 3, "text": "风险分析"})
             ra = ed_fc.get("risk_analysis") or {}
             steps_text = [
-                f"**事件还原**：{str(ra.get('event_restore') or '').strip()}",
-                f"**影响判断**：{str(ra.get('impact') or '').strip()}",
-                f"**传导路径**：{str(ra.get('transmission') or '').strip()}",
-                f"**处置建议**：{str(ra.get('action') or '').strip()}",
+                f"**事件还原**：{_strip_risk_step_prefix(str(ra.get('event_restore') or ''), '事件还原')}",
+                f"**影响判断**：{_strip_risk_step_prefix(str(ra.get('impact') or ''), '影响判断')}",
+                f"**传导路径**：{_strip_risk_step_prefix(str(ra.get('transmission') or ''), '传导路径')}",
+                f"**处置建议**：{_strip_risk_step_prefix(str(ra.get('action') or ''), '处置建议')}",
             ]
             blocks.append({"type": "list", "ordered": True, "items": steps_text})
 
@@ -581,13 +616,14 @@ def _build_summary_paragraphs(report_data: dict[str, Any], editorial: dict[str, 
         f"本期共监测企业 {overview['scanned_count']} 家（匹配总量 {overview['total_matched_count']} 家，"
         f"覆盖 {overview['industry_count']} 个行业板块）{new_reg_clause}。"
     )
-    p2 = str(editorial.get("overview_summary") or "").strip() or (
+    p2_raw = str(editorial.get("overview_summary") or "").strip() or (
         f"本期共监测到有动态企业 {overview['active_company_count']} 家，司法风险 {overview['judicial_risk_total']} 条、"
         f"经营风险 {overview['operation_risk_total']} 条、工商变更 {overview['change_total']} 条、"
         f"企业舆情 {overview['opinion_total']} 条（正面 {overview['opinion_positive_total']} 条 / 负面 {overview['opinion_negative_total']} 条），"
         f"其中重点关注 {overview['watch_count']} 家、积极信号 {overview['positive_count']} 家、平稳运行 {overview['stable_count']} 家。"
     )
-    p3 = str(editorial.get("overall_judgment") or "").strip()
+    p2 = _condense_paragraph(p2_raw, max_chars=260)
+    p3 = _condense_paragraph(str(editorial.get("overall_judgment") or "").strip(), max_chars=220)
     return [p for p in (p1, p2, p3) if p]
 
 

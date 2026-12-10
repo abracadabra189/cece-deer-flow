@@ -16,7 +16,10 @@ LEAK_RE = re.compile(
     r"|weekly_submit_collection|weekly_resolve_scope",
     re.I,
 )
-INDUSTRY_CODE_RE = re.compile(r"\b(?:industry_code|XHICC\d+|xh_\d+)\b", re.I)
+INDUSTRY_CODE_RE = re.compile(
+    r"\b(?:industry_code|XHICC\d+|xh\d*_\d+|shsjj\d*_\d+|gb\d*_\d+|csf\d*_\d+|nsei\d*_\d+|de\d*_\d+)\b",
+    re.I,
+)
 LAYOUT_RE = re.compile(
     r"版块[一二三四五六1-6]|第[一二三四五六]版块|每组独立表头|每组带表头|A4\s*打印|base64\s*内嵌|零外链|无\s*JS",
     re.I,

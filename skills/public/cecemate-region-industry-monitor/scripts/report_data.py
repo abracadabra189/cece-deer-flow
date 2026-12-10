@@ -594,7 +594,9 @@ def extract_policies(payload: dict[str, Any], *, filter_notices: bool = False) -
                 continue
             if title and any(kw in str(title) for kw in _EXCLUDED_POLICY_TITLE_KEYWORDS):
                 continue
-        identity = (title, pub_date, issuer)
+        norm_title = re.sub(r"[（(]\s*(?:[^）)]{0,12}\d{4}[^）)]{0,12}号)\s*[）)]\s*$", "", str(title or "")).strip()
+        norm_title = re.sub(r"\s+", "", norm_title)
+        identity = (norm_title or title, issuer)
         dedup_key = json.dumps(identity, ensure_ascii=False, sort_keys=True)
         if dedup_key in seen:
             continue

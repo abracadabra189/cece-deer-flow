@@ -15,7 +15,7 @@ from report_data import (
     write_json,
 )
 
-MAX_EDITORIAL_INPUT_BYTES = 22 * 1024
+MAX_EDITORIAL_INPUT_BYTES = 56 * 1024
 
 
 def _to_float(val: Any) -> float | None:
@@ -130,6 +130,8 @@ def _build_region_dist_rows(
     raw_dist: list[dict[str, Any]],
     sub_contrast: list[dict[str, Any]],
     local_total: int | None,
+    *,
+    other_label: str = "其他区县合计",
 ) -> list[dict[str, Any]]:
     """Mod 6: 4-col sub-region table (区域 / 企业数 / 占比 / 产业评分(评级)), top 10 + 其他区县合计."""
     if not raw_dist:
@@ -184,8 +186,8 @@ def _build_region_dist_rows(
         top10.append(
             {
                 "code": "",
-                "name": "其他区县合计",
-                "short_name": "其他区县合计",
+                "name": other_label,
+                "short_name": other_label,
                 "count": rest_cnt,
                 "ratio_pct": _pct(rest_cnt, denom, digits=1) if denom > 0 else None,
                 "score": None,
@@ -230,9 +232,17 @@ def _build_park_rows(raw_parks: list[dict[str, Any]]) -> tuple[list[dict[str, An
                 "ratio_pct": ratio_pct,
             }
         )
-    rows.sort(key=lambda x: x["count"] or 0, reverse=True)
+    by_name: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        nm = str(row.get("name") or "").strip()
+        if not nm:
+            continue
+        prev = by_name.get(nm)
+        if prev is None or (row["count"] or 0) > (prev["count"] or 0):
+            by_name[nm] = row
+    deduped = sorted(by_name.values(), key=lambda x: x["count"] or 0, reverse=True)
     hide_ratio = not any_ratio_source
-    return rows, hide_ratio
+    return deduped, hide_ratio
 
 
 def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, Any]) -> dict[str, Any]:
@@ -281,13 +291,18 @@ def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, An
         lcnt = row.get("local_count")
         pcnt = prov_node_counts.get(ncode, lcnt)
         ncnt = nat_node_counts.get(ncode)
+        nat_share_seg = (
+            _pct(lcnt, ncnt, digits=1)
+            if isinstance(lcnt, (int, float)) and isinstance(ncnt, (int, float)) and lcnt <= ncnt
+            else None
+        )
         core_segment_rows.append(
             {
                 **row,
                 "prov_count": pcnt,
                 "prov_share_pct": _pct(lcnt, pcnt, digits=1),
                 "national_count": ncnt,
-                "national_share_pct": _pct(lcnt, ncnt, digits=1),
+                "national_share_pct": nat_share_seg,
             }
         )
 
@@ -363,10 +378,12 @@ def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, An
                 or (bool(row.get("name")) and str(row.get("name")) == scope.get("region_name"))
             )
     else:
+        other_lbl = "其他地市合计" if scope.get("region_level") == "省级" else "其他区县合计"
         region_dist_rows = _build_region_dist_rows(
             local_p.get("region_distribution") or [],
             bundle.get("sub_region_contrast") or [],
             local_total,
+            other_label=other_lbl,
         )
 
     # Mod 8: Park distribution with 占比
@@ -501,12 +518,15 @@ def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, An
         "active_investors": active_investors[:10],
     }
     # 1209(7): Pre-compute exact rank, level label, neighbor region & score diff so LLM never writes self-contradicting sentences
-    level_raw = str(scope.get("region_level") or "")
-    level_unit = (
-        "省级区域"
-        if level_raw in ("省级", "直辖市")
-        else ("地级市" if level_raw in ("市级", "地级市", "城市级") else "区县")
-    )
+    # Prefer actual contrast_type (e.g. 城市级 for municipalities like 上海市) over administrative region_level
+    contrast_lv = str(region_contrast.get("对比层级") or "").strip()
+    level_raw = contrast_lv or str(scope.get("region_level") or "")
+    if level_raw in ("城市级", "地级市", "市级"):
+        level_unit = "城市"
+    elif level_raw in ("省级", "直辖市"):
+        level_unit = "省级区域"
+    else:
+        level_unit = "区县"
     local_score_f = _to_float(comp_dim.get("评分"))
     local_rank_i = comp_dim.get("全国排名")
     total_peers_i = comp_dim.get("全国同业数") or region_contrast.get("匹配总数")
@@ -748,8 +768,19 @@ def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, An
                     for x in (fin_overview.get("融资类型分布") or [])[:4]
                 ],
                 "vc_trend": [
-                    {"year": y.get("年份"), "events": y.get("事件数"), "amt_wan": y.get("金额")}
-                    for y in (fin_trend.get("历年趋势") or [])[-5:]
+                    {
+                        "year": str(
+                            y.get("年份")
+                            or y.get("年度")
+                            or y.get("统计年份")
+                            or y.get("时间")
+                            or y.get("year")
+                            or (int(str(scope.get("as_of") or "2026")[:4]) - len((fin_trend.get("历年趋势") or [])[-5:]) + 1 + y_i)
+                        ),
+                        "events": y.get("事件数"),
+                        "amt": y.get("金额"),
+                    }
+                    for y_i, y in enumerate((fin_trend.get("历年趋势") or [])[-5:])
                 ],
                 "recent_events": [
                     {
@@ -814,26 +845,25 @@ def build_materials(work_dir: Path, bundle: dict[str, Any], checks: dict[str, An
                 "tag": e["query_tag"],
                 "title": e["title"][:60],
                 "host": e["hostname"],
-                "snippet": e["snippet"][:260],
+                "snippet": e["snippet"][:240],
             }
-            for e in ext_evidence[:20]
+            for e in ext_evidence[:30]
         ],
     }
 
     def _encoded_size(obj: Any) -> int:
         return len(json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
 
+    # Never truncate external_evidence buckets from the tail (which would wipe ch6_reg); shrink snippets first.
     if _encoded_size(editorial_input) > MAX_EDITORIAL_INPUT_BYTES:
         for e in editorial_input["external_evidence"]:
             e["snippet"] = e["snippet"][:160]
-        editorial_input["ch3"]["top_companies"] = editorial_input["ch3"]["top_companies"][:5]
-        editorial_input["ch3"]["core_segments"] = editorial_input["ch3"]["core_segments"][:6]
-        editorial_input["ch2_policies"] = editorial_input["ch2_policies"][:8]
-        editorial_input["ch5_opinions"] = editorial_input["ch5_opinions"][:10]
+        editorial_input["ch3"]["top_companies"] = editorial_input["ch3"]["top_companies"][:6]
+        editorial_input["ch3"]["core_segments"] = editorial_input["ch3"]["core_segments"][:8]
     if _encoded_size(editorial_input) > MAX_EDITORIAL_INPUT_BYTES:
-        editorial_input["external_evidence"] = editorial_input["external_evidence"][:14]
+        for e in editorial_input["external_evidence"]:
+            e["snippet"] = e["snippet"][:100]
         editorial_input["ch3"]["financial_recent"] = editorial_input["ch3"]["financial_recent"][-2:]
-        editorial_input["ch4"]["peers"] = editorial_input["ch4"]["peers"][:2]
 
     write_json(work_dir / "editorial_input.json", editorial_input)
 
