@@ -47,6 +47,7 @@ export default function AuthCallbackPage() {
         {status !== "error" && (
           <Image
             alt="正在跳转"
+            className="h-auto w-[237px]"
             height={250}
             priority
             src="/images/cecemate-home/loading.gif"
