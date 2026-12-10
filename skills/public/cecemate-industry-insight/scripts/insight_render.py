@@ -1,10 +1,10 @@
-"""制品渲染与交付校验：统一走兄弟技能 `cecemate-format/scripts/render.py`。
+"""制品渲染与交付校验：统一走内部渲染器 `vendor/cecemate-format/scripts/render.py`。
 
 本技能不实现第二套 DOCX/PDF/HTML/MD 渲染器，只负责：
-1. 探测兄弟渲染器支持的格式（未支持的格式登记为降级问题，不崩溃）；
+1. 探测内部渲染器支持的格式（未支持的格式登记为降级问题，不崩溃）；
 2. 调用 `render.py <content.json> --out <目录> --formats md,html,docx,pdf`；
    合并调用失败时逐格式重试，尽量保住可用制品；
-3. 产出 `artifact_check.json`：文件存在性、结构合法性，以及兄弟技能品牌校验器结果。
+3. 产出 `artifact_check.json`：文件存在性、结构合法性，以及内部品牌校验器结果。
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10
 
 
 def output_stem(meta: dict[str, Any]) -> str:
-    """与 `cecemate-format/scripts/naming.py` 保持一致的标题命名。"""
+    """与内部渲染器 `vendor/cecemate-format/scripts/naming.py` 保持一致的标题命名。"""
     raw = str(meta.get("filename") or meta.get("title") or "文档")
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", raw).strip(" .")
     name = re.sub(r"\s+", " ", name)
@@ -41,7 +41,7 @@ def output_stem(meta: dict[str, Any]) -> str:
 
 
 def probe_supported_formats(render_py: Path) -> tuple[str, ...]:
-    """从兄弟渲染器源码读取支持的格式。
+    """从内部渲染器源码读取支持的格式。
 
     只做静态解析，不导入执行：渲染器是外部脚本，导入可能产生副作用
     （甚至直接 `SystemExit`），探测阶段不允许影响主流程。
@@ -131,7 +131,7 @@ def check_artifacts(
     python: str | None = None,
     timeout: float = 300.0,
 ) -> dict[str, Any]:
-    """内置结构校验（兄弟 `check_artifact.py` 不可用或已跳过品牌校验时使用）。"""
+    """内置结构校验（内部 `check_artifact.py` 不可用或已跳过品牌校验时使用）。"""
     checks: list[dict[str, Any]] = []
     artifacts: dict[str, Any] = {}
     missing: list[str] = []
@@ -176,7 +176,7 @@ def check_artifacts(
     }
 
 
-def _sibling_artifact_check(
+def _internal_artifact_check(
     content_path: Path,
     out_dir: Path,
     formats: Sequence[str],
@@ -184,7 +184,7 @@ def _sibling_artifact_check(
     python: str | None = None,
     timeout: float = 600.0,
 ) -> dict[str, Any] | None:
-    """优先调用兄弟技能 `check_artifact.py` 做跨格式一致性与品牌校验。"""
+    """优先调用内部 `check_artifact.py` 做跨格式一致性与品牌校验。"""
     if not ARTIFACT_CHECKER.is_file() or not formats:
         return None
     report_path = out_dir / ARTIFACT_CHECK_FILE
@@ -232,7 +232,7 @@ def render_artifacts(
     brand_checks: bool = True,
     timeout: float = 900.0,
 ) -> dict[str, Any]:
-    """调用兄弟渲染器生成制品，并写出 artifact_check.json。"""
+    """调用内部渲染器生成制品，并写出 artifact_check.json。"""
     out_dir.mkdir(parents=True, exist_ok=True)
     interpreter = python or sys.executable
     requested = [fmt.strip().lower() for fmt in formats if fmt.strip()]
@@ -244,7 +244,7 @@ def render_artifacts(
             reason = (
                 f"无法从渲染器识别支持的格式（{render_py.name}）"
                 if render_py.is_file() and not supported
-                else f"兄弟渲染器不支持该格式（支持：{', '.join(supported) or '无'}）"
+                else f"内部渲染器不支持该格式（支持：{', '.join(supported) or '无'}）"
             )
             issues.append({"stage": "render", "format": fmt, "reason": reason})
     if not render_py.is_file():
@@ -288,17 +288,17 @@ def render_artifacts(
 
     content = json.loads(content_path.read_text(encoding="utf-8"))
     stem = output_stem(content.get("meta") or {})
-    sibling = (
-        _sibling_artifact_check(content_path, out_dir, produced, python=interpreter, timeout=timeout)
+    internal = (
+        _internal_artifact_check(content_path, out_dir, produced, python=interpreter, timeout=timeout)
         if brand_checks
         else None
     )
-    if sibling is not None:
-        check = sibling
-        check["passed"] = bool(sibling.get("ok"))
+    if internal is not None:
+        check = internal
+        check["passed"] = bool(internal.get("ok"))
         check["formats"] = list(produced)
         check["artifacts"] = {
-            fmt: info for fmt, info in (sibling.get("artifacts") or {}).items()
+            fmt: info for fmt, info in (internal.get("artifacts") or {}).items()
         } or {
             fmt: {"path": str(out_dir / f"{stem}.{fmt}"), "exists": (out_dir / f"{stem}.{fmt}").is_file()}
             for fmt in produced

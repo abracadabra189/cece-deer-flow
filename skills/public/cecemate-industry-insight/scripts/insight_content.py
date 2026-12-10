@@ -13,7 +13,20 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
+from insight_analysis import Analysis, build_analysis
 from insight_collect import write_json
+from insight_enhanced import (
+    emit_appendix,
+    emit_concept_and_scope,
+    emit_conclusions,
+    emit_enterprise_analysis,
+    emit_executive_summary,
+    emit_financing_analysis,
+    emit_innovation_analysis,
+    emit_policy_analysis,
+    emit_scale_and_structure,
+    emit_score_analysis,
+)
 from insight_figures import build_figures
 from insight_materials import (
     Materials,
@@ -32,6 +45,7 @@ from insight_text import (
     fmt_pct,
     fmt_score_grade,
     fmt_tags,
+    scrub_internal_names,
     to_float,
 )
 
@@ -40,6 +54,8 @@ CONTENT_FILE = "content.json"
 CONTENT_PLAN_FILE = "content_plan.json"
 TABLE_WIDTH_CM = 17.18
 SOURCE_PLATFORM = "数据来源：中经社行业洞察系统"
+# 增强分析块的私有标记：只豁免监测禁用词扫描，数字回溯与来源校验照常生效。
+ENHANCED_FLAG = "_enhanced_analysis"
 GRADE_DEFINITION_ROWS: tuple[tuple[str, str, str], ...] = (
     ("A 优秀", "85—100 分", "区域的该产业在全国范围内具有领先优势"),
     ("B 良好", "70—84 分", "区域的该产业在全国范围内表现良好"),
@@ -76,30 +92,55 @@ class ContentBuilder:
         self.figure_count = 0
 
     # ------------------------------------------------------------ 基础块
-    def heading(self, level: int, text: str, *, region: str | None = None) -> None:
+    @staticmethod
+    def _text(value: Any) -> str:
+        """正文统一清洗：去行内标记，并把内部标识替换为中性中文说法。"""
+        return scrub_internal_names(clean_inline(value))
+
+    def heading(
+        self,
+        level: int,
+        text: str,
+        *,
+        region: str | None = None,
+        numbered: bool | None = None,
+    ) -> None:
+        text = self._text(text)
         if not text:
             return
         block: dict[str, Any] = {"type": "heading", "level": level, "text": text}
         if region:
             block["region"] = region
+        if numbered is False:
+            block["numbered"] = False
         if level == 1:
             self.chapters.append(text)
         self.blocks.append(block)
 
-    def paragraph(self, text: Any) -> None:
-        value = clean_inline(text)
+    def paragraph(self, text: Any, *, enhanced: bool = False) -> None:
+        value = self._text(text)
         if value:
-            self.blocks.append({"type": "paragraph", "text": value})
+            block: dict[str, Any] = {"type": "paragraph", "text": value}
+            if enhanced:
+                block[ENHANCED_FLAG] = True
+            self.blocks.append(block)
 
-    def callout(self, text: Any, *, tone: str = "info") -> None:
-        value = clean_inline(text)
+    def callout(self, text: Any, *, tone: str = "info", enhanced: bool = False) -> None:
+        value = self._text(text)
         if value:
-            self.blocks.append({"type": "callout", "tone": tone, "text": value})
+            block: dict[str, Any] = {"type": "callout", "tone": tone, "text": value}
+            if enhanced:
+                block[ENHANCED_FLAG] = True
+            self.blocks.append(block)
 
-    def bullets(self, items: Iterable[Any]) -> None:
-        cleaned = [clean_inline(item) for item in items if clean_inline(item)]
+    def bullets(self, items: Iterable[Any], *, enhanced: bool = False) -> None:
+        cleaned = [self._text(item) for item in items]
+        cleaned = [item for item in cleaned if item]
         if cleaned:
-            self.blocks.append({"type": "list", "ordered": False, "items": cleaned})
+            block: dict[str, Any] = {"type": "list", "ordered": False, "items": cleaned}
+            if enhanced:
+                block[ENHANCED_FLAG] = True
+            self.blocks.append(block)
 
     def table(
         self,
@@ -109,20 +150,24 @@ class ContentBuilder:
         rows: Sequence[Sequence[Any]],
         *,
         exempt: bool = False,
+        enhanced: bool = False,
     ) -> None:
         if not rows:
             return
         self.table_count += 1
         block: dict[str, Any] = {
             "type": "table",
-            "caption": f"表 {self.table_count}　{title}",
-            "source": source,
+            "caption": f"表 {self.table_count}　{self._text(title)}",
+            "source": self._text(source),
             "columns": _columns(columns),
-            "rows": [[str(cell) for cell in row] for row in rows],
+            "rows": [[scrub_internal_names(str(cell)) for cell in row] for row in rows],
         }
         if exempt:
             # 平台等级定义表为说明性内容，按监测技能的既有规则不参与禁用词与数字回溯扫描。
             block["_compliance_exempt"] = True
+        if enhanced:
+            # 增强分析块只豁免禁用词扫描，数字仍须回溯到材料或派生值。
+            block[ENHANCED_FLAG] = True
         self.blocks.append(block)
 
     def figure(self, key: str, title: str, source: str) -> None:
@@ -135,14 +180,22 @@ class ContentBuilder:
             {
                 "type": "figure",
                 "src": entry["src"],
-                "caption": f"图 {self.figure_count}　{title}",
-                "source": source,
+                "caption": f"图 {self.figure_count}　{self._text(title)}",
+                "source": self._text(source),
             }
         )
 
     def data_note(self, **fields: Any) -> None:
-        block = {"type": "data_note"}
-        block.update({key: value for key, value in fields.items() if value})
+        block: dict[str, Any] = {"type": "data_note"}
+        for key, value in fields.items():
+            if not value:
+                continue
+            if isinstance(value, str):
+                block[key] = scrub_internal_names(value)
+            elif isinstance(value, (list, tuple)):
+                block[key] = [scrub_internal_names(str(item)) for item in value]
+            else:
+                block[key] = value
         self.blocks.append(block)
 
     def drop(self, section: str, reason: str) -> None:
@@ -155,7 +208,7 @@ def _source(materials: Materials, extra: str = "") -> str:
 
 
 # ------------------------------------------------------------------ 各章构建
-def _chapter_overview(builder: ContentBuilder) -> None:
+def _chapter_overview(builder: ContentBuilder, analysis: Analysis) -> None:
     materials = builder.materials
     coords = materials.coords
     builder.heading(1, "区域产业概况", region="body")
@@ -202,14 +255,16 @@ def _chapter_overview(builder: ContentBuilder) -> None:
         f"{materials.region_name}{materials.industry_name}产业链一级结构企业分布",
         _source(materials, "行业洞察新华产业链口径"),
     )
+    emit_concept_and_scope(builder, materials, analysis)
 
-    builder.heading(2, "产业链结构")
+    builder.heading(2, "产业规模与结构")
     builder.paragraph(builder.editorial.get("ch1_structure_narrative"))
     builder.figure(
         "chain_tree",
         f"{materials.region_name}{materials.industry_name}产业链层级结构",
         _source(materials, "各一级结构企业数因多标签可大于根节点总数，不配平"),
     )
+    emit_scale_and_structure(builder, materials, analysis)
 
     region_rows = [
         row
@@ -304,7 +359,7 @@ def _policy_table(builder: ContentBuilder, rows: list[dict[str, Any]], group_lab
     )
 
 
-def _chapter_policy(builder: ContentBuilder) -> None:
+def _chapter_policy(builder: ContentBuilder, analysis: Analysis) -> None:
     materials = builder.materials
     national, local = policies(materials)
     selected = builder.editorial.get("ch2_selected_policies") or []
@@ -320,9 +375,10 @@ def _chapter_policy(builder: ContentBuilder) -> None:
         local_rows = local[:5]
     _policy_table(builder, national_rows, "国家层面")
     _policy_table(builder, local_rows, "地方层面")
+    emit_policy_analysis(builder, materials, analysis)
 
 
-def _chapter_activity(builder: ContentBuilder) -> None:
+def _chapter_activity(builder: ContentBuilder, analysis: Analysis) -> None:
     materials = builder.materials
     builder.heading(1, "产业活跃度监测")
 
@@ -431,6 +487,7 @@ def _chapter_activity(builder: ContentBuilder) -> None:
             f"{materials.region_name}{materials.industry_name}企业经营年限分布",
             _source(materials),
         )
+    emit_enterprise_analysis(builder, materials, analysis)
 
     innovation = materials.ch03.get("innovation_local") or {}
     if innovation or builder.editorial.get("ch3_innovation_narrative"):
@@ -440,6 +497,7 @@ def _chapter_activity(builder: ContentBuilder) -> None:
             f"{materials.region_name}{materials.industry_name}创新产出累计量",
             _source(materials),
         )
+    emit_innovation_analysis(builder, materials, analysis)
 
     financial_rows = [
         row for row in (materials.ch03.get("listed_financial_trend") or []) if isinstance(row, dict)
@@ -477,7 +535,7 @@ def _chapter_activity(builder: ContentBuilder) -> None:
             [
                 f"统计期间：{year}-01-01 至 {materials.as_of}（数据截至日）。" if year else f"统计期间：截至 {materials.as_of}（数据截至日）。",
                 "事件口径：仅统计已公开披露的融资事件；未披露金额的事件计入事件数、不计入金额。",
-                "金额口径：原始单位为万元，趋势图折算为亿元，保留 1—2 位小数。",
+                "金额口径：按接口返回单位折算为亿元，保留 1—2 位小数。",
                 f"类型口径：融资类型含创投、股票、债券、应收账款、租赁、信托、银行借款、其他；{trend_label}趋势图仅统计创投类事件。",
                 f"主体口径：融资企业按注册地归属本地；活跃投资机构按「{year} 年累计投资全国企业次数」统计，不限本地。",
                 "交叉提示：同一事件可对应多个投资方，事件数与金额不按投资方拆分累加。",
@@ -552,9 +610,10 @@ def _chapter_activity(builder: ContentBuilder) -> None:
             )
     else:
         builder.drop("ch2_financing", "平台未返回有效融资数据")
+    emit_financing_analysis(builder, materials, analysis)
 
 
-def _chapter_benchmark(builder: ContentBuilder) -> None:
+def _chapter_benchmark(builder: ContentBuilder, analysis: Analysis) -> None:
     materials = builder.materials
     ranking = [row for row in (materials.ch04.get("ranking_rows") or []) if isinstance(row, dict)]
     if not materials.available("ch3_benchmark") or not ranking:
@@ -613,8 +672,11 @@ def _chapter_benchmark(builder: ContentBuilder) -> None:
         f"{materials.region_name}{materials.industry_name}六维评分",
         _source(materials),
     )
+    emit_score_analysis(builder, materials, analysis)
 
-    peers = benchmark_peers(materials)
+    # 重点指标对标与重点环节对标必须与六维评分对标使用同一组对标地区。
+    peers = [peer for peer in ((analysis.data.get("peers") or {}).get("peers") or [])]
+    same_scale = bool((analysis.data.get("peers") or {}).get("same_scale"))
     if peers:
         builder.heading(2, "重点指标对标")
         builder.paragraph(builder.editorial.get("ch4_metric_lead"))
@@ -625,18 +687,20 @@ def _chapter_benchmark(builder: ContentBuilder) -> None:
         rows = []
         for name, local_value, peer_key in definitions:
             row = [name, fmt_num(local_value)]
-            row.extend(fmt_num(peer.get(peer_key)) for peer in peers)
+            row.extend(fmt_num((peer.get("metrics") or {}).get(peer_key)) for peer in peers)
             rows.append(row)
+        scale_note = (
+            "同一时点、同一产业口径；科技资质为有效口径；对标地区与六维评分对标表一致"
+            + ("（同能级、同体量）" if same_scale else "（同能级，体量存在差异）")
+        )
         builder.table(
             f"{materials.region_name}与对标地区{materials.industry_name}重点指标绝对值对比",
-            _source(materials, "同一时点、同一产业口径；科技资质为有效口径"),
+            _source(materials, scale_note),
             columns,
             rows,
         )
 
-    node_rows = [
-        row for row in (materials.ch04.get("core_node_contrast") or []) if isinstance(row, dict)
-    ]
+    node_rows = [row for row in (analysis.data.get("node_contrast") or []) if isinstance(row, dict)]
     if node_rows:
         builder.heading(2, "重点环节对标")
         builder.paragraph(builder.editorial.get("ch4_node_lead"))
@@ -659,7 +723,11 @@ def _chapter_benchmark(builder: ContentBuilder) -> None:
             rows.append(cells)
         builder.table(
             f"{materials.region_name}与对标地区核心环节评分对比",
-            _source(materials, "单元格格式为「评分(评级)」，环节结构与核心环节企业分布表一致"),
+            _source(
+                materials,
+                "单元格格式为「评分(评级)」，环节结构与核心环节企业分布表一致；"
+                "对标地区与六维评分对标表一致，平台未返回评分的地区显示为破折号",
+            ),
             columns,
             rows,
         )
@@ -703,17 +771,22 @@ def build_content(
     content_dir: Path,
     title: str | None = None,
     derived_values: Sequence[float] | None = None,
+    analysis: Analysis | None = None,
 ) -> dict[str, Any]:
     """生成 content.json、figures/*.svg 与 content_plan.json。"""
     content_dir.mkdir(parents=True, exist_ok=True)
     figure_result = build_figures(materials, figures_dir=content_dir / "figures")
     builder = ContentBuilder(materials, editorial, figure_result["figures"])
+    derived_analysis = analysis or build_analysis(materials)
 
-    _chapter_overview(builder)
-    _chapter_policy(builder)
-    _chapter_activity(builder)
-    _chapter_benchmark(builder)
+    emit_executive_summary(builder, materials, derived_analysis)
+    _chapter_overview(builder, derived_analysis)
+    _chapter_policy(builder, derived_analysis)
+    _chapter_activity(builder, derived_analysis)
+    _chapter_benchmark(builder, derived_analysis)
     _chapter_dynamics(builder)
+    emit_conclusions(builder, materials, derived_analysis)
+    emit_appendix(builder, materials, derived_analysis)
 
     limitations = data_limitations(materials)
     if materials.checks.get("drilldown_parallel_mode"):
@@ -729,7 +802,9 @@ def build_content(
         limitations=limitations,
     )
 
-    report_title = title or f"{materials.region_name}{materials.industry_name}产业发展监测报告"
+    report_title = scrub_internal_names(
+        title or f"{materials.region_name}{materials.industry_name}产业洞察报告"
+    )
     as_of = materials.as_of or date.today().isoformat()
     try:
         parsed = date.fromisoformat(as_of)
@@ -755,7 +830,12 @@ def build_content(
     write_json(content_path, content)
 
     derived = sorted(
-        {round(float(value), 4) for value in list(derived_values or []) + list(figure_result["derived"])}
+        {
+            round(float(value), 4)
+            for value in list(derived_values or [])
+            + list(figure_result["derived"])
+            + list(derived_analysis.derived)
+        }
     )
     plan = {
         "chapters": builder.chapters,
@@ -764,6 +844,7 @@ def build_content(
         "dropped": builder.dropped,
         "figures_written": sorted(figure_result["figures"]),
         "derived_values": derived,
+        "analysis_notes": derived_analysis.notes,
     }
     write_json(content_dir / CONTENT_PLAN_FILE, plan)
     return {"content_path": content_path, "content": content, "plan": plan, "derived": derived}

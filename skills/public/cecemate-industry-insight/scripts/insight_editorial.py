@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from insight_analysis import Analysis, build_analysis
 from insight_collect import write_json
 from insight_materials import (
     Materials,
@@ -62,6 +63,7 @@ class EditorialContext:
     materials: Materials
     derived: list[float] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    peers: list[dict[str, Any]] = field(default_factory=list)
 
     def add_derived(self, *values: Any) -> None:
         for value in values:
@@ -573,9 +575,11 @@ def gen_ch3_financing_lead(ctx: EditorialContext) -> str:
     yearly = [row for row in (trend.get("历年趋势") or []) if isinstance(row, dict)]
     if len(yearly) >= 2:
         first, last = yearly[0], yearly[-1]
+        first_year = str(first.get("年份") or first.get("年度") or "")
+        last_year = str(last.get("年份") or last.get("年度") or "")
         sentences.append(
-            f"近 {len(yearly)} 年创投融资事件由 {first.get('年份')} 年 {fmt_num(first.get('事件数'))} 笔"
-            f"变化至 {last.get('年份')} 年 {fmt_num(last.get('事件数'))} 笔。"
+            f"近 {len(yearly)} 年创投融资事件由 {first_year} 年 {fmt_num(first.get('事件数'))} 笔"
+            f"变化至 {last_year} 年 {fmt_num(last.get('事件数'))} 笔。"
         )
         ctx.add_derived(len(yearly))
     if investors:
@@ -643,7 +647,8 @@ def gen_ch4_score_post_six_dims(ctx: EditorialContext) -> str:
 
 
 def gen_ch4_metric_lead(ctx: EditorialContext) -> str:
-    peers = benchmark_peers(ctx.materials)
+    """重点指标对标导语；对标地区与六维评分对标表保持同一组。"""
+    peers = ctx.peers
     if not peers:
         return ""
     definitions = metric_definitions(ctx.materials)
@@ -652,7 +657,7 @@ def gen_ch4_metric_lead(ctx: EditorialContext) -> str:
         local = _num(local_value)
         if local is None:
             continue
-        peer_values = [_num(peer.get(peer_key)) for peer in peers]
+        peer_values = [_num((peer.get("metrics") or {}).get(peer_key)) for peer in peers]
         peer_values = [value for value in peer_values if value is not None]
         if peer_values and local >= max(peer_values):
             leading.append(name)
@@ -671,7 +676,7 @@ def gen_ch4_node_lead(ctx: EditorialContext) -> str:
     rows = [
         row for row in (ctx.materials.ch04.get("core_node_contrast") or []) if isinstance(row, dict)
     ]
-    peers = benchmark_peers(ctx.materials)
+    peers = ctx.peers
     if not rows:
         return ""
     local_code = ctx.materials.region_code
@@ -829,10 +834,23 @@ DELETED_SECTION_FIELDS: dict[str, tuple[str, ...]] = {
 }
 
 
-def build_editorial(work_dir: Path, *, materials: Materials | None = None) -> dict[str, Any]:
-    """生成 editorial.json 与 editorial_meta.json，返回 {"editorial", "derived", "notes"}。"""
+def build_editorial(
+    work_dir: Path,
+    *,
+    materials: Materials | None = None,
+    analysis: Analysis | None = None,
+) -> dict[str, Any]:
+    """生成 editorial.json 与 editorial_meta.json，返回 {"editorial", "derived", "notes"}。
+
+    `analysis` 缺省时按材料重算一次，保证对标导语与对标表使用同一组对标地区。
+    """
     data = materials or load_materials(work_dir)
-    ctx = EditorialContext(materials=data)
+    derived_analysis = analysis or build_analysis(data)
+    ctx = EditorialContext(
+        materials=data,
+        peers=list((derived_analysis.data.get("peers") or {}).get("peers") or []),
+    )
+    ctx.derived.extend(derived_analysis.derived)
 
     blocked: set[str] = set()
     for section, fields in DELETED_SECTION_FIELDS.items():
