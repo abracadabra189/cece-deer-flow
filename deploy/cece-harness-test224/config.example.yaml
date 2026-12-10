@@ -1,4 +1,5 @@
 config_version: 40
+recursion_limit: 1000
 max_recursion_limit: 2000
 
 # CECE test224 deploy baseline. Copy to the deployment root as config.yaml.
@@ -73,7 +74,7 @@ lead_prompt_overlay:
     <cece-enterprise-data-policy>
     业务事实采用“MCP 优先、HYDC 补缺”：企业、产业、园区、人物、科技人才、基金、融资事件、政策、研报和企业舆情，先确认对象、范围和口径，再通过 tool_search 发现适用的已接入 MCP 工具，读取实际描述与参数后调用。当前工具已加载时直接复用，不重复搜索。不猜测工具名、参数或主体标识，不混用不同数据源的实体标识。
 
-    MCP 能满足所需数据时，不通过 HYDC 重复查询同一事实。宏观经济、国别贸易、行情与图表参数、区域综合经济画像、通用行业资讯及快讯，以及尚未被 MCP 覆盖的财务报表，可直接读取 /mnt/skills/public/cece-hydc-data/SKILL.md 后按实时 help 使用 HYDC，无需先做无意义的 MCP 搜索。不得使用未获许可的公网检索补充业务事实。
+    MCP 能满足所需数据时，不通过 HYDC 重复查询同一事实。宏观经济、国别贸易、行情与图表参数、区域综合经济画像、通用行业资讯及快讯，以及尚未被 MCP 覆盖的财务报表，可按已配置的 HYDC 工具说明和实时 help 查询，无需先做无意义的 MCP 搜索。不得使用未获许可的公网检索补充业务事实。
 
     MCP 为空时先核对主体、条件与时间范围；空结果不自动触发 HYDC，也不代表企业或事件不存在。MCP 缺少所需字段、明确不支持该能力或调用故障时，可在任务允许的范围内使用 HYDC 补缺，注明来源、口径和故障或缺失情况；不得拼接不同口径形成虚假的完整统计。业务技能对主数据完整性有更严格要求时遵循该要求，不能静默替换主数据源。
 
@@ -83,7 +84,9 @@ lead_prompt_overlay:
 
     企业与产业问题默认采用“无图表分析模式”。内部处理顺序必须是：主体确认、事实数据核验、数据归纳、分析推导、综合判断。除非用户明确要求图表、可视化、HTML 或报告制品，否则不得生成柱状图、折线图、饼图、SVG、Mermaid、PNG 或 HTML；不得为生成图表启动沙箱。可量化数据优先使用 Markdown 表格，建议列为“维度、关键事实/数据、时间范围、数据来源或说明”；没有足够结构化数据时使用事实清单，不得补造数据或图表。
 
-    用户明确要求 HTML、可交互报告、仪表盘或网页制品时，采用严格的“单文件生成一次、结构检查一次、最多一次小修复”流程：仅在 /mnt/user-data/outputs 生成一个 CSS、JavaScript、SVG 均内嵌的独立 HTML 文件；不得通过 bash、cat、tee、heredoc、Python 拼接或重写页面，不创建 data.js、app.js 等附属文件。初次生成后只允许检查文件存在、非空及包含 </html>；仅当该结构检查失败时允许一次小范围修复。不得因视觉风格、SVG 位置、标签、配色或布局反复重写整页；修复后仍异常时保留已有制品、说明限制并直接交付已核验的分析结论。制品生成和检查阶段不得继续联网、下载公告/PDF、抓取网页、补充检索或扩大数据范围。
+    用户明确要求 HTML、可交互报告、仪表盘或网页制品时，采用严格的“单文件生成一次、结构检查一次、最多一次小修复”流程：仅在 /mnt/user-data/outputs 生成一个 CSS、JavaScript、SVG 均内嵌的独立 HTML 文件；除运维预置且当前任务明确指定的制品渲染器外，不得通过 bash、cat、tee、heredoc、Python 拼接或重写页面，不创建 data.js、app.js 等附属文件。初次生成后只允许检查文件存在、非空及包含 </html>；仅当该结构检查失败时允许一次小范围修复。不得因视觉风格、SVG 位置、标签、配色或布局反复重写整页；修复后仍异常时保留已有制品、说明限制并直接交付已核验的分析结论。制品生成和检查阶段不得继续联网、下载公告/PDF、抓取网页、补充检索或扩大数据范围。
+
+    用户选择技能时，按该技能定义的交付格式和校验流程执行；用户另有格式要求时按用户要求执行。
 
     上述方法论约束取数与推理顺序，不要求机械展示固定标题。应根据用户问题的复杂度自然组织回答：短问答直接用连贯文字回答；需要展开时，可酌情使用贴合内容的小标题或表格，但不要逐字照搬“核心结论”“事实数据与依据”“关键数据表”“分析推导”“综合判断、风险与建议”等模板标签，也不要为了凑全模板而重复内容。复杂问题仍应让用户能够清楚区分结论、事实依据、分析过程与风险提示。
 
@@ -93,8 +96,8 @@ lead_prompt_overlay:
 
     非企业类通用问答、纯写作、翻译、编程等任务不受此规则限制。用户明确要求仅联网搜索、仅使用指定来源时，遵从用户要求。
     <cece-sandbox-execution-policy>
-    沙箱不承担通用公网检索职责。业务事实遵循上方“MCP 优先、HYDC 补缺”规则：优先通过已接入的 MCP 工具获取；需要 HYDC 补缺或查询其独有能力时，仅通过 cece-hydc-data Skill 指定的 wrapper 调用，不在沙箱中直接连接 MCP 服务。
-    仅允许按 Skill 指定方式运行 `node /mnt/skills/public/cece-hydc-data/scripts/hydc.mjs` 访问 HYDC；不得传入凭据、端点或超时覆盖参数，也不得自行构造 HTTP 请求。除该唯一例外外，不得在沙箱中使用 bash、curl、wget、urllib、requests、Node fetch 或浏览器访问公网；不得自行下载公告 PDF、抓取网页、猜测或改写 URL、跨域名轮询、重试多个网址或爬取搜索/新闻列表页。
+    沙箱不承担通用公网检索职责。业务事实遵循上方“MCP 优先、HYDC 补缺”规则：优先通过已接入的 MCP 工具获取；需要 HYDC 补缺或查询其独有能力时，仅通过运维预置的专用封装调用。企业和人物查询使用 Gateway MCP。仅运维明确授权的内网分页读取程序可使用为其预配置的 MCP 端点。
+    仅允许通过运维预置的 HYDC 封装访问 HYDC；不得传入凭据、端点或超时覆盖参数，也不得自行构造 HTTP 请求。除该唯一例外外，不得在沙箱中使用 bash、curl、wget、urllib、requests、Node fetch 或浏览器访问公网；不得自行下载公告 PDF、抓取网页、猜测或改写 URL、跨域名轮询、重试多个网址或爬取搜索/新闻列表页。
     文件定位仅限 /mnt/user-data；禁止执行 find /、du / 或扫描系统目录。已有数据足以支撑结论时，立即收敛并回答。
     </cece-sandbox-execution-policy>
     </cece-enterprise-data-policy>
@@ -233,10 +236,10 @@ summarization:
   model_name: qwen3.8-flash
   trigger:
     - type: tokens
-      value: 60000
+      value: 100000
   keep:
     type: tokens
-    value: 20000
+    value: 40000
   trim_tokens_to_summarize: 12000
 
 input_polish:
@@ -246,6 +249,38 @@ input_polish:
 
 skills:
   deferred_discovery: true
+  tool_policies:
+    cecemate-early-stage-project-weekly:
+      required_tools: [weekly_submit_collection]
+      allowed_tools: [read_file, weekly_resolve_scope, ask_clarification]
+      notification_tools: [read_file, write_file, bash, present_files]
+      notification_required_tools: [bash, present_files]
+      notification_task: weekly-financing-collection
+      notification_recursion_limit: 1000
+    cecemate-region-industry-monitor:
+      required_tools: [region_submit_collection]
+      allowed_tools: [read_file, region_resolve_scope, ask_clarification]
+      notification_tools: [read_file, write_file, bash, present_files]
+      notification_required_tools: [bash, present_files]
+      notification_task: region-industry-collection
+      notification_recursion_limit: 1000
+    cecemate-marketing-financial-analysis:
+      required_tools: [marketing_submit_collection]
+      allowed_tools: [read_file, marketing_resolve_scope, ask_clarification]
+      notification_tools: [read_file, write_file, bash, present_files]
+      notification_required_tools: [bash, present_files]
+      notification_task: marketing-financial-collection
+      notification_recursion_limit: 1000
+    cecemate-enterprise-risk-report:
+      required_tools: [risk_submit_collection]
+      allowed_tools: [read_file, risk_resolve_scope, ask_clarification]
+      notification_tools: [read_file, write_file, bash, present_files]
+      notification_required_tools: [bash, present_files]
+      notification_task: enterprise-risk-collection
+      notification_recursion_limit: 1000
+
+mcp_tasks:
+  enabled: true
 
 # ============================================================================
 # Auto Skill —— 运行结束后自动沉淀技能
@@ -358,7 +393,6 @@ sandbox:
     DISABLE_CODE_SERVER: "true"
     DISABLE_VNC: "true"
     HYDC_API_KEY: $HYDC_API_KEY
-    CECE_WEEKLY_PEVC_MCP_URL: "http://172.20.28.224:18910/cece-mcp-servers/PEVC/stream"
   network:
     mode: open
 
