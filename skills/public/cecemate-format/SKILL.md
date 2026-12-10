@@ -10,33 +10,19 @@ example_queries:
   - cecemate-format_query2
   - cecemate-format_query3
 display_name: CeCeMate 格式交付
-description: 当用户需要交付 CeCeMate 风格的 HTML、DOCX 或 PDF 报告、简报、方案、会议纪要、产品手册或财务附表时使用；适用于需要统一品牌格式与交付校验的正式制品。
+description: 当用户需要交付 CeCeMate 风格的 Markdown、HTML、DOCX 或 PDF 报告、简报、方案、会议纪要、产品手册或财务附表时使用；适用于需要统一品牌格式与交付校验的正式制品。
 icon_path: /images/skills/cecemate-format.svg
 ---
 
 # CeCeMate 格式交付
 
-本技能把正式文档内容与版式分开：DOCX/PDF 使用 `content.json` 和渲染器；HTML
-则由模型直接生成单文件网页，并按网页规范完成有信息层级的视觉编排。不要手写 DOCX。
+本技能把正式文档内容与版式分开：`content.json` 是唯一事实源，Markdown、HTML、DOCX、
+PDF 全部由 `scripts/render.py` 从同一份 JSON 确定性渲染。不要手写 DOCX，也不要手写 HTML。
 
 ## 工作流程
 
-1. 交付 DOCX/PDF 时，先读 [content.json 结构](references/content-schema.md)。
-2. 交付 HTML 时，先读 [网页规范](references/web-spec.md)。根据内容选择版式重点，
-   直接写出完整 HTML；不要为了套模板而虚构指标卡、图表或时间线。
-   - 用页头 Logo、主体内容、篇尾免责声明、页脚 Logo 构成稳定骨架；
-   - 视觉以信息层级为先：数据页可突出表格与静态 SVG，洞察页可突出结论与关键发现；
-     同一页面不要堆叠所有模块；
-   - HTML 可使用内联 CSS/JS 和静态 SVG，不强制使用 ECharts 或任何图表库；
-   - 使用报告蓝白灰、细蓝竖线、浅蓝标签、小圆角和紧凑数据层级，
-     按需参考 [报告组件示例](references/html-report-patterns.md)；
-   - 屏幕宽度响应式适配，正文保持舒适行宽，宽表格和图表可展开，打印按 A4 排版；
-   - 生成后必须运行 `check_web_required.py`。该脚本只硬校验 Logo 和免责声明，
-     不把视觉规则变成机械失败条件。
-3. HTML 输出到 `/mnt/user-data/outputs/<名称>.html`。使用内联 base64 Logo 时，先在
-   沙箱读取 `assets/logo.png` 生成 data URI；也可在输出目录复制
-   `assets/logo.png` 并以相对路径引用。Logo 不得由文字或自绘图形替代。
-4. 只有交付 DOCX/PDF 时，才在 `/mnt/user-data/workspace/` 下创建：
+1. 先读 [content.json 结构](references/content-schema.md)，把内容写成结构化 JSON。
+2. 在 `/mnt/user-data/workspace/` 下创建工作目录：
 
    ```text
    <名称>/
@@ -46,9 +32,9 @@ icon_path: /images/skills/cecemate-format.svg
        └── chart-02.svg
    ```
 
-5. DOCX/PDF 图形提供 SVG / PNG 文件。HTML 图形按网页规范选择静态图形或离线可用的交互实现。
-6. **默认只生成 DOCX，绝不默认三件套。** 用户明确要 HTML/PDF 才加格式；
-   不要同时调用三个 renderer。
+   图形路径相对 `content.json`，只接受 SVG / PNG / JPG / WEBP。
+
+3. **默认只生成 DOCX，绝不默认四件套。** 用户明确要哪种格式才加哪种：
 
    ```bash
    # 默认只出 DOCX
@@ -56,41 +42,73 @@ icon_path: /images/skills/cecemate-format.svg
      /mnt/user-data/workspace/<名称>/content.json \
      --out /mnt/user-data/outputs/<名称>
 
-   # 明确要 DOCX + PDF
+   # 明确要 Markdown + HTML + DOCX + PDF
    python /mnt/skills/public/cecemate-format/scripts/render.py \
      /mnt/user-data/workspace/<名称>/content.json \
      --out /mnt/user-data/outputs/<名称> \
-     --formats docx,pdf
+     --formats md,html,docx,pdf
    ```
 
-   HTML 不经过 `render.py`，按本技能的网页规范直接交付。
+   输出文件名固定为 `<meta.title 或 meta.filename>.<ext>`，渲染器不会改写内容。
 
-7. `render.py` 自动运行 DOCX/PDF 的 checker，DOCX 仍须渲染检查分页与目录页码。HTML
-   生成后单独调用 `check_web_required.py`；只有调试单个文档格式时，才单独调用
-   `check_doc_required.py` / `check_pdf_required.py`。
+4. 交付前跑一次整体校验（`--formats` 要与渲染时一致）：
 
-8. PDF 使用 WeasyPrint 从同一份 `content.json` 生成独立打印版，不要求
-   DOCX→PDF 同源。PDF 与 DOCX 各自按文档规范落版；checker 只查品牌与交付完整性。
+   ```bash
+   python /mnt/skills/public/cecemate-format/scripts/check_artifact.py \
+     /mnt/user-data/workspace/<名称>/content.json \
+     --out /mnt/user-data/outputs/<名称> \
+     --formats md,html,docx,pdf
+   ```
+
+   脚本写出 `artifact_check.json`，失败时退出码非零。
+
+5. HTML 由 `scripts/content_blocks.py` + `templates/web.html` 确定性生成，标题编号与
+   DOCX / PDF 一致，SVG 经既有消毒逻辑内联，响应式与单文件约束由模板保证。
+   [网页规范](references/web-spec.md) 是这套确定性输出的视觉契约；[报告组件示例](references/html-report-patterns.md)
+   说明各内容块对应的视觉表达。HTML 不再由模型直接生成。
+
+6. PDF 使用 WeasyPrint 从同一份 `content.json` 生成独立打印版，不要求 DOCX→PDF 同源。
+   Markdown 使用与 DOCX / PDF 相同的标题编号规则，图形以相对链接交付。
+
+## 四种格式
+
+| 格式 | 渲染器 | 说明 |
+| --- | --- | --- |
+| `md` | `scripts/render_md.py` | 确定性 Markdown；标题、表格、图形链接、分页标记 |
+| `html` | `scripts/content_blocks.py` | 单文件网页；内联 CSS / Logo / SVG，响应式 |
+| `docx` | `scripts/render_docx.py` | Word 文档；封面、页眉、页码域、自动目录 |
+| `pdf` | `scripts/render_pdf.py` | WeasyPrint 打印版；同时产出 `<名称>.print.html` |
+
+`render.py` 会按请求顺序逐个调用渲染器，并自动运行对应 checker（`--skip-check` 可跳过）。
+Markdown 没有独立 checker。
 
 ## 代码校验（品牌与交付完整性）
 
+`check_artifact.py` 汇总以下机械可判定的检查，并写 `artifact_check.json`：
+
+- `content.json` 的结构必需项（`meta.title`、`meta.date`、block 类型、表格与图形的必填字段）；
+- 请求的格式文件存在且非空；
+- 产物中没有未替换的 `{{...}}` 占位符；
+- 产物不引用远程资源；HTML 自包含（无外链脚本/样式/iframe，本地引用可解析）；
+- DOCX / PDF / HTML 各自的既有 checker 通过；
+- 跨格式一致性：标题、表格、图形数量与关键标题。
+
+各 checker 的品牌与交付完整性要求：
+
 - 行业洞察 Logo：Web 页头/页脚各一次，支持内联 base64（单文件交付例外），
   alt 非空、hash 一致、未隐藏/拉伸；DOCX 封面 1.10cm、页眉 0.55cm，字节与
-  `assets/logo.png` 一致、比例 5.27:1；
-  PDF 封面/页眉同理；
+  `assets/logo.png` 一致、比例 5.27:1；PDF 封面/页眉同理；
 - 免责声明：Web 在 `<main>` 最后一节；DOCX 在正文最后一个非空段落；PDF 在
   最后一页；全文仅一次，页脚不得重复，不得隐藏；
 - DOCX 不得外链图片/对象；HTML 的视觉与工程约束见网页规范，人工复核；
 - DOCX 是有效 zip，PDF 非空且可打开；
 - DOCX 连续分页符之间没有内容（空白页的常见来源）。
 
-`check_*_required.py` **不检查** A4、页边距、字体、字号、页码域、表格网格、
-分页、留白、颜色、无障碍等。这些由模板、渲染器和下面的文本要求负责。
+**脚本不检查** A4、页边距、字体、字号、页码域、表格网格、分页、留白、颜色、无障碍、
+图表数据正确性等。这些由模板、渲染器和下面的文本要求负责。
 
 ## 文本要求（模型遵守，不由脚本强制）
 
-- HTML 为单文件预览/下载，优先内联品牌 Logo；也可随 HTML 交付同级
-  `assets/logo.png`，但不得使用远程 Logo；
 - 封面按团队要求不绘制 0.5pt 分隔线，只保留大 Logo；正文页眉文档名右侧；
 - DOCX 封面独立成节，A4，上下 2.40cm、左右 1.91cm，页脚只有 PAGE 域；
 - 正文 10.5pt / 17.3pt 固定行距 / 首行缩进 2 字符；
@@ -107,12 +125,13 @@ icon_path: /images/skills/cecemate-format.svg
 - 目录是可选的：内容里给 `toc` 才生成；没有 `toc` 时，DOCX 模板的目录页
   会整页删除。
 - PDF 打印版可使用标题区、指标卡、静态 SVG、结论、矩阵、时间线、数据说明、
-  标签、提示块与动作按钮等结构化内容块；HTML 不受这些块约束。
+  标签、提示块与动作按钮等结构化内容块；DOCX 与 Markdown 把这些块降级为
+  纯文本段落或列表，不新增标题层级。
 - `meta.chapter_page_break` 默认 `false`，正文连续排版；设为 `true` 可恢复每章分页。
   摘要标题标记 `region: summary`，正文首标题标记 `region: body`，具体见内容结构规范。
   封面、目录、摘要不显示页码，正文从 1 开始，目录只收录正文标题。
   目录交付前由 LibreOffice 更新，沙箱需有 LibreOffice 和 UNO Python（Linux 为 python3-uno）。
-  可用 `CECE_UNO_PYTHON` 指定 UNO Python，依赖缺失时渲染明确报错。
+  可用 `CECE_UNO_PYTHON` 指定 UNO Python，依赖缺失时渲染明确报错，不会交付占位页码。
 - `check_web_required.py` 只检查 Logo 与免责声明；`check_doc_required.py`、
   `check_pdf_required.py` 保持各自现有的品牌与交付完整性检查。HTML 的版式、字体、
   表格、颜色、图表数据正确性和实际预览仍需人工复核。
@@ -123,10 +142,11 @@ icon_path: /images/skills/cecemate-format.svg
 
 ## 输出命名
 
-文件名为 `<meta.title>.<ext>`；标题里的 Windows 非法字符会替换为 `-`，
-没有标题时回退为 `文档.<ext>`。例如：
+文件名为 `<meta.filename 或 meta.title>.<ext>`；标题里的 Windows 非法字符会替换为 `-`，
+没有标题时回退为 `文档.<ext>`，最长 80 字符。例如：
 
 ```text
+行业洞察人工智能企业风险研究报告.md
 行业洞察人工智能企业风险研究报告.html
 行业洞察人工智能企业风险研究报告.docx
 行业洞察人工智能企业风险研究报告.pdf
@@ -144,4 +164,5 @@ icon_path: /images/skills/cecemate-format.svg
 python scripts/build_doc_template.py
 python scripts/check_doc_required.py templates/doc.docx --allow-placeholders
 python scripts/check_web_required.py /path/to/<title>.html
+python scripts/check_artifact.py content.json --out OUT --formats md,html,docx,pdf
 ```

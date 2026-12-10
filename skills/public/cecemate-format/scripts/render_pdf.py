@@ -12,12 +12,12 @@ import json
 import shutil
 import subprocess
 import sys
-from copy import deepcopy
 from pathlib import Path
 
 import content_blocks
 from naming import output_stem
-from numbering import Numbering
+from numbering import numbered_blocks
+from utf8_env import child_env
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIR.parent
@@ -52,18 +52,6 @@ def _meta_html(meta: dict) -> str:
     return "<br>".join(content_blocks._esc(line) for line in lines[:4])
 
 
-def _numbered_blocks(blocks: list[dict], mode: str) -> list[dict]:
-    numbering = Numbering(mode)
-    result: list[dict] = []
-    for block in deepcopy(blocks):
-        if block.get("type") == "heading":
-            level = int(block.get("level", 1))
-            if block.get("numbered", True):
-                block["text"] = numbering.prefix(level) + str(block.get("text", ""))
-        result.append(block)
-    return result
-
-
 def render(content_path: Path, out_dir: Path, config_path: Path, template_path: Path) -> Path:
     content = json.loads(content_path.read_text(encoding="utf-8"))
     config = json.loads(config_path.read_text(encoding="utf-8"))
@@ -78,7 +66,7 @@ def render(content_path: Path, out_dir: Path, config_path: Path, template_path: 
     assets.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ROOT / "assets" / "logo.png", assets / "logo.png")
 
-    blocks = _numbered_blocks(content.get("blocks") or [], str(meta.get("numbering") or "chapter"))
+    blocks = numbered_blocks(content.get("blocks") or [], str(meta.get("numbering") or "chapter"))
     blocks, toc_entries = content_blocks.prepare_toc(blocks)
     body = content_blocks._blocks(blocks, content_path.parent, out_dir, config, toc_entries)
 
@@ -133,6 +121,9 @@ def main() -> int:
             [sys.executable, str(SCRIPT_DIR / "check_pdf_required.py"), str(pdf)],
             text=True,
             capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            env=child_env(),
             check=False,
         )
         if result.returncode != 0:
