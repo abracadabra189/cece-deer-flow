@@ -2,7 +2,7 @@
 name: cecemate-early-stage-project-weekly
 catalog_category: business_scenario
 display_name: 早期科技项目投资周报
-display_description: 监测国内早期科技融资，核查重点公司及股权关系，输出品牌 HTML 周报
+display_description: 监测国内科技领域早期项目，追踪早期融资、重点项目、热点信号与核心洞察，交付 HTML
 icon_path: /images/skills/early-stage-project-weekly.svg
 reference_cases:
   - title: 早期科技项目融资周报
