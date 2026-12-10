@@ -134,6 +134,29 @@
       ],
       "description": "按地区与产业提交区域产业发展监测报告后台采集任务，完成后交付本线程的分章材料、图表数据与成稿模板。"
     },
+    "insight": {
+      "enabled": true,
+      "type": "stdio",
+      "command": "/app/backend/.venv/bin/python",
+      "args": [
+        "-I",
+        "/app/skills/public/cecemate-industry-insight/scripts/insight_gateway.py"
+      ],
+      "env": {
+        "INSIGHT_TASK_ROOT": "/app/backend/.deer-flow/insight-tasks"
+      },
+      "tool_name_prefix": true,
+      "tool_call_timeout": 60,
+      "task_toolsets": [
+        {
+          "name": "region-industry-insight-collection",
+          "submit_tool": "submit_collection",
+          "status_tool": "status_collection",
+          "cancel_tool": "cancel_collection"
+        }
+      ],
+      "description": "按地区与产业提交区域产业洞察报告后台批量取数任务，完成后交付本线程的分章材料、补充数据与取数清单。"
+    },
     "marketing": {
       "enabled": true,
       "type": "stdio",

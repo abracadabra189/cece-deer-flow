@@ -536,7 +536,8 @@ def gen_ch3_financial_lead(ctx: EditorialContext) -> str:
         previous_period = str(previous.get("报告期") or previous.get("年份") or "").strip()
         if current_value is not None and previous_value:
             growth = round((current_value - previous_value) / previous_value * 100.0, 1)
-            ctx.add_derived(growth)
+            # 回落时正文渲染绝对值，需一并登记以便数字回溯。
+            ctx.add_derived(growth, abs(growth))
             if growth >= 0:
                 sentence += (
                     f"与{previous_period}相比，营业总收入增长 {fmt_pct(growth)}，"

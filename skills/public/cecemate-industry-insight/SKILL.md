@@ -5,17 +5,17 @@ display_description: 对指定区域与产业生成产业洞察报告，覆盖�
 catalog_category: business_scenario
 icon_path: /images/skills/region-industry-monitor.svg
 example_queries:
-  - 帮我生成一份广东省智能网联汽车产业洞察报告，输出 Word 和 PDF
-  - 上海市集成电路产业，出一份产业洞察报告，和全国主要城市对标，要 Markdown 和网页版
+  - 帮我生成一份广东省智能网联汽车产业洞察报告
+  - 上海市集成电路产业，出一份产业洞察报告，和全国主要城市对标
   - 请生成一份北京市大兴区生物医药产业洞察报告，重点关注产业政策与企业动向
 reference_cases: []
 starter_prompt: 生成一份[区域]的[产业]产业洞察报告，重点关注产业政策、优质主体、重点环节与区域对标，输出 MD、DOCX、HTML、PDF
 starter_references: []
 description: 撰写区域产业洞察报告时使用。面向省、市、区县或园区，围绕单一产业，程序化采集本地行业洞察平台数据，确定性生成执行摘要、五章正文、结论与建议及方法论附录，并统一交付 CeCeMate 规范的 MD、DOCX、HTML、PDF。不适用于单家企业尽调与风险排查，不适用于纯政策查询或纯资讯检索。
-version: 1.3.0
+version: 1.4.0
 ---
 
-# 区域产业洞察报告（CeCeMate 交付）
+# 区域产业洞察报告
 
 本技能把制品生成与图表、口径、词典、校验常量**完整移植到技能内部**（`vendor/`），
 。内部渲染器
@@ -50,7 +50,7 @@ version: 1.3.0
 | 阶段 | 动作 | 产物 | 门禁 |
 | --- | --- | --- | --- |
 | S1 口径解析 | `region_collection.inspect_scope` 四层漏斗解析地区与产业 | `submit_args` 或候选清单 | 地区与产业均唯一命中；歧义/未命中必须向用户澄清，不自行假设 |
-| S2 全量采集 | `region_collection.run_collection(..., dispatcher=LocalDispatcher)` 九阶段采集 + 政策明细补充 + 可选补充（专利样本、研报、龙头明细、区县—节点矩阵、同体量对标） | `取数记录.json`、`evidence/`、`分章材料/`、`chart_data/`、`缺项.json`、`policy_details.json`、`optional_data.json` | 根节点及 L2 下钻仍无数据时任务失败；可选服务缺失只登记问题 |
+| S2 全量采集 | `region_collection.run_collection(..., dispatcher=LocalDispatcher)` 九阶段采集 + 补充取数任务清单批量执行（政策明细、专利样本、研报、龙头明细、区县—节点矩阵、同体量对标） | `取数记录.json`、`evidence/`、`fetch_tasks.json`、`分章材料/`、`chart_data/`、`缺项.json`、`policy_details.json`、`optional_data.json` | 根节点及 L2 下钻仍无数据时任务失败；可选服务缺失只登记问题 |
 | S3 编辑稿 | 依据 `editorial.template.json` 与分章材料确定性生成判断句 | `editorial.json`、`editorial_meta.json` | 无外部事实；正文不含禁用词；删除小节对应字段留空 |
 | S4 内容构建 | 材料 + 编辑稿 + 派生结构 → CeCeMate `content.json` 与 SVG 图形 | `content/content.json`、`content/figures/*.svg`、`content_plan.json` | 缺模块整节删除并顺延图表编号，绝不输出占位 |
 | S5 校验 | 监测自检复核 + 内容结构 + 合规词 + 内部标识 + 数字回溯 | `validation_report.json` | 任一阻断项命中即失败，不出制品 |
@@ -75,14 +75,33 @@ python scripts/run_insight.py \
 - 退出码：`0` 成功（含降级交付）、`1` 失败、`2` 需要澄清口径。诊断信息在 stderr，
   结果路径在 stdout。
 
-### 本地 2026 栈内运行（agent bash）
+## 取数工具（Gateway 运行时）
 
-```bash
-cd /app/skills/public/cecemate-industry-insight
-PYBIN=/app/backend/.venv/bin/python; [ -x "$PYBIN" ] || PYBIN=python3
-$PYBIN scripts/run_insight.py --region 上海市 --industry 集成电路 \
-  --out /mnt/user-data/outputs/cecemate-industry-insight
-```
+与监测、周报技能同一模式，提供 stdio MCP 取数工具（`scripts/insight_gateway.py` +
+`scripts/insight_tasks.py`）：一次提交、后台批量取数、完成后把材料发布到本线程工作区。
+
+| 工具 | 作用 |
+| --- | --- |
+| `insight_resolve_scope(region, industry)` | 口径解析与候选澄清；未给已核实编码时必须先调用 |
+| `insight_submit_collection(...)` | 提交后台批量取数任务，立即返回 `task_id` |
+| `insight_status_collection(task_id)` | 查询状态（`running` / `completed` / `input_required` / `failed` / `cancelled`）并恢复中断的 worker |
+| `insight_cancel_collection(task_id)` | 取消任务或返回终态结果 |
+
+- 完成后材料发布到 `insight-<task_id>/`，回执的 `workspace_directory` 指向该目录；
+- 口径需澄清时任务进入 `input_required`，按候选向用户澄清后重新提交；
+- 任务清单、注册示例与降级口径见 [取数任务与工具](references/取数任务与工具.md)。
+
+## 批量取数
+
+补充取数先规划任务清单，再批量执行（`scripts/insight_fetch.py`）：
+
+- 任务组：政策明细、专利名称样本（按年）、专利类型趋势、专利全窗口、产业详情、研报观点、
+  龙头企业明细（企业 × 六类接口）、区县—节点矩阵（按区县）、同体量对标（候选企业数 +
+  入选地区画像/创新/节点评分，分两批）；
+- 并发：默认 4 路，`INSIGHT_FETCH_WORKERS` 可调（上限 16）；每个任务仍走线程安全、幂等的
+  `QueryRunner`，按查询落盘到 `取数记录.json` 与 `evidence/`，重跑直接回放快照（断点续跑）；
+- 清单：任务与逐任务状态写入 `fetch_tasks.json`；单任务失败只登记问题，不影响其余任务与主报告。
+
 
 ## 内容纪律
 
@@ -128,6 +147,7 @@ $PYBIN scripts/run_insight.py --region 上海市 --industry 集成电路 \
 ## 参考
 
 - [补充分析契约](references/补充分析契约.md)
+- [取数任务与工具](references/取数任务与工具.md)
 - [数据源与别名映射](references/数据源与别名映射.md)
 - [口径与区域对标规则](references/口径与区域对标.md)
 - [报告内容逻辑](references/五章内容逻辑.md)

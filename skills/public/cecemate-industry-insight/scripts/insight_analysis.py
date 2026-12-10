@@ -473,7 +473,8 @@ def _scale_block(materials: Materials, analysis: Analysis) -> dict[str, Any]:
         analysis.add(first_value, last_value, block["new_cagr"])
     if block.get("stock_cagr") is not None and block.get("new_cagr") is not None:
         block["new_vs_stock"] = round(block["new_cagr"] - block["stock_cagr"], 2)
-        analysis.add(block["new_vs_stock"])
+        # 正文按「高于/低于 X 个百分点」表述，渲染的是绝对值，需一并登记以便数字回溯。
+        analysis.add(block["new_vs_stock"], abs(block["new_vs_stock"]))
     return block
 
 
