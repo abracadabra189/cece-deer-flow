@@ -14,6 +14,19 @@ from insight_paths import load_monitor_compliance_words
 
 DASH = "—"
 SENTENCE_END = "。！？；"
+# 生成内容里不得出现的内部标识：技能名、工具英文名与运行环境名。
+# 报告面向业务读者，正文、表格、图注与数据说明都只写中文业务口径。
+INTERNAL_NAME_PATTERN = re.compile(
+    r"cecemate[\w-]*"
+    r"|industry-insight-report"
+    r"|region-industry-monitor"
+    r"|deerflow"
+    r"|\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b"
+    r"|\b(?:NER|industry|enterprise|knowledge|entity|finance)\b"
+    r"|\bMCP\b"
+    r"|\bweasyprint\b",
+    re.IGNORECASE,
+)
 # 平台模型说明中的固定常量（来自监测技能的固定口径段落），不属于采集数据。
 PLATFORM_MODEL_CONSTANTS: frozenset[float] = frozenset({60.0})
 # 报告结构常量：图表张数上限、清单条数上限等结构性表述。
@@ -38,6 +51,30 @@ def find_forbidden(text: Any) -> list[str]:
     """返回文本命中的禁用词（去重，保持词表顺序）。"""
     value = str(text or "")
     return [word for word in forbidden_words() if word in value]
+
+
+def find_internal_names(text: Any) -> list[str]:
+    """返回文本里出现的内部标识（去重，保持出现顺序）。"""
+    value = str(text or "")
+    found: list[str] = []
+    for match in INTERNAL_NAME_PATTERN.finditer(value):
+        token = match.group(0)
+        if token not in found:
+            found.append(token)
+    return found
+
+
+def scrub_internal_names(text: Any, *, replacement: str = "接口") -> str:
+    """把内部标识替换为中性中文说法，并清理替换后残留的空括号与多余空白。"""
+    value = str(text or "")
+    if not value:
+        return value
+    cleaned = INTERNAL_NAME_PATTERN.sub(replacement, value)
+    cleaned = re.sub(r"[（(]\s*[）)]", "", cleaned)
+    cleaned = re.sub(r"「\s*」", "", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned)
+    cleaned = re.sub(r"[：:]\s*(?=[，。；、）)])", "", cleaned)
+    return cleaned.strip()
 
 
 def to_float(value: Any) -> float | None:

@@ -9,7 +9,7 @@ starter_prompt: 对[企业名单/筛选条件]中的企业生成风险监控报�
 starter_references: []
 display_description: 对单家或多家企业提交后台风险监测采集任务，交付 CeCeMate 品牌 Word 风险监控报告。
 example_queries:
-  - "帮我给整理一份上海市类脑智能产业的企业清单，并对这些企业做一份月度风险监控报告"
+  - "帮我给整理上海市类脑智能产业的企业清单，并对这些企业做一份月度风险监控报告"
   - "帮我做一份本月江苏省生物制造产业新成立企业的风险监控报告"
   - "浙江省过去一周哪些企业有新的融资动向？帮我对这些企业生成一份风险监控周报"
 icon_path: /images/skills/enterprise-risk-report.svg

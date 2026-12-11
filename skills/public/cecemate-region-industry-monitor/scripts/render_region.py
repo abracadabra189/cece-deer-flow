@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import html
 import json
 import re
@@ -13,7 +14,25 @@ from typing import Any
 from report_data import extract_investors, read_json, write_json
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
-CSS_PATH = SKILL_ROOT / "assets" / "visuals" / "report.css"
+VISUALS_DIR = SKILL_ROOT / "assets" / "visuals"
+CSS_PATH = VISUALS_DIR / "report.css"
+
+
+def _asset_data_uri(filename: str) -> str:
+    """Read a local static visual asset and return a self-contained data URI."""
+    path = VISUALS_DIR / filename
+    if not path.is_file():
+        return ""
+    ext = path.suffix.lower()
+    mime = {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".svg": "image/svg+xml",
+        ".webp": "image/webp",
+    }.get(ext, "application/octet-stream")
+    b64 = base64.b64encode(path.read_bytes()).decode("ascii")
+    return f"data:{mime};base64,{b64}"
 
 # G2 + Mod 2 + Mod 7 + AI/meta compliance gate
 FORBIDDEN_WORDS = (
@@ -153,7 +172,7 @@ def _svg_bar_chart(
     points: list[tuple[str, float]],
     *,
     unit: str = "",
-    color: str = "#1f3a5f",
+    color: str = "#016ade",
     w: int = 520,
     h: int = 220,
 ) -> str:
@@ -202,30 +221,30 @@ def _svg_combo_bar_line_chart(
     *,
     bar_label: str = "融资金额（亿元）",
     line_label: str = "融资事件数（次）",
-    bar_color: str = "#2e7d6b",
-    line_color: str = "#1f3a5f",
-    w: int = 620,
-    h: int = 235,
+    bar_color: str = "#489fff",
+    line_color: str = "#0b4ea2",
+    w: int = 760,
+    h: int = 190,
 ) -> str:
-    """Mod 13 & 14: Dual-axis 5-year VC financing trend (bar=amount 亿元 1-dec + line=events 次, unit in Y-axis title)."""
+    """Mod 13 & 14: Dual-axis 5-year VC financing trend (compact wide aspect ratio, bar=amount 亿元 + line=events 次)."""
     if not points:
         return ""
-    pad_l, pad_r, pad_t, pad_b = 64, 62, 34, 38
+    pad_l, pad_r, pad_t, pad_b = 56, 54, 26, 30
     cw = w - pad_l - pad_r
     ch = h - pad_t - pad_b
-    plot_h = ch * 0.85
+    plot_h = ch * 0.84
     max_amt = max((amt for _, amt, _ in points), default=0.0) or 1.0
     max_cnt = max((cnt for _, _, cnt in points), default=0) or 1
     step = cw / max(1, len(points))
-    bw = min(44.0, step * 0.46)
+    bw = min(54.0, step * 0.46)
 
     parts = [
-        # Legend & Y-axis titles (no floating top-left '亿元' alone)
-        f'<rect x="{pad_l}" y="9" width="10" height="10" rx="2" fill="{bar_color}"/>',
-        f'<text x="{pad_l + 15}" y="18" font-size="10.5" fill="#465061">{html.escape(bar_label)}</text>',
-        f'<line x1="{w - pad_r - 125}" y1="14" x2="{w - pad_r - 109}" y2="14" stroke="{line_color}" stroke-width="2"/>',
-        f'<circle cx="{w - pad_r - 117}" cy="14" r="3" fill="{line_color}"/>',
-        f'<text x="{w - pad_r - 103}" y="18" font-size="10.5" fill="#465061">{html.escape(line_label)}</text>',
+        # Legend & Y-axis titles (tight above plot area)
+        f'<rect x="{pad_l}" y="7" width="10" height="10" rx="2" fill="{bar_color}"/>',
+        f'<text x="{pad_l + 15}" y="16" font-size="10.5" fill="#465061">{html.escape(bar_label)}</text>',
+        f'<line x1="{w - pad_r - 125}" y1="12" x2="{w - pad_r - 109}" y2="12" stroke="{line_color}" stroke-width="2"/>',
+        f'<circle cx="{w - pad_r - 117}" cy="12" r="3" fill="{line_color}"/>',
+        f'<text x="{w - pad_r - 103}" y="16" font-size="10.5" fill="#465061">{html.escape(line_label)}</text>',
         f'<line x1="{pad_l}" y1="{pad_t + ch}" x2="{w - pad_r}" y2="{pad_t + ch}" stroke="#cfd6e0" stroke-width="1"/>',
     ]
     for i in range(5):
@@ -244,7 +263,7 @@ def _svg_combo_bar_line_chart(
         by = pad_t + ch - bh
         parts.append(f'<rect x="{bx:.1f}" y="{by:.1f}" width="{bw:.1f}" height="{bh:.1f}" rx="2" fill="{bar_color}" opacity="0.88"/>')
         parts.append(
-            f'<text x="{cx:.1f}" y="{by - 5:.1f}" text-anchor="middle" font-size="9.5" fill="#1a2230">{amt:,.1f}</text>'
+            f'<text x="{cx:.1f}" y="{by - 5:.1f}" text-anchor="middle" font-size="10" fill="#282b2e">{amt:,.1f}</text>'
         )
         parts.append(
             f'<text x="{cx:.1f}" y="{pad_t + ch + 18}" text-anchor="middle" font-size="10.5" fill="#465061">{html.escape(yr)}</text>'
@@ -258,9 +277,9 @@ def _svg_combo_bar_line_chart(
     for x, y, cnt in line_coords:
         parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.4" fill="#fff" stroke="{line_color}" stroke-width="2"/>')
         parts.append(
-            f'<text x="{x:.1f}" y="{y - 8:.1f}" text-anchor="middle" font-size="9.5" font-weight="600" fill="{line_color}">{cnt}次</text>'
+            f'<text x="{x:.1f}" y="{y - 8:.1f}" text-anchor="middle" font-size="10" font-weight="600" fill="{line_color}">{cnt}次</text>'
         )
-    return f'<svg viewBox="0 0 {w} {h}" width="100%" style="display:block">{"".join(parts)}</svg>'
+    return f'<svg viewBox="0 0 {w} {h}" width="100%" style="display:block;max-width:780px;margin:0 auto;">{"".join(parts)}</svg>'
 
 
 def _svg_line_chart(
@@ -368,7 +387,7 @@ def _svg_stage_timeline(nodes: list[dict[str, Any]], *, w: int = 720, h: int = 1
     pad_x = max(92, min(115, int(w / (len(valid) * 2 + 1))))
     cw = w - pad_x * 2
     cy = 58
-    colors = ["#4a6b8a", "#2e7d6b", "#1f3a5f", "#c97b36", "#6b5b95"]
+    colors = ["#489fff", "#1178e9", "#016ade", "#0b4ea2", "#5c8ed6"]
     parts = [f'<line x1="{pad_x}" y1="{cy}" x2="{w - pad_x}" y2="{cy}" stroke="#cfd6e0" stroke-width="3" stroke-linecap="round"/>']
     step = cw / max(1, len(valid) - 1)
     chars_per_line = 11 if len(valid) <= 3 else 9
@@ -401,50 +420,51 @@ def _svg_stage_timeline(nodes: list[dict[str, Any]], *, w: int = 720, h: int = 1
     return f'<svg viewBox="0 0 {w} {h}" width="100%" style="display:block">{"".join(parts)}</svg>'
 
 
-def _svg_scale_trend_forecast(points: list[dict[str, Any]], *, unit: str = "亿元", w: int = 620, h: int = 230) -> str:
-    """v9.0 Ch1(3): Scale trend SVG with solid historical line and dashed forecast ('E') segment."""
+def _svg_scale_trend_forecast(points: list[dict[str, Any]], *, unit: str = "亿元", w: int = 760, h: int = 195) -> str:
+    """v9.0 Ch1(3): Scale trend SVG with compact aspect ratio (supports both full-width and 2-col figgrid), solid historical + dashed forecast ('E')."""
     valid = []
     for p in (points or []):
         if isinstance(p, dict) and p.get("year") and isinstance(p.get("value"), (int, float)) and p["value"] > 0:
             valid.append((str(p["year"]), float(p["value"]), bool(p.get("is_forecast"))))
     if len(valid) < 2:
         return ""
-    pad_l, pad_r, pad_t, pad_b = 60, 48, 30, 38
+    pad_l, pad_r, pad_t, pad_b = (54, 22, 26, 30) if w <= 480 else (58, 44, 26, 30)
     cw, ch = w - pad_l - pad_r, h - pad_t - pad_b
+    plot_h = ch * 0.84
     vmax = max(v for _, v, _ in valid) or 1.0
     step = cw / max(1, len(valid))
-    bw = min(38.0, step * 0.48)
+    bw = min(44.0 if w <= 480 else 48.0, step * 0.44)
     parts = [
         f'<line x1="{pad_l}" y1="{pad_t + ch}" x2="{w - pad_r}" y2="{pad_t + ch}" stroke="#cfd6e0" stroke-width="1"/>',
-        f'<text x="{pad_l}" y="16" font-size="10.5" fill="#465061">单位：{html.escape(unit)}（虚线及 E 标注为机构预测）</text>',
+        f'<text x="{pad_l}" y="15" font-size="10.5" fill="#465061">单位：{html.escape(unit)}（虚线及 E 标注为机构预测）</text>',
     ]
     for i in range(5):
-        gy = pad_t + ch * i / 4
+        gy = pad_t + ch - plot_h * (4 - i) / 4
         gv = vmax * (4 - i) / 4
         parts.append(f'<line x1="{pad_l}" y1="{gy:.1f}" x2="{w - pad_r}" y2="{gy:.1f}" stroke="#eef1f5" stroke-width="1"/>')
         parts.append(f'<text x="{pad_l - 8}" y="{gy + 3.5:.1f}" text-anchor="end" font-size="10" fill="#8b94a3">{gv:,.1f}</text>')
     coords = []
     for idx, (yr, val, is_f) in enumerate(valid):
         cx = pad_l + idx * step + step / 2
-        bh = (val / vmax) * ch
+        bh = (val / vmax) * plot_h
         by = pad_t + ch - bh
-        fill_col = "#7aa2c4" if is_f else "#1f3a5f"
-        dash = ' stroke-dasharray="4 3" stroke="#1f3a5f" fill-opacity="0.35"' if is_f else ""
+        fill_col = "#7bb8f5" if is_f else "#016ade"
+        dash = ' stroke-dasharray="4 3" stroke="#016ade" fill-opacity="0.35"' if is_f else ""
         parts.append(f'<rect x="{cx - bw / 2:.1f}" y="{by:.1f}" width="{bw:.1f}" height="{bh:.1f}" rx="2" fill="{fill_col}"{dash}/>')
         lbl_yr = f"{yr}E" if is_f and not yr.endswith("E") else yr
-        parts.append(f'<text x="{cx:.1f}" y="{max(pad_t + 10, by - 5):.1f}" text-anchor="middle" font-size="10" fill="#1a2230">{val:,.1f}</text>')
+        parts.append(f'<text x="{cx:.1f}" y="{by - 5:.1f}" text-anchor="middle" font-size="10" fill="#282b2e">{val:,.1f}</text>')
         parts.append(f'<text x="{cx:.1f}" y="{pad_t + ch + 18}" text-anchor="middle" font-size="10" fill="#465061">{html.escape(lbl_yr)}</text>')
         coords.append((cx, by, is_f))
     for i in range(len(coords) - 1):
         x1, y1, _ = coords[i]
         x2, y2, f2 = coords[i + 1]
         sdash = ' stroke-dasharray="5 4"' if f2 else ""
-        parts.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="#2e7d6b" stroke-width="2"{sdash}/>')
-    return f'<svg viewBox="0 0 {w} {h}" width="100%" style="display:block">{"".join(parts)}</svg>'
+        parts.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="#0b4ea2" stroke-width="2"{sdash}/>')
+    return f'<svg viewBox="0 0 {w} {h}" width="100%" style="display:block;max-width:780px;margin:0 auto;">{"".join(parts)}</svg>'
 
 
-def _svg_donut_chart(segments: list[dict[str, Any]], *, w: int = 440, h: int = 210) -> str:
-    """v9.0 Ch1(3): Global regional market share donut SVG."""
+def _svg_donut_chart(segments: list[dict[str, Any]], *, w: int = 440) -> str:
+    """v9.0 Ch1(3): Compact global regional market share donut SVG (1:1 in 2-col figgrid, capped when solo)."""
     import math
 
     valid = [
@@ -455,10 +475,13 @@ def _svg_donut_chart(segments: list[dict[str, Any]], *, w: int = 440, h: int = 2
     if len(valid) < 2:
         return ""
     total = sum(v for _, v in valid) or 100.0
-    cx, cy, r_out, r_in = 105.0, 105.0, 76.0, 44.0
-    colors = ["#1f3a5f", "#2e7d6b", "#c97b36", "#5c7fa3", "#8b94a3", "#b4553f"]
+    n_seg = len(valid)
+    h = max(172, 26 + n_seg * 24 + 22)
+    cx, cy, r_out, r_in = 92.0, h / 2.0, 66.0, 38.0
+    colors = ["#016ade", "#1178e9", "#489fff", "#7bb8f5", "#a9d1fa", "#0b4ea2"]
     parts = []
     angle = -math.pi / 2
+    legend_top = cy - (n_seg * 24) / 2.0 + 16.0
     for i, (name, val) in enumerate(valid):
         sweep = (val / total) * 2 * math.pi
         end_a = angle + sweep
@@ -470,16 +493,16 @@ def _svg_donut_chart(segments: list[dict[str, Any]], *, w: int = 440, h: int = 2
         col = colors[i % len(colors)]
         d_arc = f"M{x1:.1f},{y1:.1f} A{r_out},{r_out} 0 {large},1 {x2:.1f},{y2:.1f} L{x3:.1f},{y3:.1f} A{r_in},{r_in} 0 {large},0 {x4:.1f},{y4:.1f} Z"
         parts.append(f'<path d="{d_arc}" fill="{col}" stroke="#fff" stroke-width="1.5"/>')
-        ly = 42 + i * 26
-        parts.append(f'<rect x="215" y="{ly - 9}" width="11" height="11" rx="2" fill="{col}"/>')
-        parts.append(f'<text x="232" y="{ly}" font-size="11" fill="#1a2230">{html.escape(name)}</text>')
-        parts.append(f'<text x="{w - 14}" y="{ly}" text-anchor="end" font-size="11" font-weight="600" fill="#1f3a5f">{val:.1f}%</text>')
+        ly = legend_top + i * 24
+        parts.append(f'<rect x="192" y="{ly - 9:.1f}" width="11" height="11" rx="2" fill="{col}"/>')
+        parts.append(f'<text x="209" y="{ly:.1f}" font-size="11" fill="#282b2e">{html.escape(name)}</text>')
+        parts.append(f'<text x="{w - 14}" y="{ly:.1f}" text-anchor="end" font-size="11" font-weight="600" fill="#0b4ea2">{val:.1f}%</text>')
         angle = end_a
-    return f'<svg viewBox="0 0 {w} {h}" width="100%" style="display:block">{"".join(parts)}</svg>'
+    return f'<svg viewBox="0 0 {w} {h}" width="100%" style="display:block;max-width:540px;margin:0 auto;">{"".join(parts)}</svg>'
 
 
-def _svg_hbar_chart(items: list[dict[str, Any]], *, unit: str = "%", w: int = 440, h: int = 210) -> str:
-    """v9.0 Ch1(3): Domestic competitive pattern horizontal bar SVG."""
+def _svg_hbar_chart(items: list[dict[str, Any]], *, unit: str = "%", w: int = 440) -> str:
+    """v9.0 Ch1(3): Compact domestic competitive pattern horizontal bar SVG with dynamic height."""
     valid = [
         (str(it.get("name") or "")[:14], float(it["value"]))
         for it in (items or [])
@@ -488,18 +511,19 @@ def _svg_hbar_chart(items: list[dict[str, Any]], *, unit: str = "%", w: int = 44
     if len(valid) < 2:
         return ""
     vmax = max(v for _, v in valid) or 1.0
-    pad_l, pad_r, pad_t = 128, 62, 22
+    pad_l, pad_r, pad_t = 124, 62, 16
+    row_h = 28.0
+    h = max(120, int(pad_t + len(valid) * row_h + 12))
     cw = w - pad_l - pad_r
-    row_h = min(30.0, (h - pad_t - 12) / max(1, len(valid)))
     parts = []
     for i, (name, val) in enumerate(valid):
         y = pad_t + i * row_h
         bw = (val / vmax) * cw
-        col = "#1f3a5f" if i == 0 else ("#2e7d6b" if i == 1 else "#5c7fa3")
-        parts.append(f'<text x="{pad_l - 8}" y="{y + 14:.1f}" text-anchor="end" font-size="10.5" fill="#1a2230">{html.escape(name)}</text>')
+        col = "#016ade" if i == 0 else ("#1178e9" if i == 1 else "#489fff")
+        parts.append(f'<text x="{pad_l - 8}" y="{y + 14:.1f}" text-anchor="end" font-size="10.5" fill="#282b2e">{html.escape(name)}</text>')
         parts.append(f'<rect x="{pad_l}" y="{y + 3:.1f}" width="{bw:.1f}" height="15" rx="2" fill="{col}"/>')
-        parts.append(f'<text x="{pad_l + bw + 6:.1f}" y="{y + 14:.1f}" font-size="10.5" font-weight="600" fill="#1f3a5f">{val:.1f}{html.escape(unit)}</text>')
-    return f'<svg viewBox="0 0 {w} {h}" width="100%" style="display:block">{"".join(parts)}</svg>'
+        parts.append(f'<text x="{pad_l + bw + 6:.1f}" y="{y + 14:.1f}" font-size="10.5" font-weight="600" fill="#0b4ea2">{val:.1f}{html.escape(unit)}</text>')
+    return f'<svg viewBox="0 0 {w} {h}" width="100%" style="display:block;max-width:540px;margin:0 auto;">{"".join(parts)}</svg>'
 
 
 def _render_ptree(tree: dict[str, Any]) -> str:
@@ -630,7 +654,8 @@ def _check_compliance(
             )
             break
 
-    if re.search(r"XHICC\d+|dz_[a-zA-Z0-9_]+|\b\d{6}\b", cover_html):
+    cover_plain = re.sub(r"<[^>]+>", " ", cover_html)
+    if re.search(r"XHICC\d+|dz_[a-zA-Z0-9_]+|\b\d{6}\b", cover_plain):
         violations.append({"code": "cover_internal_id", "detail": "封面包含产业编码或区域代码等内部标识"})
 
     fig_nums = [int(m) for m in re.findall(r"<i>图表\s+(\d+)</i>", html_text)]
@@ -695,20 +720,15 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
     kpi_bench_label, level_tag = _region_level_labels(scope.get("region_level"), ch04.get("contrast_type"))
 
     css = CSS_PATH.read_text(encoding="utf-8") if CSS_PATH.is_file() else ""
-    v9_extra_css = (
-        "\n.intro-quote{border-left:3px solid var(--navy,#1f3a5f);background:var(--bg2,#f5f7fa);"
-        "padding:14px 18px;margin:12px 0 16px;border-radius:0 6px 6px 0;font-size:14px;line-height:1.75;color:var(--ink,#1e293b);}"
-        "\n.scale-dual{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:14px 0 18px;}"
-        "\n.scale-box{border:1px solid var(--line,#e2e8f0);border-radius:8px;padding:14px 16px;background:#fff;}"
-        "\n.scale-box-hd{font-size:12.5px;font-weight:700;color:var(--navy,#1f3a5f);margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid var(--line,#e2e8f0);}"
-        "\n.scale-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;}"
-        "\n.scale-card{background:var(--bg2,#f8fafc);border-radius:6px;padding:10px 12px;}"
-        "\n.scale-card .sv{font-size:17px;font-weight:700;color:var(--navy,#1f3a5f);line-height:1.3;}"
-        "\n.scale-card .sl{font-size:11.5px;color:var(--ink2,#475569);margin-top:3px;}"
-        "\n.scale-card .sn{font-size:10.5px;color:var(--ink3,#64748b);margin-top:2px;}"
-        "\n.ext-link{color:var(--navy,#1f3a5f);text-decoration:none;border-bottom:1px dotted currentColor;}"
-        "\n.grade-note{font-size:12px;color:var(--ink3,#64748b);margin:6px 0 12px;}"
-        "\n@media(max-width:720px){.scale-dual{grid-template-columns:1fr;}}"
+    cover_bg_uri = _asset_data_uri("cover_bg.webp") or _asset_data_uri("cover_bg.jpg")
+    footer_bg_uri = _asset_data_uri("footer_bg.webp") or _asset_data_uri("footer_bg.jpg")
+    logo_icon_uri = _asset_data_uri("logo_icon.png")
+    logo_wm_uri = _asset_data_uri("logo_wordmark.svg")
+    brand_logo_html = (
+        '<div class="brand-logo">'
+        + (f'<img class="logo-ic" src="{logo_icon_uri}" alt="">' if logo_icon_uri else "")
+        + (f'<img class="logo-wm" src="{logo_wm_uri}" alt="行业洞察">' if logo_wm_uri else "<span>行业洞察</span>")
+        + "</div>"
     )
     figs = FigCounter()
 
@@ -732,12 +752,20 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
             )
         return f"（{_esc(lbl)}）" if lbl else ""
 
-    # Cover (strictly 3 items: institution, report title, YYYY 年 M 月)
+    # Cover (1:1 Figma glassmorphism azure header: Logo + 数据截至日期 top bar, 2-line title on left)
+    cover_bg_img = f'<img class="cover-bg" src="{cover_bg_uri}" alt="">' if cover_bg_uri else ""
     cover_html = (
         '<header class="cover">'
-        '<div class="brand">新华社中国经济信息社</div>'
-        f"<h1>{_esc(report_title)}</h1>"
-        f'<div class="date">{_esc(ym_str)}</div>'
+        f"{cover_bg_img}"
+        '<div class="cover-fade"></div>'
+        '<div class="cover-bar">'
+        f"{brand_logo_html}"
+        f'<div class="cover-date">数据截至 {_esc(as_of_cn)}</div>'
+        "</div>"
+        '<div class="cover-titles">'
+        f"<h1>{_esc(region_name)}{_esc(industry_name)}</h1>"
+        '<div class="cover-sub">产业发展监测报告</div>'
+        "</div>"
         "</header>"
     )
 
@@ -941,54 +969,73 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
                 p for p in (scale_trend_obj.get("points") or [])
                 if isinstance(p, dict) and p.get("year") and isinstance(p.get("value"), (int, float)) and float(p.get("value")) > 0
             ]
-            if len(st_pts) >= 2:
-                st_svg = _svg_scale_trend_forecast(st_pts, unit=str(scale_trend_obj.get("unit") or "亿元"))
+            gs_segs = [
+                s for s in (global_share_obj.get("segments") or [])
+                if isinstance(s, dict) and s.get("name") and isinstance(s.get("pct"), (int, float)) and float(s.get("pct")) > 0
+            ]
+            cp_items = [
+                it for it in (china_pat_obj.get("items") or [])
+                if isinstance(it, dict) and it.get("name") and isinstance(it.get("value"), (int, float)) and float(it.get("value")) > 0
+            ]
+            has_st = len(st_pts) >= 2
+            has_gs = len(gs_segs) >= 2
+            has_cp = len(cp_items) >= 2
+            pair_st_with_pat = has_st and (int(has_gs) + int(has_cp) == 1)
+
+            st_fig_html = ""
+            if has_st:
+                st_svg = (
+                    _svg_scale_trend_forecast(st_pts, unit=str(scale_trend_obj.get("unit") or "亿元"), w=440, h=200)
+                    if pair_st_with_pat
+                    else _svg_scale_trend_forecast(st_pts, unit=str(scale_trend_obj.get("unit") or "亿元"))
+                )
                 if st_svg:
                     _, ft_st = figs.next(
                         str(scale_trend_obj.get("title") or f"{industry_name}市场规模走势与预测"),
                         str(scale_trend_obj.get("source_label") or "公开权威资料"),
                     )
-                    c0_parts.append(
+                    st_fig_html = (
                         f'<div class="fig"><div class="fig-title">{ft_st}</div>'
                         f"{st_svg}"
                         f'<div class="fig-src">{_ext_source_html(scale_trend_obj.get("source_label"), scale_trend_obj.get("evidence_id"))}</div></div>'
                     )
+            if st_fig_html and not pair_st_with_pat:
+                c0_parts.append(st_fig_html)
             if ch1_pat_global:
                 c0_parts.append(f"<p>{_esc(ch1_pat_global)}</p>")
-            gs_segs = [
-                s for s in (global_share_obj.get("segments") or [])
-                if isinstance(s, dict) and s.get("name") and isinstance(s.get("pct"), (int, float)) and float(s.get("pct")) > 0
-            ]
-            if len(gs_segs) >= 2:
+            if ch1_pat_china:
+                c0_parts.append(f"<p>{_esc(ch1_pat_china)}</p>")
+            pat_figs: list[str] = []
+            if st_fig_html and pair_st_with_pat:
+                pat_figs.append(st_fig_html)
+            if has_gs:
                 donut_svg = _svg_donut_chart(gs_segs)
                 if donut_svg:
                     _, ft_dn = figs.next(
                         str(global_share_obj.get("title") or f"全球{industry_name}区域市场格局"),
                         str(global_share_obj.get("source_label") or "公开权威资料"),
                     )
-                    c0_parts.append(
+                    pat_figs.append(
                         f'<div class="fig"><div class="fig-title">{ft_dn}</div>'
                         f"{donut_svg}"
                         f'<div class="fig-src">{_ext_source_html(global_share_obj.get("source_label"), global_share_obj.get("evidence_id"))}</div></div>'
                     )
-            if ch1_pat_china:
-                c0_parts.append(f"<p>{_esc(ch1_pat_china)}</p>")
-            cp_items = [
-                it for it in (china_pat_obj.get("items") or [])
-                if isinstance(it, dict) and it.get("name") and isinstance(it.get("value"), (int, float)) and float(it.get("value")) > 0
-            ]
-            if len(cp_items) >= 2:
+            if has_cp:
                 hbar_svg = _svg_hbar_chart(cp_items, unit=str(china_pat_obj.get("unit") or "%"))
                 if hbar_svg:
                     _, ft_hb = figs.next(
                         str(china_pat_obj.get("title") or f"中国{industry_name}市场竞争格局"),
                         str(china_pat_obj.get("source_label") or "公开权威资料"),
                     )
-                    c0_parts.append(
+                    pat_figs.append(
                         f'<div class="fig"><div class="fig-title">{ft_hb}</div>'
                         f"{hbar_svg}"
                         f'<div class="fig-src">{_ext_source_html(china_pat_obj.get("source_label"), china_pat_obj.get("evidence_id"))}</div></div>'
                     )
+            if len(pat_figs) == 2:
+                c0_parts.append(f'<div class="figgrid">{"".join(pat_figs)}</div>')
+            elif pat_figs:
+                c0_parts.extend(pat_figs)
             if ch1_forecast:
                 c0_parts.append(f"<p>{_esc(ch1_forecast)}</p>")
 
@@ -1397,10 +1444,10 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
         _, ft4 = figs.next(f"{region_name}{industry_name}上市企业偿债能力走势")
         c3_parts.append(
             '<div class="figgrid">'
-            f'<div class="fig"><div class="fig-title">{ft1}</div>{_svg_bar_chart(rev_pts, unit="亿元")}<div class="fig-src">资料来源：中经社行业洞察</div></div>'
-            f'<div class="fig"><div class="fig-title">{ft2}</div>{_svg_line_chart(labels, [("毛利率", gm_vals, "#1f3a5f"), ("净利率", nm_vals, "#2e7d6b")], unit="%")}<div class="fig-src">资料来源：中经社行业洞察</div></div>'
-            f'<div class="fig"><div class="fig-title">{ft3}</div>{_svg_line_chart(labels, [("总资产周转率", to_vals, "#1f3a5f")], unit="次")}<div class="fig-src">资料来源：中经社行业洞察</div></div>'
-            f'<div class="fig"><div class="fig-title">{ft4}</div>{_svg_line_chart(labels, [("资产负债率", dr_vals, "#b4553f")], unit="%")}<div class="fig-src">资料来源：中经社行业洞察</div></div>'
+            f'<div class="fig"><div class="fig-title">{ft1}</div>{_svg_bar_chart(rev_pts, unit="亿元", color="#016ade")}<div class="fig-src">资料来源：中经社行业洞察</div></div>'
+            f'<div class="fig"><div class="fig-title">{ft2}</div>{_svg_line_chart(labels, [("毛利率", gm_vals, "#016ade"), ("净利率", nm_vals, "#489fff")], unit="%")}<div class="fig-src">资料来源：中经社行业洞察</div></div>'
+            f'<div class="fig"><div class="fig-title">{ft3}</div>{_svg_line_chart(labels, [("总资产周转率", to_vals, "#016ade")], unit="次")}<div class="fig-src">资料来源：中经社行业洞察</div></div>'
+            f'<div class="fig"><div class="fig-title">{ft4}</div>{_svg_line_chart(labels, [("资产负债率", dr_vals, "#d96b52")], unit="%")}<div class="fig-src">资料来源：中经社行业洞察</div></div>'
             "</div>"
         )
 
@@ -1773,10 +1820,15 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
             )
         c5_parts.append("</section>")
 
+    footer_bg_img = f'<img class="footer-bg" src="{footer_bg_uri}" alt="">' if footer_bg_uri else ""
     footer_html = (
-        '<footer style="padding:24px 64px 12px;border-top:1px solid var(--line);font-size:11.5px;color:var(--ink3);display:flex;justify-content:space-between;">'
-        f"<span>新华社中国经济信息社 · {_esc(report_title)}</span>"
-        f"<span>数据截至 {_esc(as_of_cn)}</span>"
+        '<footer class="report-footer">'
+        f"{footer_bg_img}"
+        '<div class="footer-fade"></div>'
+        '<div class="footer-bar">'
+        f"{brand_logo_html}"
+        f'<div class="cover-date">{_esc(ym_str)}</div>'
+        "</div>"
         "</footer>"
     )
 
@@ -1785,7 +1837,7 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
         '<html lang="zh-CN">\n<head>\n<meta charset="UTF-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f"<title>{_esc(report_title)}（{_esc(ym_str)}）</title>\n"
-        f"<style>\n{css}{v9_extra_css}\n</style>\n</head>\n<body>\n<div class=\"page\">\n"
+        f"<style>\n{css}\n</style>\n</head>\n<body>\n<div class=\"page\">\n"
         f"{cover_html}\n{toc_page}\n{sticky_nav}\n"
         f'{"".join(c0_parts)}\n{"".join(c2_parts)}\n{"".join(c1_parts)}\n'
         f'{"".join(c3_parts)}\n{"".join(c4_parts)}\n{"".join(c5_parts)}\n{footer_html}\n'

@@ -1,14 +1,17 @@
-"""交付前校验：监测自检 + 内容结构 + 合规词 + 数字回溯。
+"""交付前校验：监测自检 + 内容结构 + 合规词 + 内部标识 + 数字回溯。
 
 阻断项（任一命中即不通过）：
 - 监测 `region_checks` 的 error 级异常，或与采集期缺项清单不一致；
 - content.json 结构不符合 CeCeMate 内容规范（图/表编号、必填字段、图形安全）；
 - 章节缺失、顺序错误、被删除小节仍出现、章节缺少来源；
 - 正文（段落/提示/清单/图表标题与来源）命中禁用词；
+- 制品可见文本（含数据说明）出现技能名、工具英文名或服务代号；
 - 正文或表格中的数字无法回溯到采集材料或派生值。
 
 数据说明（`data_note`）与平台等级定义表（`_compliance_exempt`）不参与禁用词与
-数字回溯扫描，用于如实披露数据限制。
+数字回溯扫描，用于如实披露数据限制。增强分析块（`_enhanced_analysis`）按补充
+分析建议需要使用「短板 / 建议」等分析性表述，只豁免禁用词扫描，数字回溯与来源
+校验照常生效。
 """
 
 from __future__ import annotations
@@ -20,17 +23,25 @@ from typing import Any, Iterable, Sequence
 
 from insight_collect import write_json
 from insight_materials import Materials, load_materials, opinions, policies
-from insight_paths import SkillDependencyError, load_validate_data, require_monitor
+from insight_paths import SkillDependencyError, load_framework_focus, load_validate_data, require_monitor
 from insight_text import (
     PLATFORM_MODEL_CONSTANTS,
     STRUCTURAL_CONSTANTS,
     find_forbidden,
+    find_internal_names,
     to_float,
 )
 
 CONTENT_FILE = "content.json"
 CONTENT_PLAN_FILE = "content_plan.json"
 VALIDATION_FILE = "validation_report.json"
+
+# 增强分析块的私有标记：只豁免禁用词扫描，不豁免数字回溯与来源校验。
+ENHANCED_FLAG = "_enhanced_analysis"
+# 报告结构常量：执行摘要与结论、附录三个固定一级标题。
+SUMMARY_CHAPTER = "执行摘要"
+CONCLUSION_CHAPTER = "结论与建议"
+APPENDIX_CHAPTER = "附录：方法论与数据口径"
 
 ALLOWED_BLOCK_TYPES = {
     "heading",
@@ -46,6 +57,9 @@ ALLOWED_BLOCK_TYPES = {
 PLACEHOLDER_TOKENS = ("{{", "}}", "（60-100字", "（80-120字", "待补充", "TODO", "占位符")
 INDEX_COLUMN_LABELS = {"序号"}
 TOKEN_PATTERN = re.compile(r"\d[\d,]*(?:\.\d+)?%?")
+# 负号在正文里不进入无符号扫描，单独按带符号数字回溯，避免把 -13.31% 误当成 13.31%。
+SIGNED_TOKEN_PATTERN = re.compile(r"(?<![\d.,])[-−]\d[\d,]*(?:\.\d+)?%?")
+NEGATIVE_SIGNS = "-−"
 ISO_DATE_PATTERN = re.compile(r"\d{4}-\d{1,2}(?:-\d{1,2})?")
 CN_DATE_PATTERN = re.compile(r"\d{4}\s*年\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*日)?")
 SVG_FORBIDDEN = (
@@ -70,10 +84,10 @@ SECTION_HEADINGS = {
 
 
 def _validator_constants() -> tuple[set[float], set[float]]:
-    """复用 industry-insight-report 的豁免常量；兄弟脚本缺失时使用等价内置值。"""
+    """复用内部移植副本的豁免常量；副本缺失时使用等价内置值。"""
     try:
         module = load_validate_data()
-    except SkillDependencyError:  # pragma: no cover - 兄弟技能缺失时降级
+    except SkillDependencyError:  # pragma: no cover - 移植副本缺失时降级
         return set(range(1900, 2101)), {0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 100.0, 1000.0, 10000.0}
     years = {float(value) for value in getattr(module, "EXEMPT_YEARS", set())}
     consts = {float(value) for value in getattr(module, "EXEMPT_CONSTS", set())}
@@ -293,8 +307,13 @@ def check_schema(content: dict[str, Any], content_dir: Path) -> list[dict[str, A
 
 
 def expected_chapters(materials: Materials) -> list[str]:
-    """按缺项清单推导应当出现的章顺序。"""
-    chapters = ["区域产业概况"]
+    """按缺项清单推导应当出现的章顺序。
+
+    固定结构：执行摘要（摘要区，不占章节编号）→ 五个监测章节（缺项时删除）→
+    结论与建议 → 方法论与数据口径附录。
+    """
+    chapters = [SUMMARY_CHAPTER]
+    chapters.append("区域产业概况")
     national, local = policies(materials)
     if materials.available("ch4_policy") and (national or local):
         chapters.append("产业政策")
@@ -303,7 +322,17 @@ def expected_chapters(materials: Materials) -> list[str]:
         chapters.append("区域对标分析")
     if materials.available("ch5_company_news") and opinions(materials):
         chapters.append("重点企业动向")
+    chapters.append(CONCLUSION_CHAPTER)
+    chapters.append(APPENDIX_CHAPTER)
     return chapters
+
+
+def has_summary(materials: Materials) -> bool:
+    """执行摘要是否应当出现：与 `insight_enhanced` 的生成条件保持一致。"""
+    from insight_materials import composite_dimension
+
+    composite = composite_dimension(materials)
+    return to_float(composite.get("评分", materials.coords.get("score"))) is not None
 
 
 def check_structure(content: dict[str, Any], materials: Materials) -> list[dict[str, Any]]:
@@ -334,6 +363,8 @@ def check_structure(content: dict[str, Any], materials: Materials) -> list[dict[
                     }
                 )
     expected = expected_chapters(materials)
+    if not has_summary(materials):
+        expected = [chapter for chapter in expected if chapter != SUMMARY_CHAPTER]
     if headings != expected:
         failures.append(
             {
@@ -365,11 +396,19 @@ def check_structure(content: dict[str, Any], materials: Materials) -> list[dict[
 
 # ------------------------------------------------------------------ 合规词
 def _narrative_texts(blocks: Sequence[dict[str, Any]]) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
-    """返回 (阻断扫描文本, 提示扫描文本)。"""
+    """返回 (阻断扫描文本, 提示扫描文本)。
+
+    `data_note`、`_compliance_exempt`（平台等级定义表）与 `_enhanced_analysis`
+    （补充分析建议要求的分析性表述）都不参与禁用词扫描。
+    """
     blocking: list[tuple[str, str]] = []
     warning: list[tuple[str, str]] = []
     for index, block in enumerate(blocks):
-        if block.get("_compliance_exempt") or block.get("type") == "data_note":
+        if (
+            block.get("_compliance_exempt")
+            or block.get(ENHANCED_FLAG)
+            or block.get("type") == "data_note"
+        ):
             continue
         kind = block.get("type")
         where = f"blocks[{index}]({kind})"
@@ -407,6 +446,58 @@ def check_compliance(content: dict[str, Any]) -> tuple[list[dict[str, Any]], lis
     return failures, warnings
 
 
+# ------------------------------------------------------------------ 内部标识
+def _visible_texts(blocks: Sequence[dict[str, Any]]) -> Iterable[tuple[str, str]]:
+    """全部会出现在制品里的文本，含数据说明与增强分析块。"""
+    for index, block in enumerate(blocks):
+        kind = block.get("type")
+        where = f"blocks[{index}]({kind})"
+        if kind in ("paragraph", "callout", "heading"):
+            yield where, str(block.get("text") or "")
+        elif kind == "list":
+            for item in block.get("items") or []:
+                yield where, str(item)
+        elif kind in ("table", "figure"):
+            yield where, str(block.get("caption") or "")
+            yield where, str(block.get("source") or "")
+            for row in block.get("rows") or []:
+                for cell in row:
+                    yield where, str(cell)
+        elif kind == "data_note":
+            for key, value in block.items():
+                if key == "type":
+                    continue
+                for text in _iter_strings(value):
+                    yield where, text
+
+
+def check_internal_names(content: dict[str, Any]) -> list[dict[str, Any]]:
+    """报告正文、表格、图注与数据说明都不得出现技能名与工具英文名。"""
+    failures: list[dict[str, Any]] = []
+    meta = content.get("meta") or {}
+    for key in ("title", "subtitle", "header_title", "scope", "author"):
+        value = meta.get(key)
+        if isinstance(value, str):
+            for token in find_internal_names(value):
+                failures.append(
+                    {
+                        "level": "compliance",
+                        "rule": "internal_name_leak",
+                        "detail": f"meta.{key} 出现内部名称「{token}」",
+                    }
+                )
+    for where, text in _visible_texts(content.get("blocks") or []):
+        for token in find_internal_names(text):
+            failures.append(
+                {
+                    "level": "compliance",
+                    "rule": "internal_name_leak",
+                    "detail": f"{where} 出现内部名称「{token}」",
+                }
+            )
+    return failures
+
+
 # ------------------------------------------------------------------ 数字回溯
 def _scalar_numbers(value: Any) -> set[float]:
     """标量或字符串里的数字（含四舍五入变体，覆盖展示格式差异）。"""
@@ -421,6 +512,10 @@ def _scalar_numbers(value: Any) -> set[float]:
             number = to_float(token.rstrip("%").replace(",", ""))
             if number is not None:
                 _add_variants(number, out)
+        for token in SIGNED_TOKEN_PATTERN.findall(value):
+            number = to_float(token.lstrip(NEGATIVE_SIGNS).rstrip("%").replace(",", ""))
+            if number is not None:
+                _add_variants(-number, out)
     return out
 
 
@@ -479,6 +574,18 @@ def build_allowed_numbers(materials: Materials, derived_values: Sequence[float] 
         _collect_numbers(chapter, allowed)
     _collect_numbers(materials.tree, allowed)
     _collect_numbers(materials.policy_details, allowed)
+    # 口径字段（产业编码、地区编码、截至日）与可选补充数据同样是合法数字来源。
+    _collect_numbers(materials.scope, allowed)
+    _collect_numbers(materials.optional, allowed)
+    # 附录引用的重点分析方向框架来自内部移植的参考数据，表格来源已注明。
+    try:
+        framework = load_framework_focus(
+            materials.scope.get("industry_code") or "", materials.industry_name
+        )
+    except SkillDependencyError:  # pragma: no cover - 框架不可读时按缺失处理
+        framework = {}
+    if framework:
+        _collect_numbers(framework, allowed)
     for value in derived_values or []:
         number = to_float(value)
         if number is not None:
@@ -493,6 +600,7 @@ CAPTION_NUMBER_PATTERN = re.compile(r"^[图表]\s*\d+\s*")
 
 
 def _scan_texts(blocks: Sequence[dict[str, Any]]) -> list[tuple[str, str]]:
+    """数字回溯扫描文本：增强分析块照常扫描，只有等级定义表与数据说明豁免。"""
     texts: list[tuple[str, str]] = []
     for index, block in enumerate(blocks):
         if block.get("_compliance_exempt") or block.get("type") == "data_note":
@@ -537,13 +645,24 @@ def check_numbers(
     for where, text in _scan_texts(content.get("blocks") or []):
         cleaned = ISO_DATE_PATTERN.sub(" ", text)
         cleaned = CN_DATE_PATTERN.sub(" ", cleaned)
-        for token in TOKEN_PATTERN.findall(cleaned):
+        tokens: list[tuple[str, bool]] = []
+        for match in TOKEN_PATTERN.finditer(cleaned):
+            start = match.start()
+            signed = start > 0 and cleaned[start - 1] in NEGATIVE_SIGNS
+            if signed:
+                continue  # 带符号数字由下一轮扫描处理
+            tokens.append((match.group(0), False))
+        for match in SIGNED_TOKEN_PATTERN.finditer(cleaned):
+            tokens.append((match.group(0), True))
+        for token, signed in tokens:
             percent = token.endswith("%")
-            raw = token.rstrip("%").replace(",", "")
+            raw = token.lstrip(NEGATIVE_SIGNS).rstrip("%").replace(",", "")
             try:
                 value = round(float(raw), 2)
             except ValueError:  # pragma: no cover - 正则保证可解析
                 continue
+            if signed:
+                value = -value
             if not percent and (value in exempt or value in years):
                 continue
             if not percent and max_seq and 1 <= value <= max_seq:
@@ -590,12 +709,18 @@ def validate(
     schema_failures = check_schema(content, content_dir)
     structure_failures = check_structure(content, data)
     compliance_failures, compliance_warnings = check_compliance(content)
+    internal_name_failures = check_internal_names(content)
     allowed = build_allowed_numbers(data, derived)
     # 序号列已按列名排除扫描，因此不再额外豁免小整数，保持回溯严格。
     number_failures = check_numbers(content, allowed, max_seq=0)
 
     failures = (
-        region["failures"] + schema_failures + structure_failures + compliance_failures + number_failures
+        region["failures"]
+        + schema_failures
+        + structure_failures
+        + compliance_failures
+        + internal_name_failures
+        + number_failures
     )
     warnings = compliance_warnings
     blocks = content.get("blocks") or []
@@ -608,6 +733,7 @@ def validate(
             "schema": len(schema_failures),
             "structure": len(structure_failures),
             "compliance": len(compliance_failures),
+            "internal_names": len(internal_name_failures),
             "number_trace": len(number_failures),
         },
         "content": {

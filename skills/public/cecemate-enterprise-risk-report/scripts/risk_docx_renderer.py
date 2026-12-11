@@ -8,6 +8,7 @@ and matching fixed back cover without depending on cecemate-format.
 from __future__ import annotations
 
 from datetime import date
+from io import BytesIO
 from pathlib import Path
 import random
 import re
@@ -28,9 +29,9 @@ FONT_NAME = "Microsoft YaHei"
 CN_NUMS = ("一", "二", "三", "四", "五", "六", "七", "八", "九", "十")
 
 # Figma design tokens extracted from skill 示例 (6652:75287 / 6690:79539 / 6721:82664 / 6721:83157 / 6721:83837)
-C_COVER_TITLE = RGBColor(0x0D, 0x3B, 0x7A)
-C_COVER_SUB = RGBColor(0x26, 0x2B, 0x35)
-C_PILL_TEXT = RGBColor(0x1B, 0x66, 0xC9)
+C_COVER_TITLE = RGBColor(0x07, 0x37, 0x83)
+C_COVER_SUB = RGBColor(0x28, 0x2B, 0x2E)
+C_PILL_TEXT = RGBColor(0x15, 0x67, 0xDF)
 C_HEADING = RGBColor(0x1F, 0x23, 0x29)
 C_HEADING3 = RGBColor(0x0D, 0x3B, 0x7A)
 C_BODY = RGBColor(0x33, 0x3A, 0x45)
@@ -41,7 +42,7 @@ C_TOC_L2 = RGBColor(0x4E, 0x59, 0x69)
 C_SOURCE_LABEL = RGBColor(0x1B, 0x66, 0xC9)
 
 HEX_PILL_BG = "EEF5FF"
-HEX_PILL_BORDER = "7AA9E6"
+HEX_PILL_BORDER = "94C7FF"
 HEX_HEADER_BORDER = "E0E6EB"
 HEX_TBL_HEADER = "F2F5FA"
 HEX_TBL_ZEBRA = "F9FBFD"
@@ -544,13 +545,140 @@ def _format_numbered_headings(blocks: list[dict[str, Any]]) -> list[dict[str, An
 
 
 def _cover_title_size_pt(title: str) -> float:
-    """Adapt cover title font size to avoid awkward 3-line mid-word wraps."""
+    """Adapt cover title font size so 16-32 char titles wrap cleanly in 2 lines without wave overlap."""
     length = len((title or "").strip())
     if length <= 18:
-        return 27.0
-    if length <= 25:
-        return 24.0
-    return 21.5
+        return 36.0
+    if length <= 24:
+        return 30.0
+    if length <= 30:
+        return 25.0
+    return 22.0
+
+
+def _find_cjk_bold_font_path() -> Path | None:
+    """Locate a system CJK font across Windows, macOS, and Linux Docker containers."""
+    candidates = (
+        # Windows
+        Path("C:/Windows/Fonts/msyhbd.ttc"),
+        Path("C:/Windows/Fonts/msyh.ttc"),
+        Path("C:/Windows/Fonts/simhei.ttf"),
+        # Linux (Debian/Ubuntu/Alpine containers used by DeerFlow + LibreOffice)
+        Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"),
+        Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Medium.ttc"),
+        Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
+        Path("/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc"),
+        Path("/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc"),
+        Path("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"),
+        Path("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"),
+        Path("/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf"),
+        # macOS
+        Path("/System/Library/Fonts/PingFang.ttc"),
+        Path("/System/Library/Fonts/STHeiti Medium.ttc"),
+    )
+    for path in candidates:
+        if path.is_file():
+            return path
+    return None
+
+
+def _render_cover_date_pill_png(text: str) -> tuple[BytesIO, float, float] | None:
+    """Render a 4x supersampled transparent PNG date badge measured from actual glyph bbox.
+
+    Guarantees zero text clipping or border overflow across Word, WPS, LibreOffice, and docx-preview.
+    """
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+    except ImportError:
+        return None
+    font_path = _find_cjk_bold_font_path()
+    if font_path is None:
+        return None
+
+    scale = 4  # 4x supersampling (~384 DPI) for razor-sharp edges
+    dpi = 96.0 * scale
+    font_px = int(round(14.5 * dpi / 72.0))
+    try:
+        font = ImageFont.truetype(str(font_path), font_px)
+    except OSError:
+        return None
+
+    # Measure exact rendered glyph box so text can never clip or touch border
+    probe = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+    x0, y0, x1, y1 = probe.textbbox((0, 0), text, font=font)
+    text_w = x1 - x0
+    text_h = y1 - y0
+
+    pad_x = int(round(0.42 * dpi / 2.54))  # ~0.42cm left/right padding
+    pad_y = int(round(0.24 * dpi / 2.54))  # ~0.24cm top/bottom padding
+    border_px = max(2, int(round(1.35 * dpi / 72.0)))
+    # Add 2px outer safety margin so antialiased stroke never clips at PNG edge
+    margin = border_px + 2
+    box_w = text_w + 2 * pad_x
+    box_h = text_h + 2 * pad_y
+    img_w = box_w + 2 * margin
+    img_h = box_h + 2 * margin
+
+    img = Image.new("RGBA", (img_w, img_h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+
+    # Figma asymmetric rounded rectangle: top-left & bottom-right rounded, top-right & bottom-left square
+    radius = int(round(box_h * 0.42))
+    draw.rounded_rectangle(
+        (margin, margin, margin + box_w - 1, margin + box_h - 1),
+        radius=radius,
+        outline=(0x94, 0xC7, 0xFF, 0xFF),
+        width=border_px,
+        corners=(True, False, True, False),
+    )
+
+    tx = margin + (box_w - text_w) / 2.0 - x0
+    ty = margin + (box_h - text_h) / 2.0 - y0
+    draw.text((tx, ty), text, font=font, fill=(0x15, 0x67, 0xDF, 0xFF))
+
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    buf.seek(0)
+    width_cm = img_w * 2.54 / dpi
+    height_cm = img_h * 2.54 / dpi
+    return buf, width_cm, height_cm
+
+
+def _add_cover_date_pill(doc: Document, month_label: str) -> None:
+    """Insert the Figma-style cover date badge (PIL bbox-measured PNG, with generous table fallback)."""
+    text = (month_label or "").strip() or f"{date.today().year}年{date.today().month}月"
+    rendered = _render_cover_date_pill_png(text)
+    if rendered is not None:
+        buf, w_cm, h_cm = rendered
+        pill_p = doc.add_paragraph()
+        pill_p.paragraph_format.space_before = Pt(0)
+        pill_p.paragraph_format.space_after = Pt(14)
+        pill_p.add_run().add_picture(buf, width=Cm(w_cm), height=Cm(h_cm))
+        return
+
+    # Fallback when Pillow or system CJK font is unavailable: generous fixed-width transparent table
+    weighted_len = sum(1.0 if ord(ch) > 127 else 0.62 for ch in text)
+    pill_w_cm = max(4.2, min(6.6, weighted_len * 0.56 + 1.5))
+    pill_tbl = doc.add_table(rows=1, cols=1)
+    pill_tbl.alignment = WD_TABLE_ALIGNMENT.LEFT
+    _set_table_fixed_width(pill_tbl, pill_w_cm)
+    _set_table_borders(
+        pill_tbl,
+        top=("single", "8", HEX_PILL_BORDER),
+        bottom=("single", "8", HEX_PILL_BORDER),
+        left=("single", "8", HEX_PILL_BORDER),
+        right=("single", "8", HEX_PILL_BORDER),
+    )
+    pcell = pill_tbl.cell(0, 0)
+    pcell.width = Cm(pill_w_cm)
+    pcell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+    _set_cell_margins(pcell, top=55, bottom=55, left=140, right=140)
+    pp = pcell.paragraphs[0]
+    pp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    pp.paragraph_format.space_before = Pt(0)
+    pp.paragraph_format.space_after = Pt(0)
+    pr = pp.add_run(text)
+    _set_run_font(pr, size_pt=14.0, bold=True, color=C_PILL_TEXT)
 
 
 def _render_cover_section(
@@ -563,7 +691,8 @@ def _render_cover_section(
     subtitle: str,
 ) -> None:
     sec = doc.sections[0]
-    _configure_section_a4(sec, top_cm=4.4, bottom_cm=2.0, left_cm=1.6, right_cm=3.8)
+    right_cm = 4.8 if len((title or "").strip()) <= 20 else 2.6
+    _configure_section_a4(sec, top_cm=4.4, bottom_cm=2.0, left_cm=1.52, right_cm=right_cm)
     _clear_header_footer(sec)
 
     # Full-bleed cover background (bottom-right dual logo already composited at exact Figma coordinates)
@@ -574,35 +703,14 @@ def _render_cover_section(
     if cover_bg.is_file():
         _add_behind_page_image(bg_p, cover_bg, width_cm=A4_WIDTH_CM, height_cm=A4_HEIGHT_CM)
 
-    # Date pill (2026年10月)
-    pill_tbl = doc.add_table(rows=1, cols=1)
-    pill_tbl.alignment = WD_TABLE_ALIGNMENT.LEFT
-    pill_w_cm = max(3.6, min(6.2, len(month_label) * 0.42 + 1.1))
-    _set_table_fixed_width(pill_tbl, pill_w_cm)
-    _set_table_borders(
-        pill_tbl,
-        top=("single", "6", HEX_PILL_BORDER),
-        bottom=("single", "6", HEX_PILL_BORDER),
-        left=("single", "6", HEX_PILL_BORDER),
-        right=("single", "6", HEX_PILL_BORDER),
-    )
-    pcell = pill_tbl.cell(0, 0)
-    pcell.width = Cm(pill_w_cm)
-    pcell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
-    _set_cell_shading(pcell, HEX_PILL_BG)
-    _set_cell_margins(pcell, top=55, bottom=55, left=130, right=130)
-    pp = pcell.paragraphs[0]
-    pp.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    pp.paragraph_format.space_before = Pt(0)
-    pp.paragraph_format.space_after = Pt(0)
-    pr = pp.add_run(month_label)
-    _set_run_font(pr, size_pt=13.5, bold=True, color=C_PILL_TEXT)
+    # Date badge matching Figma 6721:84907 (bbox-measured transparent PNG for 4-viewer parity & zero clipping)
+    _add_cover_date_pill(doc, month_label)
 
-    # Main report title (adaptive size for long titles)
+    # Main report title (adaptive size for short & long titles)
     tp = doc.add_paragraph()
-    tp.paragraph_format.space_before = Pt(16)
-    tp.paragraph_format.space_after = Pt(14)
-    tp.paragraph_format.line_spacing = 1.25
+    tp.paragraph_format.space_before = Pt(2)
+    tp.paragraph_format.space_after = Pt(18)
+    tp.paragraph_format.line_spacing = 1.12
     tr = tp.add_run(title)
     _set_run_font(tr, size_pt=_cover_title_size_pt(title), bold=True, color=C_COVER_TITLE)
 
@@ -611,7 +719,7 @@ def _render_cover_section(
     sp.paragraph_format.space_before = Pt(0)
     sp.paragraph_format.space_after = Pt(0)
     sr = sp.add_run(subtitle)
-    _set_run_font(sr, size_pt=16.0, bold=False, color=C_COVER_SUB)
+    _set_run_font(sr, size_pt=18.5, bold=False, color=C_COVER_SUB)
 
 
 def _render_summary_section(doc: Document, *, shared_dir: Path, summary_paragraphs: list[str]) -> None:
@@ -793,8 +901,8 @@ def _render_back_cover_section(doc: Document, *, theme_dir: Path) -> None:
     p.paragraph_format.line_spacing = 1.0
     back_bg = theme_dir / "back_cover.png"
     if back_bg.is_file():
-        # Inline full-page picture (29.65cm height leaves 0.05cm guard against trailing blank page)
-        p.add_run().add_picture(str(back_bg), width=Cm(A4_WIDTH_CM), height=Cm(29.65))
+        # Page-anchored full-bleed back cover (zero white margin, no trailing blank page)
+        _add_behind_page_image(p, back_bg, width_cm=A4_WIDTH_CM, height_cm=A4_HEIGHT_CM)
 
 
 def render_risk_docx(

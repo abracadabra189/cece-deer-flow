@@ -73,6 +73,29 @@ describe("loadArtifactContent", () => {
     expect(result.sha256).toBeUndefined();
   });
 
+  it.each(["report.html", "report.HTM"])(
+    "loads a complete HTML preview above 1 MiB for %s",
+    async (filename) => {
+      const htmlBytes = 1_200_000;
+      const fetchMock = rs.fn(async (_url: string, init?: RequestInit) => {
+        expect(new Headers(init?.headers).get("Range")).toBe("bytes=0-2097151");
+        return new Response(new Uint8Array(htmlBytes), {
+          status: 206,
+          headers: { "Content-Range": `bytes 0-${htmlBytes - 1}/${htmlBytes}` },
+        });
+      });
+      rs.stubGlobal("fetch", fetchMock);
+
+      const loaded = await loadArtifactContent({
+        filepath: `/mnt/user-data/outputs/${filename}`,
+        threadId: "thread-1",
+      });
+
+      expect(loaded.previewBytes).toBe(htmlBytes);
+      expect(loaded.truncated).toBe(false);
+    },
+  );
+
   it("loads and revisions the full file only when explicitly requested", async () => {
     const fetchMock = rs.fn(async (_url: string, init?: RequestInit) => {
       expect(new Headers(init?.headers).has("Range")).toBe(false);
