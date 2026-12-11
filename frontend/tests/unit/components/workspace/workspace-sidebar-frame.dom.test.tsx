@@ -80,12 +80,35 @@ function Harness({
 
 afterEach(() => {
   cleanup();
+  window.localStorage.removeItem("cecemate_sidebar_width");
   mobile.value = true;
   navigation.pathname = "/workspace/chats/new";
   document.cookie = "sidebar_state=; path=/; max-age=0";
 });
 
 describe("workspace mobile sidebar", () => {
+  it("resizes the expanded desktop sidebar within its width limits", () => {
+    mobile.value = false;
+    render(<Harness defaultOpen />);
+
+    const handle = screen.getByRole("separator", {
+      name: "调整侧边栏宽度",
+    });
+    const wrapper = handle.closest('[data-slot="sidebar-wrapper"]');
+    expect(handle.getAttribute("aria-valuenow")).toBe("230");
+
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    expect(handle.getAttribute("aria-valuenow")).toBe("240");
+    expect(
+      (wrapper as HTMLElement).style.getPropertyValue("--sidebar-width"),
+    ).toBe("240px");
+
+    fireEvent.keyDown(handle, { key: "End" });
+    expect(handle.getAttribute("aria-valuenow")).toBe("480");
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    expect(handle.getAttribute("aria-valuenow")).toBe("480");
+  });
+
   it("shows the drawer state in the sidebar header icon", async () => {
     render(
       <SidebarProvider defaultOpen={false}>

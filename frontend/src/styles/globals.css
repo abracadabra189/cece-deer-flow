@@ -630,8 +630,8 @@ body:has(.cecemate-theme) {
 }
 
 /* Desktop measurements use the 1920 × 1026 new-task design. */
-.cecemate-theme:has(.cece-home-sidebar) {
-  --sidebar-width: 220px !important;
+[data-slot="sidebar-wrapper"].cecemate-theme:has(.cece-home-sidebar) {
+  --sidebar-width: 230px;
   --sidebar-width-icon: 52px !important;
   background: #f7f7f9;
 }
@@ -762,11 +762,12 @@ body:has(.cecemate-theme) {
 }
 .home-nav-footer-actions {
   display: flex;
-  width: 180px;
+  width: calc(100% - 16px);
   flex: none;
   flex-direction: column;
-  align-self: center;
+  align-self: stretch;
   gap: 12px;
+  margin-inline: 8px;
   margin-top: auto;
 }
 .home-nav-footer-action {
@@ -863,7 +864,55 @@ body:has(.cecemate-theme) {
   transform: translateX(-50%) rotate(45deg);
 }
 .home-nav [data-sidebar="content"] {
+  width: calc(100% + 12px);
   margin-top: 16px;
+  margin-right: -12px;
+  padding-right: 12px;
+}
+.workspace-sidebar-resize-handle {
+  position: absolute;
+  top: 0;
+  right: -12px;
+  z-index: 20;
+  width: 12px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+.workspace-sidebar-resize-handle::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  content: "";
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(132, 211, 255, 0.72) 18%,
+    #4fa8ff 50%,
+    rgba(89, 224, 214, 0.78) 82%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+.workspace-sidebar-resize-handle:hover::after,
+.workspace-sidebar-resize-handle:focus-visible::after,
+.workspace-sidebar-resize-handle[data-resizing="true"]::after {
+  opacity: 1;
+}
+[data-slot="sidebar-wrapper"][data-sidebar-resizing="true"]
+  [data-slot="sidebar-gap"],
+[data-slot="sidebar-wrapper"][data-sidebar-resizing="true"]
+  [data-slot="sidebar-container"] {
+  transition: none;
+}
+html.cecemate-sidebar-resizing,
+html.cecemate-sidebar-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 .home-history-header {
   display: flex;
