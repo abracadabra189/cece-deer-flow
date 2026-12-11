@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -42,14 +43,25 @@ OPTIONAL_FILE = "optional_data.json"
 RECEIPT_FILE = "collection_receipt.json"
 DISPATCH_LOG_FILE = "dispatch_log.json"
 
-# 可选补充的取数规模：专利名称样本每年 100 件（上游上限），龙头企业 5 家，
-# 区县—节点矩阵取企业数前 5 的下辖区县。
+def _env_int(name: str, default: int, *, minimum: int = 1, maximum: int = 50) -> int:
+    """取数规模开关：环境变量优先，非法值回退到默认值。"""
+    raw = str(os.environ.get(name) or "").strip()
+    if raw.isdigit():
+        return max(minimum, min(int(raw), maximum))
+    return default
+
+
+# 可选补充的取数规模（均可用环境变量调整，默认值保持质量优先）：
+# 专利名称样本每年 100 件（上游上限）、取 3 个年份；龙头企业 5 家，其中前 3 家取全量
+# 六类明细、其余只取工商与评分；区县—节点矩阵取企业数前 5 的下辖区县；同体量候选 10 个。
 PATENT_SAMPLE_PAGE_SIZE = 100
-PATENT_SAMPLE_YEAR_STEP = 2
-PATENT_SAMPLE_YEARS = 3
-TOP_COMPANY_LIMIT = 5
-NODE_REGION_DISTRICT_LIMIT = 5
-RESEARCH_REPORT_LIMIT = 5
+PATENT_SAMPLE_YEAR_STEP = _env_int("INSIGHT_PATENT_SAMPLE_YEAR_STEP", 2)
+PATENT_SAMPLE_YEARS = _env_int("INSIGHT_PATENT_SAMPLE_YEARS", 3)
+TOP_COMPANY_LIMIT = _env_int("INSIGHT_TOP_COMPANY_LIMIT", 5)
+TOP_COMPANY_FULL_LIMIT = _env_int("INSIGHT_TOP_COMPANY_FULL_LIMIT", 3)
+NODE_REGION_DISTRICT_LIMIT = _env_int("INSIGHT_NODE_REGION_LIMIT", 5)
+RESEARCH_REPORT_LIMIT = _env_int("INSIGHT_RESEARCH_REPORT_LIMIT", 5)
+PEER_CANDIDATE_LIMIT = _env_int("INSIGHT_PEER_CANDIDATE_LIMIT", 10)
 PATENT_TREND_START_YEAR = 2016
 # 取数记录必须落在监测技能的模块表内（report_data.MODULES），否则重跑时
 # `rebuild` 会因未知模块失败；这里按语义映射到既有模块。
@@ -296,6 +308,10 @@ ENTERPRISE_FIELD_KEYS: dict[str, tuple[str, ...]] = {
     "ip": ("分类计数", "趋势"),
     "qualification": ("科技资质", "绿色资质", "管理体系认证", "荣誉奖项", "榜单排名", "标准制定"),
 }
+# 前 N 家之外的龙头企业只取工商与评分：报告只对前 3 家做逐企深化，其余明细用不到。
+LITE_ENTERPRISE_FIELDS: tuple[tuple[str, str, dict[str, Any]], ...] = tuple(
+    field for field in ENTERPRISE_FIELDS if field[0] in ("basic", "score")
+)
 # 各字段的空值判定：列表与字典字段把空容器也算作缺失。
 ENTERPRISE_EMPTY: dict[str, tuple[Any, ...]] = {
     "basic": (None, ""),
@@ -367,7 +383,7 @@ def _plan_optional_tasks(
         )
     )
 
-    for company in list(companies)[:TOP_COMPANY_LIMIT]:
+    for index, company in enumerate(list(companies)[:TOP_COMPANY_LIMIT]):
         if not isinstance(company, Mapping):
             continue
         name = str(company.get("name") or "").strip()
@@ -377,7 +393,8 @@ def _plan_optional_tasks(
         arguments: dict[str, Any] = {"company_name": name}
         if credit_code:
             arguments["credit_code"] = credit_code
-        for field_name, alias, extra in ENTERPRISE_FIELDS:
+        fields = ENTERPRISE_FIELDS if index < TOP_COMPANY_FULL_LIMIT else LITE_ENTERPRISE_FIELDS
+        for field_name, alias, extra in fields:
             tasks.append(
                 make_task(
                     "top_companies",
@@ -710,7 +727,9 @@ def _collect_peer_scale(
         )
     ]
 
-    candidates = candidate_rows(ranking_rows, local_code=local_code, local_score=local_score)
+    candidates = candidate_rows(
+        ranking_rows, local_code=local_code, local_score=local_score, limit=PEER_CANDIDATE_LIMIT
+    )
     if not candidates:
         issues.append({"module": "同体量对标", "reason": "同能级榜单无可用候选地区"})
         return {"candidates": [], "selected": [], "local_total": baseline}

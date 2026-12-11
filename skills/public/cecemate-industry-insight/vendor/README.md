@@ -26,6 +26,11 @@
 说明：`check_web_required.py` 的 `--weekly-header` 模式仍指向周报技能的页头资产，
 本技能的流程不调用该模式，运行时不受影响。
 
+与原技能的差异（仅此一处）：`scripts/render.py` 改为**并行渲染 + 暂存合并**——
+每种格式先渲染到 `OUT/.render/<格式>/`，全部成功后再合并回 `OUT`（制品直接落位，
+`assets/` 与 `figures/` 只补缺失），避免各格式并发写同名派生文件互相读到半截内容。
+实测四格式串行约 40 秒，并行约 25 秒。
+
 ## industry-insight-report（图表、MCP 客户端、口径与词典）
 
 来源：`skills/public/industry-insight-report/`

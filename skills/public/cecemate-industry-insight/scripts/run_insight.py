@@ -73,6 +73,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--title", default="", help="自定义报告标题")
     parser.add_argument("--renderer", type=Path, default=None, help="渲染器路径，默认内部 vendor/cecemate-format/scripts/render.py")
     parser.add_argument("--skip-render", action="store_true", help="只构建与校验，不渲染制品")
+    parser.add_argument(
+        "--reuse-materials",
+        action="store_true",
+        help="跳过口径解析与采集，直接用 --work-dir 已有材料构建、校验与渲染",
+    )
     parser.add_argument("--skip-brand-checks", action="store_true", help="跳过内部品牌校验器")
     parser.add_argument("--fixture", type=Path, default=None, help="离线夹具 JSON（不访问任何服务）")
     parser.add_argument("--mcp-host", default="", help="本地服务主机，默认自动探测")
@@ -102,6 +107,52 @@ def _progress(path: Path, stage: str, status: str, **extra: Any) -> dict[str, An
     return data
 
 
+def _collect_stage(
+    args: argparse.Namespace,
+    params: dict[str, Any],
+    work_dir: Path,
+    progress_path: Path,
+) -> tuple[int, Any]:
+    """口径解析 + 全量采集；返回 (退出码, materials)。"""
+    try:
+        dispatcher = _build_dispatcher(args, params)
+    except (OSError, ValueError) as exc:
+        print(f"调度器初始化失败：{exc}", file=sys.stderr)
+        return 1, None
+
+    _progress(progress_path, "S1_scope", "running", dependencies=dependency_status())
+    inspection = resolve_scope(dispatcher, params)
+    if inspection["status"] not in ("resolved", "unique"):
+        _progress(progress_path, "S1_scope", "needs_clarification", inspection=inspection)
+        _emit({"status": "needs_clarification", "inspection": inspection})
+        print("口径未唯一命中，请向用户澄清地区或产业后重试。", file=sys.stderr)
+        return 2, None
+    submit = dict(inspection.get("submit_args") or {})
+    params.update({key: value for key, value in submit.items() if value})
+    region_selected = (inspection.get("region") or {}).get("selected") or {}
+    if region_selected.get("level"):
+        params["region_level"] = region_selected["level"]
+    _progress(progress_path, "S1_scope", "passed", submit_args=submit)
+
+    receipt = collect(work_dir, params, dispatcher)
+    if receipt["status"] != "ok":
+        _progress(progress_path, "S2_collect", receipt["status"], error=receipt.get("error"))
+        if receipt["status"] == "needs_clarification":
+            _emit({"status": "needs_clarification", "payload": receipt["inspection"]})
+            print("采集前口径仍需澄清。", file=sys.stderr)
+            return 2, None
+        print(f"采集失败：{receipt.get('error')}", file=sys.stderr)
+        return 1, None
+    _progress(
+        progress_path,
+        "S2_collect",
+        "passed",
+        summary=receipt.get("summary"),
+        issues=len(receipt.get("issues") or []),
+    )
+    return 0, load_materials(work_dir)
+
+
 def main(argv: list[str] | None = None) -> int:
     _force_utf8_stdio()
     args = _parse_args(argv)
@@ -126,44 +177,18 @@ def main(argv: list[str] | None = None) -> int:
             item.strip() for item in args.benchmark_regions.split(",") if item.strip()
         ]
 
-    try:
-        dispatcher = _build_dispatcher(args, params)
-    except (OSError, ValueError) as exc:
-        print(f"调度器初始化失败：{exc}", file=sys.stderr)
-        return 1
+    if args.reuse_materials:
+        if not (work_dir / "分章材料" / "meta.json").is_file():
+            print(f"材料目录不可用（缺少 分章材料/meta.json）：{work_dir}", file=sys.stderr)
+            return 1
+        materials = load_materials(work_dir)
+        _progress(progress_path, "S1_scope", "reused", work_dir=str(work_dir))
+        _progress(progress_path, "S2_collect", "reused", work_dir=str(work_dir))
+    else:
+        code, materials = _collect_stage(args, params, work_dir, progress_path)
+        if code:
+            return code
 
-    _progress(progress_path, "S1_scope", "running", dependencies=dependency_status())
-    inspection = resolve_scope(dispatcher, params)
-    if inspection["status"] not in ("resolved", "unique"):
-        _progress(progress_path, "S1_scope", "needs_clarification", inspection=inspection)
-        _emit({"status": "needs_clarification", "inspection": inspection})
-        print("口径未唯一命中，请向用户澄清地区或产业后重试。", file=sys.stderr)
-        return 2
-    submit = dict(inspection.get("submit_args") or {})
-    params.update({key: value for key, value in submit.items() if value})
-    region_selected = (inspection.get("region") or {}).get("selected") or {}
-    if region_selected.get("level"):
-        params["region_level"] = region_selected["level"]
-    _progress(progress_path, "S1_scope", "passed", submit_args=submit)
-
-    receipt = collect(work_dir, params, dispatcher)
-    if receipt["status"] != "ok":
-        _progress(progress_path, "S2_collect", receipt["status"], error=receipt.get("error"))
-        if receipt["status"] == "needs_clarification":
-            _emit({"status": "needs_clarification", "payload": receipt["inspection"]})
-            print("采集前口径仍需澄清。", file=sys.stderr)
-            return 2
-        print(f"采集失败：{receipt.get('error')}", file=sys.stderr)
-        return 1
-    _progress(
-        progress_path,
-        "S2_collect",
-        "passed",
-        summary=receipt.get("summary"),
-        issues=len(receipt.get("issues") or []),
-    )
-
-    materials = load_materials(work_dir)
     analysis = build_analysis(materials)
     editorial_result = build_editorial(work_dir, materials=materials, analysis=analysis)
     _progress(progress_path, "S3_editorial", "passed", notes=editorial_result["notes"])

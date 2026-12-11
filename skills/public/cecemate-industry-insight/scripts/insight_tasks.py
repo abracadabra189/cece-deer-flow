@@ -322,6 +322,25 @@ def _publish(
             shutil.move(str(stage), str(dst))
 
 
+def _receipt_summary(receipt: dict[str, Any]) -> dict[str, Any]:
+    """任务回执摘要：只回模型需要的字段。
+
+    完整回执含政策明细全文等大字段（实测约 3 万字符），整份塞进工具结果会直接放大
+    上下文消耗；这里只保留口径、规模摘要、材料清单、取数统计与问题计数。
+    """
+    checks = receipt.get("checks") or {}
+    return {
+        "status": receipt.get("status"),
+        "scope": receipt.get("scope"),
+        "summary": receipt.get("summary"),
+        "checks_passed": checks.get("passed"),
+        "materials": receipt.get("materials"),
+        "dispatch": receipt.get("dispatch"),
+        "issues": len(receipt.get("issues") or []),
+        "error": receipt.get("error"),
+    }
+
+
 def _complete(
     task: Path,
     ws_fd: int | None,
@@ -334,7 +353,7 @@ def _complete(
     state.update(
         status="completed",
         result={
-            **_read(task / "receipt.json"),
+            **_receipt_summary(_read(task / "receipt.json")),
             "workspace_directory": f"/mnt/user-data/workspace/{name}",
         },
     )

@@ -105,6 +105,30 @@ python scripts/run_insight.py \
   `QueryRunner`，按查询落盘到 `取数记录.json` 与 `evidence/`，重跑直接回放快照（断点续跑）；
 - 清单：任务与逐任务状态写入 `fetch_tasks.json`；单任务失败只登记问题，不影响其余任务与主报告。
 
+## 执行约束（控制上下文消耗）
+
+采集、编辑稿、内容构建与校验都是确定性程序，不消耗模型 token；token 只花在
+「工具回执 + 文件读取」上，因此必须守住下面几条：
+
+- **不轮询**：`insight_submit_collection` 提交后立即结束当前轮次，等运行时唤醒；
+  确需确认时最多调用一次 `insight_status_collection`；
+- **只读回执摘要**：完成回执只含口径、规模摘要、材料清单、取数统计与问题计数，
+  不要再去读 `collection_receipt.json`、`policy_details.json`、`optional_data.json`；
+- **禁止探测材料与制品正文**：不得用 `read_file` / `bash` 读取 `work/`、`evidence/`、
+  `content.json` 与四类制品正文（`报告数据.json` 单文件即 2.2 MB）；
+- **固定后续步骤**：材料就绪后只跑下面一条命令完成构建、校验与渲染，不写自建脚本、
+  不重算统计、不做额外检查；
+- **交付只给结论**：给出制品路径 + 关键数字（企业数、评分、位次、表/图数、PDF 页数）
+  与缺口说明，不复述正文。
+
+材料就绪后的固定命令（`<材料目录>` 取回执里的 `workspace_directory`）：
+
+```bash
+python3 /mnt/skills/public/cecemate-industry-insight/scripts/run_insight.py \
+  --region <地区> --industry <产业> --title "<报告标题>" \
+  --work-dir <材料目录> --out /mnt/user-data/outputs/cecemate-industry-insight \
+  --reuse-materials
+```
 
 ## 内容纪律
 
@@ -149,11 +173,15 @@ python scripts/run_insight.py \
 
 ## 参考
 
-- [补充分析契约](references/补充分析契约.md)
-- [取数任务与工具](references/取数任务与工具.md)
-- [数据源与别名映射](references/数据源与别名映射.md)
-- [口径与区域对标规则](references/口径与区域对标.md)
-- [报告内容逻辑](references/五章内容逻辑.md)
-- [校验与门禁](references/校验与门禁.md)
-- [降级规则](references/降级规则.md)
-- [输出命名](references/输出命名.md)
+按需读取，不要一次性全读；首轮只读本文件即可开工。
+
+| 文档 | 何时读 |
+| --- | --- |
+| [取数任务与工具](references/取数任务与工具.md) | 需要走 MCP 取数工具、查任务组或注册配置时 |
+| [数据源与别名映射](references/数据源与别名映射.md) | 取数报错、需要确认服务拓扑或工具别名时 |
+| [口径与区域对标规则](references/口径与区域对标.md) | 调整对标地区或口径算法时 |
+| [报告内容逻辑](references/五章内容逻辑.md) | 调整章节结构、小节或图表时 |
+| [补充分析契约](references/补充分析契约.md) | 增删工作簿要求的分析条目时 |
+| [校验与门禁](references/校验与门禁.md) | 校验失败、需要定位阻断规则时 |
+| [降级规则](references/降级规则.md) | 服务不可用或格式缺失需要降级交付时 |
+| [输出命名](references/输出命名.md) | 改标题、输出目录或文件名时 |
