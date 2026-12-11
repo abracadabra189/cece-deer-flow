@@ -43,7 +43,7 @@ export async function WorkspaceContent({
           defaultOpen={initialSidebarOpen}
           style={
             {
-              "--sidebar-width": "248px",
+              "--sidebar-width": "230px",
               "--sidebar-width-icon": "48px",
             } as CSSProperties
           }
