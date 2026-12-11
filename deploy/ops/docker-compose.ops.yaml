@@ -22,9 +22,12 @@ services:
       OPS_MYSQL_TABLE: ${OPS_MYSQL_TABLE:-st_mgr_user}
       OPS_MYSQL_CODE_COLUMN: ${OPS_MYSQL_CODE_COLUMN:-code}
       OPS_MYSQL_MOBILE_COLUMN: ${OPS_MYSQL_MOBILE_COLUMN:-mobile}
+      OPS_MYSQL_NAME_COLUMN: ${OPS_MYSQL_NAME_COLUMN:-name}
       OPS_CODE_CACHE_SECONDS: ${OPS_CODE_CACHE_SECONDS:-60}
       OPS_MAP_EMAIL_DOMAIN: ${OPS_MAP_EMAIL_DOMAIN:-users.deerflow.internal}
       OPS_TZ: ${OPS_TZ:-Asia/Shanghai}
+      OPS_ENV: ${OPS_ENV:-}
+      OPS_SKILLS_DIR: /skills
       OPS_MAX_DAYS: ${OPS_MAX_DAYS:-90}
       OPS_PAGE_LIMIT: ${OPS_PAGE_LIMIT:-200}
       OPS_STATEMENT_TIMEOUT_MS: ${OPS_STATEMENT_TIMEOUT_MS:-5000}
@@ -32,6 +35,10 @@ services:
       # Host bind address. Keep 127.0.0.1 for tunnel-only access; set
       # OPS_BIND_HOST to a LAN address to share it on the network.
       - "${OPS_BIND_HOST:-127.0.0.1}:${OPS_PORT:-8099}:8099"
+    volumes:
+      # Read-only skill tree for display_name. On the server set
+      # SKILLS_HOST_DIR to the application's skills directory.
+      - "${SKILLS_HOST_DIR:-../../skills}:/skills:ro"
     read_only: true
     tmpfs:
       - /tmp

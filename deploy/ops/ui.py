@@ -7,76 +7,186 @@ import json
 import os
 from datetime import date, datetime
 from typing import Any
+from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from fastapi.responses import HTMLResponse
 
 TZ = ZoneInfo(os.environ.get("OPS_TZ", "Asia/Shanghai"))
 MAX_DAYS = max(1, int(os.environ.get("OPS_MAX_DAYS", "90")))
+ENV = os.environ.get("OPS_ENV", "").strip()
+
+# Operators want these accounts visually distinct everywhere. Match the email
+# prefix (stable) and the name (readable) so both survive a mapping change.
+WATCH_EMAIL_PREFIXES = {"sh00019", "sh00015", "sh00003"}
+WATCH_NAMES = {"郑彬", "孔张屏", "张杰"}
+
+
+def is_watched(email: Any, name: Any = "") -> bool:
+    prefix = str(email or "").split("@", 1)[0].strip().lower()
+    return prefix in WATCH_EMAIL_PREFIXES or str(name or "").strip() in WATCH_NAMES
+
 
 CSS = """
-:root { color-scheme: light; }
-* { box-sizing: border-box; }
-body {
-  margin: 0; padding: 18px 28px 60px;
-  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
-        "Microsoft YaHei", sans-serif;
-  color: #1f2937; background: #f7f8fa;
+:root {
+  color-scheme: light;
+  --bg: #eaf0f7;
+  --surface: #ffffff;
+  --surface-2: #f5f8fb;
+  --surface-3: #f0f7ff;
+  --ink: #282b2e;
+  --ink-2: #626a71;
+  --muted: #8a949e;
+  --line: #edf2f8;
+  --line-strong: #dbe7f3;
+  --blue: #016ade;
+  --blue-2: #7cc8ff;
+  --blue-soft: #e8f3ff;
+  --ok: #1f8a5b;
+  --ok-soft: #e6f7ef;
+  --bad: #d14343;
+  --bad-soft: #fdecec;
+  --warn: #b7791f;
+  --warn-soft: #fff5e1;
+  --shadow: 0 10px 30px rgba(15, 42, 86, .07);
+  --shadow-lg: 0 18px 60px rgba(15, 42, 86, .12);
+  --sans: "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", "Noto Sans SC", sans-serif;
+  --mono: "SFMono-Regular", "Cascadia Code", "JetBrains Mono", "IBM Plex Mono", Consolas, monospace;
 }
-a { color: #2563eb; text-decoration: none; }
-a:hover { text-decoration: underline; }
-h1 { font-size: 20px; margin: 0 0 4px; }
-h2 { font-size: 15px; margin: 22px 0 10px; }
-.muted { color: #6b7280; font-size: 12px; }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0; padding: 0 28px 64px;
+  color: var(--ink);
+  background:
+    radial-gradient(1000px 520px at 85% -10%, rgba(1, 106, 222, .10), transparent 60%),
+    radial-gradient(760px 420px at 0% 0%, rgba(124, 200, 255, .16), transparent 55%),
+    var(--bg);
+  font: 14px/1.55 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+.wrap { max-width: 1560px; margin: 0 auto; }
+a { color: var(--blue); text-decoration: none; text-underline-offset: 3px; }
+a:hover { color: #014ea6; text-decoration: underline; }
+h1, h2 { font-family: var(--sans); font-weight: 700; letter-spacing: -.02em; }
+h1 { font-size: 32px; line-height: 1.15; margin: 0 0 6px; }
+h2 { font-size: 18px; margin: 26px 0 12px; }
+.muted { color: var(--muted); font-size: 12px; }
 .small { font-size: 12px; }
-.nav { display: flex; flex-wrap: wrap; gap: 18px; align-items: center;
-  padding: 0 0 14px; margin-bottom: 16px; border-bottom: 1px solid #e5e7eb; }
-.nav .brand { font-weight: 600; margin-right: 8px; }
-.nav a { color: #4b5563; font-size: 13px; }
-.nav a.active { color: #111827; font-weight: 600; }
-.nav a:hover { text-decoration: none; color: #111827; }
-.top { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
-.cards { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 18px; align-items: stretch; }
-.card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 12px 16px;
-  min-width: 120px; flex: 1 1 150px; display: flex; flex-direction: column; justify-content: center; }
-.card .n { font-size: 20px; font-weight: 600; }
-.card .k { color: #6b7280; font-size: 12px; }
-.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 18px; }
-form.filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; background: #fff;
-  border: 1px solid #e5e7eb; border-radius: 10px; padding: 12px; margin-bottom: 16px; }
-form.filters label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #6b7280; }
-input, select, button { font: inherit; padding: 6px 9px; border: 1px solid #d1d5db; border-radius: 7px; background: #fff; }
-button { cursor: pointer; background: #2563eb; color: #fff; border-color: #2563eb; }
-table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; overflow: hidden; }
-th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid #f0f1f3; vertical-align: top; }
-th { background: #f9fafb; color: #4b5563; font-size: 12px; font-weight: 600; white-space: nowrap; }
-tr:last-child td { border-bottom: 0; }
-tr:hover td { background: #fcfdff; }
+.nav { counter-reset: nav; position: sticky; top: 14px; z-index: 20;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 22px;
+  padding: 14px 18px; margin: 18px 0 24px;
+  background: rgba(255, 255, 255, .88); border: 1px solid rgba(226, 237, 248, .95);
+  border-radius: 16px; box-shadow: var(--shadow); backdrop-filter: blur(14px); }
+.nav .brand { display: inline-flex; align-items: center; font-size: 17px; font-weight: 700; letter-spacing: -.02em; }
+.nav .brand::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+  margin-right: 9px; background: linear-gradient(135deg, var(--blue-2), var(--blue)); box-shadow: 0 0 0 4px rgba(1, 106, 222, .10); }
+.nav .brand-sub { font-family: var(--mono); font-size: 9px; letter-spacing: .16em; color: var(--blue); margin-left: 7px; }
+.nav a { position: relative; color: var(--ink-2); font-size: 12px; font-weight: 500; }
+.nav a::before { counter-increment: nav; content: "0" counter(nav); font-family: var(--mono); font-size: 9px; color: var(--blue); opacity: .55; margin-right: 5px; }
+.nav a:hover { color: var(--blue); text-decoration: none; }
+.nav a.active { color: var(--blue); font-weight: 600; }
+.nav a.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -15px; height: 2px; border-radius: 2px;
+  background: linear-gradient(90deg, var(--blue-2), var(--blue)); }
+.nav .tag { font-family: var(--mono); font-size: 9px; letter-spacing: .12em; color: var(--blue);
+  background: var(--blue-soft); border: 1px solid rgba(1, 106, 222, .16); border-radius: 999px; padding: 4px 9px; }
+.top { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
+.top h1::before { content: "OPS /"; display: block; font-family: var(--mono); font-size: 9px; letter-spacing: .2em;
+  margin-bottom: 8px; background: linear-gradient(90deg, var(--blue-2), var(--blue)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.top .muted { font-family: var(--mono); font-size: 10px; letter-spacing: .02em; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; margin-bottom: 22px; }
+.card { position: relative; overflow: hidden; display: flex; flex-direction: column; justify-content: center; gap: 5px;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: 14px; padding: 18px 18px 16px;
+  box-shadow: var(--shadow); transition: transform .18s ease, box-shadow .18s ease; }
+.card::before { content: ""; position: absolute; left: 14px; right: 14px; top: 0; height: 3px; border-radius: 0 0 3px 3px;
+  background: linear-gradient(90deg, var(--blue-2), var(--blue)); opacity: .55; }
+.card:first-child::before { opacity: 1; }
+.card:hover { transform: translateY(-1px); box-shadow: var(--shadow-lg); }
+.card .n { font-family: var(--mono); font-size: 28px; font-weight: 600; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.card .k { font-size: 10px; letter-spacing: .08em; color: var(--ink-2); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 22px; }
+form.filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: 14px; padding: 14px 16px;
+  margin-bottom: 22px; box-shadow: var(--shadow); }
+form.filters label { display: flex; flex-direction: column; gap: 6px; font-size: 11px; color: var(--ink-2); }
+input, select, button { font: 13px/1.2 var(--sans); padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: #fff; color: var(--ink); }
+input:focus, select:focus { outline: 3px solid rgba(1, 106, 222, .14); border-color: var(--blue); }
+button { cursor: pointer; border: 0; border-radius: 8px; color: #fff; font-weight: 600;
+  background: linear-gradient(135deg, var(--blue), #0b5bd3); box-shadow: 0 6px 16px rgba(1, 106, 222, .22); }
+button:hover { background: linear-gradient(135deg, #0b5bd3, #014ea6); }
+table { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--surface);
+  border: 1px solid var(--line-strong); border-radius: 14px; overflow: hidden; font-size: 13px; box-shadow: var(--shadow); }
+th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; font-variant-numeric: tabular-nums; }
+th { background: var(--surface-2); color: var(--ink-2); font-family: var(--mono); font-size: 9px; letter-spacing: .1em;
+  text-transform: uppercase; font-weight: 600; white-space: nowrap; border-bottom: 1px solid var(--line-strong); }
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr:nth-child(even) td { background: #fbfdff; }
+tbody tr:hover td { background: var(--surface-3); }
+tbody tr.watch td { background: #fff1f1; }
+tbody tr.watch:hover td { background: #ffe7e7; }
+tbody tr.watch td:first-child { box-shadow: inset 3px 0 0 var(--bad); }
+.watch-label { color: var(--bad); font-weight: 600; }
+.watch-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--bad); margin-right: 5px; vertical-align: 1px; }
 .nowrap { white-space: nowrap; }
-.q { color: #111827; }
-.answer { color: #6b7280; font-size: 12px; margin-top: 2px; }
-.badge { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 12px; white-space: nowrap; }
-.ok { background: #dcfce7; color: #166534; }
-.bad { background: #fee2e2; color: #991b1b; }
-.run { background: #dbeafe; color: #1e40af; }
-.other { background: #f3f4f6; color: #374151; }
-.warn { background: #fef3c7; color: #92400e; }
-.msg { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; }
-.msg .who { font-size: 12px; color: #6b7280; margin-bottom: 6px; }
+.q { color: var(--ink); }
+.answer { color: var(--muted); font-size: 12px; margin-top: 3px; }
+.badge { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 500; white-space: nowrap; border: 1px solid transparent; }
+.ok { background: var(--ok-soft); color: var(--ok); border-color: rgba(31, 138, 91, .18); }
+.bad { background: var(--bad-soft); color: var(--bad); border-color: rgba(209, 67, 67, .18); }
+.run { background: var(--blue-soft); color: var(--blue); border-color: rgba(1, 106, 222, .18); }
+.other { background: #eef2f6; color: var(--ink-2); border-color: var(--line-strong); }
+.warn { background: var(--warn-soft); color: var(--warn); border-color: rgba(183, 121, 31, .18); }
+.msg { background: var(--surface); border: 1px solid var(--line-strong); border-left: 3px solid var(--line-strong);
+  border-radius: 12px; padding: 14px 16px; margin-bottom: 10px; box-shadow: 0 4px 14px rgba(15, 42, 86, .04); }
+.msg .who { font-family: var(--mono); font-size: 9px; letter-spacing: .05em; color: var(--muted); margin-bottom: 8px; }
 .msg .body { white-space: pre-wrap; word-break: break-word; }
-.msg.human { border-left: 3px solid #2563eb; }
-.msg.ai { border-left: 3px solid #10b981; }
-.msg.tool { border-left: 3px solid #f59e0b; background: #fffdf5; }
-.msg.error { border-left: 3px solid #ef4444; background: #fff5f5; }
-.msg.trace { border-left: 3px solid #9ca3af; background: #fafafa; }
-details summary { cursor: pointer; color: #4b5563; font-size: 12px; }
-pre { white-space: pre-wrap; word-break: break-word; background: #f8fafc; padding: 8px; border-radius: 6px; font-size: 12px; }
-.err { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; padding: 12px 14px; border-radius: 10px; margin-bottom: 16px; }
-.back { margin-bottom: 14px; }
-.trace { cursor: pointer; font-size: 11px; color: #2563eb; }
-.hbar-wrap { background: #f1f5f9; border-radius: 4px; height: 10px; overflow: hidden; min-width: 80px; }
-.hbar { height: 10px; border-radius: 4px; }
+.msg.human { border-left-color: var(--blue); }
+.msg.ai { border-left-color: var(--ok); }
+.msg.tool { border-left-color: var(--warn); background: #fffdf7; }
+.msg.error { border-left-color: var(--bad); background: #fff7f7; }
+.msg.trace { border-left-color: var(--line-strong); background: var(--surface-2); }
+details summary { cursor: pointer; color: var(--ink-2); font-size: 12px; }
+pre { white-space: pre-wrap; word-break: break-word; background: var(--surface-2); padding: 10px; border-radius: 8px;
+  font: 11px/1.5 var(--mono); color: var(--ink-2); }
+.err { background: var(--bad-soft); border: 1px solid rgba(209, 67, 67, .22); color: var(--bad); padding: 12px 14px; border-radius: 10px; margin-bottom: 16px; }
+.back { margin-bottom: 16px; font-family: var(--mono); font-size: 10px; letter-spacing: .04em; }
+.trace { cursor: pointer; font: 10px var(--mono); color: var(--blue); border-bottom: 1px dashed rgba(1, 106, 222, .35); }
+.hbar-wrap { background: #e6eef8; border-radius: 999px; height: 8px; overflow: hidden; min-width: 80px; }
+.hbar { height: 8px; border-radius: 999px; }
 label.inline { flex-direction: row; align-items: center; gap: 6px; }
+.footer { margin-top: 48px; padding-top: 14px; border-top: 1px solid var(--line-strong);
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; font-family: var(--mono); font-size: 9px;
+  letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.nav-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.nav-refresh { padding: 5px 10px; border-radius: 999px; background: var(--surface); color: var(--blue);
+  border: 1px solid var(--line-strong); box-shadow: none; font-size: 11px; font-weight: 600; }
+.nav-refresh:hover { background: var(--blue-soft); border-color: var(--blue); }
+.presets { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; font-size: 11px; color: var(--muted); }
+.presets a { color: var(--blue); }
+.presets a.active { font-weight: 700; text-decoration: underline; }
+.presets .sep { color: var(--line-strong); }
+.presets .reset { color: var(--muted); }
+.skip { position: absolute; left: -9999px; top: 12px; background: var(--surface); color: var(--ink);
+  padding: 8px 12px; border-radius: 8px; box-shadow: var(--shadow); z-index: 100; }
+.skip:focus { left: 16px; }
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible {
+  outline: 3px solid rgba(1, 106, 222, .25); outline-offset: 2px; }
+@keyframes rise { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: none; } }
+.top, .cards, form.filters, .grid, table, .msg { animation: rise .35s ease-out both; }
+.cards .card:nth-child(2) { animation-delay: .03s; }
+.cards .card:nth-child(3) { animation-delay: .06s; }
+.cards .card:nth-child(4) { animation-delay: .09s; }
+.cards .card:nth-child(5) { animation-delay: .12s; }
+@media (max-width: 720px) {
+  body { padding: 0 16px 48px; }
+  .nav { top: 8px; gap: 12px; padding: 12px; }
+  .nav .tag { display: none; }
+  h1 { font-size: 26px; }
+  .card .n { font-size: 24px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
 """
 
 
@@ -157,6 +267,32 @@ def fmt_pct(part: Any, total: Any) -> str:
     return f"{p / t * 100:.1f}%"
 
 
+def fmt_relative(value: Any) -> str:
+    if not isinstance(value, datetime):
+        return "—"
+    now = datetime.now(TZ)
+    seconds = max(0, int((now - value.astimezone(TZ)).total_seconds()))
+    if seconds < 60:
+        return "刚刚"
+    if seconds < 3600:
+        return f"{seconds // 60} 分钟前"
+    if seconds < 86_400:
+        return f"{seconds // 3600} 小时前"
+    if seconds < 7 * 86_400:
+        return f"{seconds // 86_400} 天前"
+    return fmt_dt(value)
+
+
+def day_presets(days: int, params: dict[str, Any], reset_href: str = "/") -> str:
+    base = {key: value for key, value in params.items() if value is not None and value != ""}
+    links = []
+    for value, label in ((1, "今天"), (7, "7天"), (30, "30天")):
+        attrs = ' class="active"' if days == value else ""
+        links.append(f'<a href="?{urlencode({**base, "days": value})}"{attrs}>{label}</a>')
+    links.append(f'<span class="sep">·</span><a class="reset" href="{reset_href}">重置</a>')
+    return f'<span class="presets">{"".join(links)}</span>'
+
+
 def clamp_days(days: int) -> int:
     return max(1, min(MAX_DAYS, days))
 
@@ -184,10 +320,10 @@ def status_badge(status: Any) -> str:
 
 
 def error_box(exc: Exception) -> str:
-    return f'<div class="err"><b>查询失败</b><br>{esc(type(exc).__name__)}: {esc(exc)}</div>'
+    return f'<div class="err"><b>查询失败</b><br>{esc(type(exc).__name__)}: {esc(exc)}<br><span class="muted">请检查数据库连接、VPN 或 statement_timeout。</span></div>'
 
 
-def hbar(value: Any, maximum: Any, color: str = "#2563eb", width: int = 140) -> str:
+def hbar(value: Any, maximum: Any, color: str = "var(--blue)", width: int = 140) -> str:
     try:
         v = float(value or 0)
         m = float(maximum or 0)
@@ -201,7 +337,7 @@ def stacked_bar(ok: int, bad: int, width: int = 140) -> str:
     total = max(1, int(ok) + int(bad))
     ok_pct = int(ok) / total * 100
     bad_pct = int(bad) / total * 100
-    return f'<div class="hbar-wrap" style="width:{width}px;display:flex"><div class="hbar" style="width:{ok_pct}%;background:#22c55e"></div><div class="hbar" style="width:{bad_pct}%;background:#ef4444"></div></div>'
+    return f'<div class="hbar-wrap" style="width:{width}px;display:flex"><div class="hbar" style="width:{ok_pct}%;background:var(--ok)"></div><div class="hbar" style="width:{bad_pct}%;background:var(--bad)"></div></div>'
 
 
 NAV_ITEMS = [
@@ -215,8 +351,19 @@ NAV_ITEMS = [
 
 
 def nav(active: str = "") -> str:
-    links = "".join(f'<a href="{href}" class="{"active" if key == active else ""}">{label}</a>' for key, href, label in NAV_ITEMS)
-    return f'<div class="nav"><span class="brand">CeCeMate 运营台</span>{links}</div>'
+    links = []
+    for key, href, label in NAV_ITEMS:
+        attrs = ' class="active" aria-current="page"' if key == active else ""
+        links.append(f'<a href="{href}"{attrs}>{label}</a>')
+    env = f" · {ENV}" if ENV else ""
+    return (
+        '<nav class="nav" aria-label="主导航">'
+        '<span class="brand">CeCeMate<span class="brand-sub">OPS</span></span>'
+        f"{''.join(links)}"
+        f'<span class="nav-right"><span class="tag">READ ONLY{esc(env)}</span>'
+        '<button type="button" class="nav-refresh" onclick="location.reload()" aria-label="刷新数据">刷新</button></span>'
+        "</nav>"
+    )
 
 
 def shell(title: str, body: str, active: str = "") -> HTMLResponse:
@@ -231,8 +378,12 @@ def shell(title: str, body: str, active: str = "") -> HTMLResponse:
 <style>{CSS}</style>
 </head>
 <body>
+<a class="skip" href="#main">跳到主要内容</a>
+<div class="wrap">
 {nav(active)}
-{body}
+<main id="main">{body}</main>
+<footer class="footer"><span>DeerFlow Ops · read-only{f" · {esc(ENV)}" if ENV else ""}</span><span>页面生成 {datetime.now(TZ).strftime("%Y-%m-%d %H:%M")} · 聚合缓存 ≤60 秒 · 成本为估算，≥ 含未定价模型</span></footer>
+</div>
 <script>
 document.addEventListener('click', async (event) => {{
   const target = event.target.closest('[data-copy]');

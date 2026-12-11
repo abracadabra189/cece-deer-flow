@@ -72,7 +72,14 @@
   function escapeHtml(value){return String(value===undefined||value===null?"":value).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
   function formatAmount(value,unit){if(value===null||value===undefined){return "不可计算";}var amount=Number(value);if(Math.abs(amount)<.005&&amount!==0){return "约0.00（原值尾差）"+(unit?" "+unit:"");}return amount.toLocaleString("zh-CN",{minimumFractionDigits:0,maximumFractionDigits:2})+" "+(unit||"");}
   function formatMetric(value,unit){if(value===null||value===undefined){return "不可计算";}if(unit==="ratio"){return (Number(value)*100).toFixed(2)+"%";}return formatAmount(value,unit);}
-  var catalog=data.metric_catalog||[],activeMetric=catalog.length?catalog[0].id:"",metricView="chart",metricChart=null,periodMode="quarter",reportFilter="all";
+  var catalog=data.metric_catalog||[],activeMetric=catalog.length?(catalog[0].id||catalog[0].key||""):"",metricView="chart",metricChart=null,periodMode="quarter",reportFilter="all";
+  (function(){
+    var hasQuarter=catalog.some(function(m){return m.period_series&&Object.keys(m.period_series).some(function(k){return m.period_series[k].mode==="quarter"&&typeof m.period_series[k].value==="number"&&isFinite(m.period_series[k].value);});});
+    if(!hasQuarter){
+      periodMode="report";
+      document.querySelectorAll("[data-period-mode]").forEach(function(b){b.classList.toggle("active",b.dataset.periodMode===periodMode);});
+    }
+  })();
   function metricSeries(metric){
     if(metric.period_series){return Object.keys(metric.period_series).map(function(k){return metric.period_series[k];}).filter(function(x){var quarter={annual:4,q3:3,q2:2,q1:1}[reportFilter];return x.mode===periodMode&&(periodMode==="quarter"||reportFilter==="all"||String(x.quarter)===String(quarter));}).sort(function(a,b){return a.period.localeCompare(b.period);});}
     return metric.values||[];
@@ -160,7 +167,7 @@
       delete stack[name];depth[name]=result;return result;
     }
     sourceNodes.forEach(function(n){getDepth(n.name,{});});
-    if(sourceNodes.some(function(n){return n.name==="投资净额";})){depth["现金净增加"]=3;depth["期末现金"]=3;depth["汇率影响"]=3;depth["投资净减少"]=3;}
+    if(sourceNodes.some(function(n){return n.name==="投资净额";})){depth["期初现金"]=0;depth["经营净额"]=0;depth["筹资净额"]=0;depth["投资净额"]=1;depth["汇率影响"]=1;depth["现金净增加"]=2;depth["期末现金"]=3;depth["投资净减少"]=3;}
     if(sourceNodes.some(function(n){return n.name==="营业利润";})){
       var profitDepth={"营业收入":0,"营业成本":0,"毛利":1,"税金及期间费用":1,"减值损失／转回净额":1,"其他经营净收益":1,"其他营业损益／勾稽差额":1,"营业利润":2,"营业外净收支":3,"利润总额":4,"所得税费用":4,"税后勾稽差额":4,"净利润":5};
       Object.keys(profitDepth).forEach(function(name){if(byName[name])depth[name]=profitDepth[name];});

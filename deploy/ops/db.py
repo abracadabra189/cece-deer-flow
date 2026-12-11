@@ -45,6 +45,7 @@ _mysql_engine: AsyncEngine | None = None
 _code_cache: tuple[float, tuple[str, ...], tuple[dict[str, str], dict[str, tuple[str, str]]]] | None = None
 
 _CACHE: dict[Any, tuple[float, Any]] = {}
+_CACHE_MAX = 256
 
 
 def _engine_or_raise() -> AsyncEngine:
@@ -89,6 +90,8 @@ async def cached[T](key: Any, ttl: int, factory: Callable[[], Awaitable[T]]) -> 
     if item is not None and now - item[0] < ttl:
         return item[1]
     value = await factory()
+    if len(_CACHE) >= _CACHE_MAX:
+        _CACHE.pop(next(iter(_CACHE)), None)
     _CACHE[key] = (now, value)
     return value
 

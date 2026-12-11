@@ -800,6 +800,110 @@ def _hydc_period_from_date(yr: int, mo: int, dy: int, *, is_instant: bool) -> tu
     return f"{yr:04d}-{mo:02d}-{dy:02d}", "cumulative"
 
 
+def _hydc_amount_to_yi(raw: str) -> float | None:
+    parsed = _parse_hydc_amount(raw)
+    if parsed is None:
+        return None
+    val, unit = parsed
+    if unit == "亿元":
+        return round(val, 4)
+    if unit == "万元":
+        return round(val / 10000.0, 4)
+    return round(val / 1e8, 6)
+
+
+_HYDC_NOTE_SECTIONS: dict[str, dict[str, str]] = {
+    "balance_sheet": {
+        "货币资金": "cash_breakdown",
+        "应收账款": "ar_aging",
+        "其他应收款": "other_ar_aging",
+        "预付账款": "prepayment_aging",
+        "存货": "inventory_breakdown",
+        "应收票据": "notes_receivable_breakdown",
+    },
+    "income_statement": {
+        "财务费用": "finance_expense_breakdown",
+        "研发支出": "rd_expenditure_breakdown",
+        "研发费用": "rd_expense_breakdown",
+        "销售费用": "selling_expense_breakdown",
+        "管理费用": "admin_expense_breakdown",
+    },
+}
+
+
+def parse_hydc_notes(raw_payload: Any, statement_kind: str) -> dict[str, dict[str, float]]:
+    """Extract high-value structured notes tables from HYDC Markdown statement appendix."""
+    md = _extract_hydc_markdown(raw_payload)
+    if not md or "未找到" in md[:120]:
+        return {}
+    parts = _HYDC_NOTES_SPLIT_RE.split(md, maxsplit=1)
+    if len(parts) < 2:
+        return {}
+    notes_body = parts[1]
+
+    if statement_kind == "cash_flow_statement":
+        cf_notes: dict[str, float] = {}
+        wanted = (
+            "资产减值准备",
+            "信用减值损失",
+            "固定资产折旧",
+            "使用权资产摊销/折旧",
+            "无形资产摊销",
+            "长期待摊费用摊销",
+        )
+        for line in notes_body.splitlines():
+            s = line.strip()
+            if not s.startswith("|") or not s.endswith("|"):
+                continue
+            cells = [c.strip() for c in s.strip("|").split("|")]
+            if len(cells) < 2:
+                continue
+            lbl = re.sub(r"^(?:加|减)[：:\s]*", "", cells[0]).strip()
+            if any(w in lbl for w in wanted):
+                v = _hydc_amount_to_yi(cells[1])
+                if v is not None:
+                    cf_notes[lbl] = v
+        return {"cf_indirect_notes": cf_notes} if cf_notes else {}
+
+    section_map = _HYDC_NOTE_SECTIONS.get(statement_kind)
+    if not section_map:
+        return {}
+
+    out: dict[str, dict[str, float]] = {}
+    current_key: str | None = None
+    val_col_idx = -1
+    for line in notes_body.splitlines():
+        s = line.strip()
+        if s.startswith("**") and s.endswith("**") and len(s) > 4:
+            title = s.strip("*").strip()
+            current_key = section_map.get(title)
+            val_col_idx = -1
+            continue
+        if not current_key or not s.startswith("|") or not s.endswith("|"):
+            continue
+        cells = [c.strip() for c in s.strip("|").split("|")]
+        if len(cells) < 2:
+            continue
+        if cells[0] == "项目":
+            # Prefer 期末余额 or 本期金额 column (usually last column)
+            val_col_idx = len(cells) - 1
+            for idx, hdr in enumerate(cells):
+                if any(tok in hdr for tok in ("期末余额", "本期金额")):
+                    val_col_idx = idx
+                    break
+            continue
+        if re.fullmatch(r"[:\-\s]+", cells[0]):
+            continue
+        lbl = cells[0]
+        if "特别调整" in lbl or lbl.startswith("##"):
+            continue
+        c_idx = val_col_idx if 0 < val_col_idx < len(cells) else len(cells) - 1
+        v = _hydc_amount_to_yi(cells[c_idx])
+        if v is not None:
+            out.setdefault(current_key, {})[lbl] = v
+    return out
+
+
 def parse_hydc_statement(
     raw_payload: Any,
     statement_kind: str,
@@ -1032,9 +1136,14 @@ def collect_hydc_financials(
     all_records: list[dict[str, Any]] = list(bs_records)
     statement_kinds_seen: set[str] = {"balance_sheet"}
     periods_seen: set[str] = {str(bs_meta["period"])}
+    notes_by_period: dict[str, dict[str, dict[str, float]]] = {}
+    latest_note_period = f"{latest_yr:04d}" if latest_mo == 12 else f"{latest_yr:04d}-{latest_mo:02d}-{int(bs_meta['day']):02d}"
+    bs_latest_notes = parse_hydc_notes(bs_raw, "balance_sheet")
+    if bs_latest_notes:
+        notes_by_period.setdefault(latest_note_period, {}).update(bs_latest_notes)
     errors: dict[str, str] = {}
 
-    def _fetch_one(kind: str, qtok: str | None) -> tuple[str, str | None, list[dict[str, Any]], dict[str, Any], str | None]:
+    def _fetch_one(kind: str, qtok: str | None) -> tuple[str, str | None, list[dict[str, Any]], dict[str, Any], dict[str, dict[str, float]], str | None]:
         fn_name = _HYDC_STATEMENT_META[kind][0]
         cmd = f"economicData {fn_name} --companycode {company_code} --merged 1"
         if qtok:
@@ -1042,15 +1151,16 @@ def collect_hydc_financials(
         alias = f"hydc_{fn_name}_{qtok or 'latest'}"
         raw, err = runner.call_hydc(hydc_client, alias, cmd)
         if err or raw is None:
-            return kind, qtok, [], {"status": "failed"}, err or "empty"
+            return kind, qtok, [], {"status": "failed"}, {}, err or "empty"
         recs, meta = parse_hydc_statement(raw, kind, company_code=company_code)
-        return kind, qtok, recs, meta, None
+        notes = parse_hydc_notes(raw, kind)
+        return kind, qtok, recs, meta, notes, None
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         futs = [pool.submit(_fetch_one, kind, qtok) for kind, qtok in tasks]
         for fut in as_completed(futs):
             check_cancel()
-            kind, qtok, recs, meta, err = fut.result()
+            kind, qtok, recs, meta, notes, err = fut.result()
             if err:
                 errors[f"{kind}:{qtok or 'latest'}"] = err
                 continue
@@ -1059,6 +1169,13 @@ def collect_hydc_financials(
                 statement_kinds_seen.add(kind)
                 if meta.get("period"):
                     periods_seen.add(str(meta["period"]))
+            if notes and meta.get("year"):
+                n_period = (
+                    f"{int(meta['year']):04d}"
+                    if int(meta.get("month") or 0) == 12
+                    else str(meta.get("period") or qtok or "latest")
+                )
+                notes_by_period.setdefault(n_period, {}).update(notes)
 
     # Deduplicate by (field, period, period_type) preserving first occurrence
     deduped: list[dict[str, Any]] = []
@@ -1080,6 +1197,8 @@ def collect_hydc_financials(
         "periods": sorted(periods_seen),
         "record_count": len(deduped),
         "has_full_statements": has_full,
+        "notes_by_period": notes_by_period,
+        "has_notes": bool(notes_by_period),
         **({"errors": errors} if errors else {}),
     }
 
@@ -1332,11 +1451,15 @@ def run_collection(
     else:
         scope["data_mode"] = "limited_no_financials"
 
+    hydc_notes = hydc_meta.get("notes_by_period") if isinstance(hydc_meta.get("notes_by_period"), dict) else {}
+    scope["has_hydc_notes"] = bool(hydc_notes)
+
     bundle: dict[str, Any] = {
         "scope": scope,
         "user_records": user_records,
         "public_records": public_records,
         "hydc_records": hydc_records,
+        "hydc_notes": hydc_notes,
         "hydc_meta": hydc_meta,
         "upload_inventory": upload_inventory,
         "mcp_errors": mcp_errors,
@@ -1373,6 +1496,7 @@ def run_collection(
             "credit_code": scope.get("credit_code"),
             "data_mode": scope["data_mode"],
             "has_full_public_statements": has_full_public_statements,
+            "has_hydc_notes": bool(hydc_notes),
             "public_statement_source": scope["public_statement_source"],
             "hydc_status": scope["hydc_status"],
             "hydc_record_count": len(hydc_records),

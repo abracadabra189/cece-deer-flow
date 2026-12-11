@@ -15,11 +15,7 @@ def profit_graph(value, sum_fields, period):
     convention used by calculate_indicators: loss positive, reversal negative.
     """
     required = [
-        "revenue", "operating_cost", "taxes_surcharges", "selling_expense",
-        "admin_expense", "rd_expense", "finance_expense",
-        "other_income_government_grant_mainly", "investment_income",
-        "fair_value_change", "operating_profit", "profit_before_tax",
-        "net_profit", "income_tax",
+        "revenue", "operating_cost", "operating_profit", "profit_before_tax", "net_profit",
     ]
     if any(value(period, field) is None for field in required):
         return None
@@ -34,8 +30,10 @@ def profit_graph(value, sum_fields, period):
     profit_before_tax = value(period, "profit_before_tax")
     net_profit = value(period, "net_profit")
     income_tax = value(period, "income_tax")
+    if income_tax is None:
+        income_tax = D("0")
     # Rounded source values may leave small residuals. Keep them visible.
-    if abs(profit_before_tax - operating_profit - non_operating) > D("0.011"):
+    if abs(profit_before_tax - operating_profit - non_operating) > D("0.05"):
         return None
     tax_residual = profit_before_tax - net_profit - income_tax
 
@@ -80,4 +78,70 @@ def profit_graph(value, sum_fields, period):
     edge("利润总额", "所得税费用", income_tax)
     edge("利润总额", "税后勾稽差额", tax_residual)
     edge("利润总额", "净利润", net_profit)
+    return {"nodes": list(nodes.values()), "links": links}
+
+
+def cash_graph(value, sum_fields, period):
+    """Return a directed SVG-ready cash-flow graph, or None when core lines are absent."""
+    ocf = value(period, "operating_cash_flow")
+    icf = value(period, "investing_cash_flow")
+    fcf = value(period, "financing_cash_flow")
+    if ocf is None or icf is None or fcf is None:
+        return None
+    fx = value(period, "exchange_rate_effect")
+    if fx is None:
+        fx = D("0")
+    net_inc = value(period, "net_cash_increase")
+    if net_inc is None:
+        net_inc = ocf + icf + fcf + fx
+
+    labels = [
+        ("经营净额", ocf, "经营活动产生的现金流量净额"),
+        ("投资净额", icf, "投资活动产生的现金流量净额"),
+        ("筹资净额", fcf, "筹资活动产生的现金流量净额"),
+        ("汇率影响", fx, "汇率变动对现金及现金等价物的影响"),
+        ("现金净增加", net_inc, "现金及现金等价物净增加额"),
+    ]
+    beg = value(period, "beginning_cash_equivalents")
+    end = value(period, "ending_cash_equivalents")
+    if beg is not None and end is not None:
+        labels.append(("期初现金", beg, "期初现金及现金等价物余额"))
+        labels.append(("期末现金", end, "期末现金及现金等价物余额"))
+
+    nodes = {}
+    for name, amount, note in labels:
+        if amount == 0:
+            continue
+        nodes[name] = {
+            "name": name,
+            "value": float(abs(amount)),
+            "raw_value": float(amount),
+            "note": f"{note}；原值{float(amount):.4f}亿元",
+        }
+
+    links = []
+
+    def edge(left, right, amount):
+        if amount == 0 or left not in nodes or right not in nodes:
+            return
+        source, target = (left, right) if amount > 0 else (right, left)
+        links.append(
+            {
+                "source": source,
+                "target": target,
+                "value": float(abs(amount)),
+                "raw_value": float(amount),
+                "note": f"{left}至{right}的原值{float(amount):.4f}亿元；负值用反向流表示",
+            }
+        )
+
+    edge("经营净额", "现金净增加", ocf)
+    edge("投资净额", "现金净增加", icf)
+    edge("筹资净额", "现金净增加", fcf)
+    edge("汇率影响", "现金净增加", fx)
+    if beg is not None and end is not None and "期初现金" in nodes and "期末现金" in nodes:
+        edge("期初现金", "期末现金", beg)
+        edge("现金净增加", "期末现金", net_inc)
+    if not links:
+        return None
     return {"nodes": list(nodes.values()), "links": links}

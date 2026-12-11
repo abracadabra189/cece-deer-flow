@@ -109,6 +109,76 @@ detail page reads one run's events through `(thread_id, run_id)`.
 
    `GET /healthz` returns `ok` when the database is reachable.
 
+## Deploy on the server
+
+Run the console on the same Docker host as the application so it can reach
+Postgres by container name and does not depend on a laptop.
+
+1. Copy this directory to the server:
+
+   ```bash
+   scp -r deploy/ops root@<server>:/opt/cece-ops
+   ```
+
+2. Create `.env` on the server and use the application container names:
+
+   ```dotenv
+   OPS_DATABASE_URL=postgresql+asyncpg://ops_readonly:<password>@cece-harness-test224-postgres:5432/cece
+   OPS_DB_SCHEMA=deerflow
+   OPS_MYSQL_HOST=192.168.202.147
+   OPS_MYSQL_PORT=3306
+   OPS_MYSQL_USER=a_sh_hydc_read
+   OPS_MYSQL_PASSWORD="..."
+   OPS_MYSQL_DB=a_sh_mgr
+   OPS_MYSQL_TABLE=st_mgr_user
+   OPS_MYSQL_CODE_COLUMN=code
+   OPS_MYSQL_MOBILE_COLUMN=mobile
+   OPS_MYSQL_NAME_COLUMN=name
+   OPS_MAP_EMAIL_DOMAIN=users.deerflow.internal
+   OPS_BIND_HOST=127.0.0.1
+   OPS_ENV=test224
+   SKILLS_HOST_DIR=/opt/cece-harness-test224/skills
+   DEER_FLOW_NETWORK=cece-harness-test224-net
+   ```
+
+   `dev172` uses `cece-harness-dev172-postgres` and
+   `cece-harness-dev172-net`. The `ops_readonly` role must already exist on the
+   target database; otherwise run [`sql/readonly_role.sql`](sql/readonly_role.sql).
+
+3. Deploy and check:
+
+   ```bash
+   cd /opt/cece-ops
+   bash deploy-server.sh
+   ```
+
+4. Access:
+
+   - `OPS_BIND_HOST=127.0.0.1`: `ssh -L 8099:127.0.0.1:8099 root@<server>`,
+     then open `http://127.0.0.1:8099`.
+   - `OPS_BIND_HOST=<server-lan-ip>`: open `http://<server-lan-ip>:8099` and
+     restrict the firewall to trusted sources.
+
+## Cost estimate
+
+DeepSeek-V4.1-Flash prices are CNY per million tokens, evaluated in
+`OPS_TZ` (default Asia/Shanghai):
+
+| Window | Input | Output | Cache-hit input |
+| --- | ---: | ---: | ---: |
+| Idle 22:00–08:00 | 1 | 4 | 0.02 |
+| Peak 08:00–22:00 | 2 | 8 | 0.04 |
+
+- The run's **start time** decides the window; a run crossing the boundary is
+  not split.
+- `cache_read_tokens` is part of `input_tokens`; that share is priced at the
+  cache rate, not the full input rate.
+- A run with an unpriced model (currently `qwen3.8-flash`) shows `≥` because
+  the total is a lower bound. Hover the value, or open the run, for the
+  breakdown and the unpriced model names.
+- Rules live in [`pricing.py`](pricing.py); add another model prefix there.
+- Cost appears in the run list, run detail, trends, errors and outliers.
+
 ## Pages
 
 - `/` — recent runs (default 7 days), with user/status/origin/model/keyword
@@ -126,6 +196,44 @@ detail page reads one run's events through `(thread_id, run_id)`.
   timeline.
 - `/threads/{thread_id}` — the message timeline: user input, assistant answers,
   and collapsed tool results.
+
+## Skill display names
+
+The `/skills` page shows the `display_name` from each `SKILL.md` frontmatter and
+keeps the raw name underneath. The skills tree is mounted read-only at
+`/skills`:
+
+- from `deploy/ops`, `../../skills` is the repository copy (the default);
+- on the server set `SKILLS_HOST_DIR` to the deployment's skills directory,
+  for example `/opt/cece-harness-test224/skills`;
+- when the tree is absent or a skill has no matching file, the raw name is
+  shown instead.
+
+Activation labels are translated:
+
+| Raw value | Label | Meaning |
+| --- | --- | --- |
+| `automatic` | 自动 | The model found and loaded the skill itself |
+| `slash` | 手动 | The user selected it explicitly with `/skill` or `@skill` |
+
+`用户指定（@）` counts explicit `skill_references` in user messages;
+`激活记录` counts middleware activation events; `技能发现（describe）` is only
+catalog discovery, not usage.
+
+## Usability notes
+
+- Day presets (`今天 / 7天 / 30天`) and `重置` keep the other filters.
+- `失败 / 中断` matches `error`, `timeout` and `interrupted`; the individual
+  statuses remain available.
+- The nav shows `OPS_ENV` (for example `test224`) and a refresh button. The
+  footer shows the render time and the cost legend (`≥` means an unpriced model
+  is present).
+- Run/trace is placed before the wide tool/model columns; the run detail page
+  has the full timeline and the per-run cost breakdown.
+- Users show relative last-active time; the failure count links to the filtered
+  run list.
+- The layout includes a skip link, `aria-current` on the active tab, visible
+  focus rings and a `<main>` landmark.
 
 Skill counts use three different signals and should not be mixed:
 

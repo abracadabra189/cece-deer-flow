@@ -19,7 +19,7 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from build_flow_graph import profit_graph  # noqa: E402
+from build_flow_graph import cash_graph, profit_graph  # noqa: E402
 from normalize_financials import INSTANT_FIELDS, SUPPORTED_FIELDS  # noqa: E402
 
 EDITORIAL_INPUT_MAX_BYTES = 16 * 1024
@@ -354,8 +354,48 @@ def _run_calculation_pipeline(
     return normalized, metrics
 
 
+def _period_display_label(period: str) -> str:
+    p = str(period or "").strip()
+    if re.fullmatch(r"\d{4}", p):
+        return f"{p} 年报"
+    m_cum = re.fullmatch(r"(\d{4})Q1-Q([2-4])", p)
+    if m_cum:
+        names = {"2": "中报", "3": "三季报", "4": "年报"}
+        return f"{m_cum.group(1)} {names[m_cum.group(2)]}"
+    m_q = re.fullmatch(r"(\d{4})Q([1-4])", p)
+    if m_q:
+        names = {"1": "一季报", "2": "二季度", "3": "三季度", "4": "四季度"}
+        return f"{m_q.group(1)} {names[m_q.group(2)]}"
+    return p
+
+
+def _parse_period_meta(period: str) -> tuple[str, int, str, str, str] | None:
+    """Return (year, quarter_num, mode, report_kind, basis) for report-interactions.js."""
+    p = str(period or "").strip()
+    if re.fullmatch(r"\d{4}", p):
+        return p, 4, "report", "年报", "年度累计"
+    m_iso = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", p)
+    if m_iso:
+        yr, mo = m_iso.group(1), int(m_iso.group(2))
+        q_map = {3: (1, "一季报"), 6: (2, "中报"), 9: (3, "三季报"), 12: (4, "年报")}
+        q, kind = q_map.get(mo, (4, "期末时点"))
+        return yr, q, "report", kind, "期末时点"
+    m_cum = re.fullmatch(r"(\d{4})Q1-Q([2-4])", p)
+    if m_cum:
+        yr, q = m_cum.group(1), int(m_cum.group(2))
+        kind = {2: "中报", 3: "三季报", 4: "年报"}[q]
+        return yr, q, "report", kind, f"{kind}累计"
+    m_q = re.fullmatch(r"(\d{4})Q([1-4])", p)
+    if m_q:
+        yr, q = m_q.group(1), int(m_q.group(2))
+        if q == 1:
+            return yr, 1, "report", "一季报", "一季报"
+        return yr, q, "quarter", f"第{q}季度", "单季度"
+    return None
+
+
 def _build_flow_data(normalized: dict[str, Any]) -> dict[str, Any]:
-    """Compute profit sankey flows per period (in 亿元) when full income statement lines exist."""
+    """Compute profit & cash sankey flows per period (in 亿元) matching report-interactions.js."""
     records = normalized.get("records", [])
     by_period: dict[str, dict[str, Decimal]] = {}
     for r in records:
@@ -382,13 +422,57 @@ def _build_flow_data(normalized: dict[str, Any]) -> dict[str, Any]:
     periods = sorted(by_period.keys(), key=_period_sort_key)
     for p in periods:
         pg = profit_graph(val_fn, sum_fn, p)
-        if pg:
-            flow_by_period[p] = {"profit_sankey": pg, "cash_sankey": None}
+        cg = cash_graph(val_fn, sum_fn, p)
+        if pg or cg:
+            label = _period_display_label(p)
+            rev_v = val_fn(p, "revenue")
+            np_v = val_fn(p, "net_profit")
+            ocf_v = val_fn(p, "operating_cash_flow")
+            icf_v = val_fn(p, "investing_cash_flow")
+            fcf_v = val_fn(p, "financing_cash_flow")
+            profit_entry = (
+                {
+                    "graph": pg,
+                    "scope_text": f"{label} 合并口径利润表拆解（单位：亿元），未单列项目保留在勾稽差额。",
+                    "reading": (
+                        f"{label} 营业收入 {float(rev_v):,.2f} 亿元，净利润 {float(np_v):,.2f} 亿元。"
+                        if rev_v is not None and np_v is not None
+                        else f"{label} 利润流向拆解。"
+                    ),
+                }
+                if pg
+                else None
+            )
+            cash_entry = (
+                {
+                    "graph": cg,
+                    "scope_text": f"{label} 合并口径现金流量表拆解（单位：亿元），负值以反向流表示。",
+                    "reading": (
+                        f"{label} 经营/投资/筹资现金流净额分别为 {float(ocf_v):,.2f} / {float(icf_v):,.2f} / {float(fcf_v):,.2f} 亿元。"
+                        if ocf_v is not None and icf_v is not None and fcf_v is not None
+                        else f"{label} 现金流向拆解。"
+                    ),
+                }
+                if cg
+                else None
+            )
+            flow_by_period[p] = {
+                "label": label,
+                "profit": profit_entry,
+                "cash": cash_entry,
+            }
     order = sorted(flow_by_period.keys(), key=_period_sort_key)
-    latest_profit = flow_by_period[order[-1]]["profit_sankey"] if order else None
+    latest_profit = next(
+        (flow_by_period[p]["profit"]["graph"] for p in reversed(order) if flow_by_period[p].get("profit")),
+        None,
+    )
+    latest_cash = next(
+        (flow_by_period[p]["cash"]["graph"] for p in reversed(order) if flow_by_period[p].get("cash")),
+        None,
+    )
     return {
         "profit_sankey": latest_profit,
-        "cash_sankey": None,
+        "cash_sankey": latest_cash,
         "flow_by_period": flow_by_period,
         "flow_period_order": order,
     }
@@ -407,10 +491,19 @@ def _collect_field_series_yi(normalized: dict[str, Any], field: str) -> dict[str
     return dict(sorted(out.items(), key=lambda kv: _period_sort_key(kv[0])))
 
 
+_METRIC_ID_ALIASES: dict[str, set[str]] = {
+    "debt_to_asset_ratio": {"debt_to_assets", "debt_to_asset_ratio"},
+    "debt_to_assets": {"debt_to_assets", "debt_to_asset_ratio"},
+    "cash_to_revenue_ratio": {"cash_received_to_revenue", "cash_to_revenue_ratio"},
+    "cash_received_to_revenue": {"cash_received_to_revenue", "cash_to_revenue_ratio"},
+}
+
+
 def _collect_metric_series(metrics: dict[str, Any], metric_id: str) -> dict[str, float]:
     out: dict[str, float] = {}
+    accepted = _METRIC_ID_ALIASES.get(metric_id, {metric_id})
     for m in metrics.get("metrics", []):
-        if m.get("metric_id") != metric_id:
+        if m.get("metric_id") not in accepted:
             continue
         v = _safe_float(m.get("value"))
         if v is not None:
@@ -418,10 +511,45 @@ def _collect_metric_series(metrics: dict[str, Any], metric_id: str) -> dict[str,
     return dict(sorted(out.items(), key=lambda kv: _period_sort_key(kv[0])))
 
 
+def _compute_ocf_to_net_profit(ocf: dict[str, float], np_: dict[str, float]) -> dict[str, float]:
+    """Compute net-profit cash ratio (OCF / Net Profit) for overlapping positive-profit periods."""
+    out: dict[str, float] = {}
+    for p, ocf_val in ocf.items():
+        np_val = np_.get(p)
+        if np_val is not None and np_val > 0:
+            out[p] = round(ocf_val / np_val, 4)
+    return dict(sorted(out.items(), key=lambda kv: _period_sort_key(kv[0])))
+
+
+def _find_comparable_period_pair(series: dict[str, float]) -> tuple[str, float, str, float] | None:
+    """Return the latest comparable (prev_period, prev_val, curr_period, curr_val) pair.
+
+    Avoids comparing an interim cumulative period (e.g. 2026Q1-Q3, 9 months) against a full
+    annual period (e.g. 2025, 12 months). Prefers same-period YoY for the latest interim period,
+    otherwise falls back to the latest two full annual periods.
+    """
+    if len(series) < 2:
+        return None
+    ordered = sorted(series.items(), key=lambda kv: _period_sort_key(kv[0]))
+    curr_p, curr_v = ordered[-1]
+    m_interim = re.fullmatch(r"(\d{4})(Q1(?:-Q[2-4])?|Q[2-4])", curr_p)
+    if m_interim:
+        prev_yoy = f"{int(m_interim.group(1)) - 1}{m_interim.group(2)}"
+        if prev_yoy in series:
+            return prev_yoy, series[prev_yoy], curr_p, curr_v
+    annuals = [(p, v) for p, v in ordered if re.fullmatch(r"\d{4}", p)]
+    if len(annuals) >= 2:
+        (p1, v1), (p2, v2) = annuals[-2], annuals[-1]
+        return p1, v1, p2, v2
+    return None
+
+
 def _build_chart_series(
     normalized: dict[str, Any],
     metrics: dict[str, Any],
     public_ratios: dict[str, dict[str, float]],
+    *,
+    is_fin_inst: bool = False,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Build ANALYSIS_JSON chart_series & metric_catalog for interactive charts."""
     rev = _collect_field_series_yi(normalized, "revenue")
@@ -446,11 +574,36 @@ def _build_chart_series(
             return series[p]
         if f"{p}-12-31" in series:
             return series[f"{p}-12-31"]
+        m_cum = re.fullmatch(r"(\d{4})Q1-Q([2-4])", p)
+        if m_cum:
+            end_md = {"2": "06-30", "3": "09-30", "4": "12-31"}[m_cum.group(2)]
+            return series.get(f"{m_cum.group(1)}-{end_md}")
+        m_q1 = re.fullmatch(r"(\d{4})Q1", p)
+        if m_q1:
+            return series.get(f"{m_q1.group(1)}-03-31")
         return None
 
-    chart_series: list[dict[str, Any]] = []
+    # Deduplicate periods where both "2026Q1-Q3" and "2026-09-30" exist (merge into duration key)
+    filtered_periods: list[str] = []
+    duration_dates: set[str] = set()
     for p in periods:
+        m_cum = re.fullmatch(r"(\d{4})Q1-Q([2-4])", p)
+        if m_cum:
+            end_md = {"2": "06-30", "3": "09-30", "4": "12-31"}[m_cum.group(2)]
+            duration_dates.add(f"{m_cum.group(1)}-{end_md}")
+        elif re.fullmatch(r"\d{4}Q1", p):
+            duration_dates.add(f"{p[:4]}-03-31")
+    for p in periods:
+        if p in duration_dates:
+            continue
+        filtered_periods.append(p)
+
+    chart_series: list[dict[str, Any]] = []
+    for p in filtered_periods:
         pr = public_ratios.get(p, {})
+        cr_val = lookup_instant(cr, p) if lookup_instant(cr, p) is not None else pr.get("流动比率")
+        if is_fin_inst and isinstance(cr_val, (int, float)) and cr_val <= 0:
+            cr_val = None
         row: dict[str, Any] = {
             "period": p,
             "revenue": rev.get(p, pr.get("营业收入")),
@@ -459,7 +612,7 @@ def _build_chart_series(
             "total_assets": lookup_instant(ta, p) if lookup_instant(ta, p) is not None else pr.get("总资产"),
             "total_liabilities": lookup_instant(tl, p) if lookup_instant(tl, p) is not None else pr.get("总负债"),
             "debt_to_asset_ratio": lookup_instant(dar, p) if lookup_instant(dar, p) is not None else pr.get("资产负债率"),
-            "current_ratio": lookup_instant(cr, p) if lookup_instant(cr, p) is not None else pr.get("流动比率"),
+            "current_ratio": cr_val,
             "gross_margin": gm.get(p),
             "net_margin": nm.get(p),
         }
@@ -467,14 +620,67 @@ def _build_chart_series(
             row["net_margin"] = round(row["net_profit"] / row["revenue"], 6)
         chart_series.append(row)
 
-    metric_catalog = [
-        {"key": "revenue", "label": "营业收入", "unit": "亿元", "group": "盈利"},
-        {"key": "net_profit", "label": "净利润", "unit": "亿元", "group": "盈利"},
-        {"key": "operating_cash_flow", "label": "经营现金流净额", "unit": "亿元", "group": "现金流"},
-        {"key": "debt_to_asset_ratio", "label": "资产负债率", "unit": "ratio", "group": "偿债"},
-        {"key": "current_ratio", "label": "流动比率", "unit": "倍", "group": "偿债"},
-        {"key": "net_margin", "label": "净利率", "unit": "ratio", "group": "盈利"},
+    metric_specs = [
+        ("revenue", "营业收入", "亿元", "亿元", "盈利", "original", "合并口径营业收入变化趋势，观察主营规模扩张节奏。"),
+        ("net_profit", "净利润", "亿元", "亿元", "盈利", "original", "合并口径净利润变化趋势，需结合经营现金流验证盈利质量。"),
+        ("operating_cash_flow", "经营现金流净额", "亿元", "亿元", "现金流", "original", "经营活动产生的现金流量净额，衡量主业真实造血能力。"),
+        ("gross_margin", "毛利率", "ratio", "%", "盈利", "derived", "反映产品定价权与成本传导能力，需关注异常波动。"),
+        ("net_margin", "净利率", "ratio", "%", "盈利", "derived", "衡量单位营收的最终留存利润水平。"),
+        ("debt_to_asset_ratio", "资产负债率", "ratio", "%", "偿债", "derived", "总负债占总资产比例，衡量长期财务杠杆水平。"),
+        ("current_ratio", "流动比率", "倍", "倍", "偿债", "derived", "流动资产对流动负债覆盖倍数，衡量短期偿付安全垫。"),
+        ("total_assets", "总资产", "亿元", "亿元", "偿债", "original", "期末资产总规模变化趋势。"),
     ]
+
+    metric_catalog: list[dict[str, Any]] = []
+    for key, name, unit, display_unit, group, origin, scope_text in metric_specs:
+        period_series: dict[str, dict[str, Any]] = {}
+        values_list: list[dict[str, Any]] = []
+        valid_points: list[tuple[str, float]] = []
+        for row in chart_series:
+            p = str(row["period"])
+            val = row.get(key)
+            meta = _parse_period_meta(p)
+            if meta is None:
+                continue
+            yr, q_num, mode, report_kind, basis = meta
+            pt = {
+                "period": p,
+                "year": yr,
+                "quarter": q_num,
+                "mode": mode,
+                "report_kind": report_kind,
+                "basis": basis,
+                "value": val,
+                "value_origin": origin if val is not None else "missing",
+            }
+            period_series[f"{mode}:{p}"] = pt
+            values_list.append(pt)
+            if isinstance(val, (int, float)):
+                valid_points.append((p, float(val)))
+        if valid_points:
+            lp, lv = valid_points[-1]
+            fmt_lv = f"{lv * 100:.2f}%" if unit == "ratio" else f"{lv:,.2f} {display_unit}"
+            reading = f"最新一期（{_period_display_label(lp)}）{name}为 {fmt_lv}；共覆盖 {len(valid_points)} 个可比期间。"
+        elif key == "current_ratio" and is_fin_inst:
+            reading = "当前为金融机构口径，不适用一般工商企业流动比率，保留不可计算，不补零。"
+        else:
+            reading = f"当前资料缺少{name}所需字段，保留不可计算，不补零。"
+        metric_catalog.append(
+            {
+                "id": key,
+                "key": key,
+                "name": name,
+                "label": name,
+                "unit": unit,
+                "display_unit": display_unit,
+                "group": group,
+                "scope_text": scope_text,
+                "reading": reading,
+                "period_type_label": "报告期",
+                "period_series": period_series,
+                "values": values_list,
+            }
+        )
     return chart_series, metric_catalog
 
 
@@ -608,18 +814,25 @@ def _build_financial_analysis(
     ar = _collect_field_series_yi(normalized, "accounts_receivable")
     inv = _collect_field_series_yi(normalized, "inventory")
     cash_rev = _collect_metric_series(metrics, "cash_to_revenue_ratio")
-    ocf_np = _collect_metric_series(metrics, "ocf_to_net_profit_ratio")
+    ocf_np = _collect_metric_series(metrics, "ocf_to_net_profit_ratio") or _compute_ocf_to_net_profit(ocf, np_)
 
-    # Backfill from public_ratios if empty
+    def _instant_key(period_str: str) -> str:
+        return f"{period_str}-12-31" if re.fullmatch(r"\d{4}", period_str) else period_str
+
+    # Backfill from public_ratios using normalized instant period keys to avoid duplicating YYYY & YYYY-12-31
     if not cr:
-        cr = {p: v["流动比率"] for p, v in sorted(public_ratios.items()) if "流动比率" in v}
+        cr = {_instant_key(p): v["流动比率"] for p, v in sorted(public_ratios.items()) if "流动比率" in v}
     if not qr:
-        qr = {p: v["速动比率"] for p, v in sorted(public_ratios.items()) if "速动比率" in v}
+        qr = {_instant_key(p): v["速动比率"] for p, v in sorted(public_ratios.items()) if "速动比率" in v}
     if is_fin_inst:
         cr = {p: val for p, val in cr.items() if val > 0}
         qr = {p: val for p, val in qr.items() if val > 0}
-    if not dar:
-        dar = {p: v["资产负债率"] for p, v in sorted(public_ratios.items()) if "资产负债率" in v}
+    for p, v in sorted(public_ratios.items()):
+        if "资产负债率" in v:
+            ik = _instant_key(p)
+            if ik not in dar:
+                dar[ik] = v["资产负债率"]
+    dar = dict(sorted(dar.items(), key=lambda kv: _period_sort_key(kv[0])))
     if not rev:
         rev = {p: v["营业收入"] for p, v in sorted(public_ratios.items()) if "营业收入" in v}
     if not np_:
@@ -1148,15 +1361,21 @@ def _build_eight_dim_risks(
     rev_vals = list(rev.values())
     np_vals = list(np_.values())
     profit_alert = False
+    comparable_np = _find_comparable_period_pair(np_)
     if np_vals and np_vals[-1] < 0:
         profit_alert = True
         p_title = "最新一期净利润为负"
         p_fact = f"最新期间净利润 {np_vals[-1]:,.2f} 亿元，营业收入 {rev_vals[-1]:,.2f} 亿元。" if rev_vals else f"最新期间净利润 {np_vals[-1]:,.2f} 亿元。"
-    elif len(np_vals) >= 2 and np_vals[-2] > 0 and (np_vals[-1] - np_vals[-2]) / abs(np_vals[-2]) <= -0.25:
-        profit_alert = True
-        chg = (np_vals[-1] - np_vals[-2]) / abs(np_vals[-2]) * 100.0
-        p_title = "净利润同比大幅下滑"
-        p_fact = f"净利润由 {np_vals[-2]:,.2f} 亿元降至 {np_vals[-1]:,.2f} 亿元（变动 {chg:.1f}%）。"
+    elif comparable_np is not None:
+        prev_p, prev_v, curr_p, curr_v = comparable_np
+        if prev_v > 0 and (curr_v - prev_v) / abs(prev_v) <= -0.25:
+            profit_alert = True
+            chg = (curr_v - prev_v) / abs(prev_v) * 100.0
+            p_title = "净利润同比大幅下滑"
+            p_fact = f"净利润由 {prev_p} 的 {prev_v:,.2f} 亿元降至 {curr_p} 的 {curr_v:,.2f} 亿元（同口径变动 {chg:.1f}%）。"
+        else:
+            p_title = ""
+            p_fact = ""
     else:
         p_title = ""
         p_fact = ""
@@ -1217,6 +1436,25 @@ def _build_eight_dim_risks(
                 "verify": "核对近12个月银行对公流水、期后应收回款及票据贴现入账情况。",
                 "sourceRefs": ["现金流排查·经营净现金流核查"],
                 "summary": True,
+            }
+        )
+    elif ocf_vals:
+        risks.append(
+            {
+                "id": "cashflow-bank-flow-pending",
+                "dimension": "cashflow",
+                "kind": "pending",
+                "level": "gray",
+                "conclusionStatus": "unknown",
+                "title": "经营现金流为正，银行流水与受限资金待核",
+                "conclusion": f"已取得 {len(ocf_vals)} 期现金流量表，最新一期经营活动现金流量净额 {ocf_vals[-1]:,.2f} 亿元（为正），但尚未核对近12个月主要银行对公流水及受限资金明细，可支配现金与实际回款节奏仍需复核。",
+                "marketingImpact": "已具备基础现金流画像，首访结合主要结算行流水与受限资金明细核验现金管理与结算切口。",
+                "changeCondition": "客户补充近12个月主要结算行流水汇总及货币资金受限说明。",
+                "missing": "近12个月主要银行对公账户流水及货币资金受限明细",
+                "blockedJudgment": "账面现金流与银行结算流水一致性及可自由支配现金规模判断",
+                "unlock": "可验证真实回款沉淀并评估结算与现金管理合作空间",
+                "sourceRefs": ["现金流排查·收现与流水核查"],
+                "summary": False,
             }
         )
     else:
@@ -1317,6 +1555,21 @@ def _build_eight_dim_risks(
     return risks
 
 
+def _select_latest_hydc_notes(hydc_notes: dict[str, Any] | None) -> tuple[str | None, dict[str, dict[str, float]]]:
+    """Select the richest/latest period from HYDC notes (preferring latest full annual report)."""
+    if not isinstance(hydc_notes, dict) or not hydc_notes:
+        return None, {}
+    annual_keys = sorted((k for k in hydc_notes if re.fullmatch(r"\d{4}", str(k)) and hydc_notes.get(k)), key=_period_sort_key)
+    if annual_keys:
+        p = annual_keys[-1]
+        return str(p), hydc_notes[p]
+    all_keys = sorted((k for k in hydc_notes if hydc_notes.get(k)), key=_period_sort_key)
+    if not all_keys:
+        return None, {}
+    p = all_keys[-1]
+    return str(p), hydc_notes[p]
+
+
 def _build_fraud_scans(
     bundle: dict[str, Any],
     normalized: dict[str, Any],
@@ -1326,9 +1579,10 @@ def _build_fraud_scans(
     """Deterministic 16-item 3-chain fraud pre-scan (revenue 6, profit 5, debt 5)."""
     rev = _collect_field_series_yi(normalized, "revenue") or {p: v["营业收入"] for p, v in sorted(public_ratios.items()) if "营业收入" in v}
     np_ = _collect_field_series_yi(normalized, "net_profit") or {p: v["净利润"] for p, v in sorted(public_ratios.items()) if "净利润" in v}
+    ocf = _collect_field_series_yi(normalized, "operating_cash_flow")
     ar = _collect_field_series_yi(normalized, "accounts_receivable")
     cash_rev = _collect_metric_series(metrics, "cash_to_revenue_ratio")
-    ocf_np = _collect_metric_series(metrics, "ocf_to_net_profit_ratio")
+    ocf_np = _collect_metric_series(metrics, "ocf_to_net_profit_ratio") or _compute_ocf_to_net_profit(ocf, np_)
     dar = _collect_metric_series(metrics, "debt_to_asset_ratio") or {p: v["资产负债率"] for p, v in sorted(public_ratios.items()) if "资产负债率" in v}
     sc_data = bundle.get("supply_chain") or {}
     conc = sc_data.get("集中度") if isinstance(sc_data.get("集中度"), dict) else {}
@@ -1525,17 +1779,57 @@ def _build_fraud_scans(
             )
         )
 
+    note_period, latest_notes = _select_latest_hydc_notes(bundle.get("hydc_notes"))
+
     # P3: 费用资本化与期间费用压降
-    profit_scans.append(
-        make_unknown(
-            "fraud-profit-expense-cap",
-            "期间费用压降与研发／在建工程资本化",
-            "排查研发支出过度资本化、利息资本化或费用体外代付以虚增当期利润。",
-            "未提供研发支出资本化明细、在建工程转固进度及费用附注",
-            "大型项目确处开发阶段或新产线建设期内合理资本化",
-            "研发费用加计扣除台账、开发支出明细及在建工程明细",
+    rd_note = latest_notes.get("rd_expenditure_breakdown") or {}
+    fin_note = latest_notes.get("finance_expense_breakdown") or {}
+    p3_ev_parts: list[str] = []
+    rd_total = rd_note.get("合计")
+    rd_exp = rd_note.get("其中:费用化研发支出") or rd_note.get("费用化研发支出")
+    int_cap = fin_note.get("利息资本化")
+    if rd_total is not None and rd_exp is not None and rd_total > 0:
+        cap_amt = max(0.0, round(rd_total - rd_exp, 4))
+        cap_ratio = cap_amt / rd_total
+        p3_ev_parts.append(f"{note_period}年报附注研发支出合计 {rd_total:,.2f} 亿元、费用化 {rd_exp:,.2f} 亿元（推算资本化占比 {cap_ratio * 100:.1f}%）")
+    elif rd_total is not None:
+        p3_ev_parts.append(f"{note_period}年报附注研发支出合计 {rd_total:,.2f} 亿元")
+    if int_cap is not None:
+        p3_ev_parts.append(f"财务费用附注利息资本化 {int_cap:,.2f} 亿元")
+    if p3_ev_parts:
+        is_high_cap = (
+            rd_total is not None
+            and rd_exp is not None
+            and rd_total > 0
+            and (rd_total - rd_exp) / rd_total >= 0.30
         )
-    )
+        profit_scans.append(
+            {
+                "id": "fraud-profit-expense-cap",
+                "title": "期间费用压降与研发／在建工程资本化",
+                "scan": "排查研发支出过度资本化、利息资本化或费用体外代付以虚增当期利润。",
+                "status": "attention" if is_high_cap else "clear",
+                "conclusion": (
+                    f"附注显示研发资本化比例偏高（{'；'.join(p3_ev_parts)}），须核实资本化时点与在建工程转固标准。"
+                    if is_high_cap
+                    else f"公开财务附注已披露研发支出与利息资本化构成（{'；'.join(p3_ev_parts)}），未见明显过度资本化信号，首访可结合加计扣除台账复核。"
+                ),
+                "evidence": "；".join(p3_ev_parts) + "。",
+                "alternative": "大型项目确处开发阶段或新产线建设期内合理资本化。",
+                "materials": "研发费用加计扣除台账、开发支出明细及在建工程转固台账。",
+            }
+        )
+    else:
+        profit_scans.append(
+            make_unknown(
+                "fraud-profit-expense-cap",
+                "期间费用压降与研发／在建工程资本化",
+                "排查研发支出过度资本化、利息资本化或费用体外代付以虚增当期利润。",
+                "未提供研发支出资本化明细、在建工程转固进度及费用附注",
+                "大型项目确处开发阶段或新产线建设期内合理资本化",
+                "研发费用加计扣除台账、开发支出明细及在建工程明细",
+            )
+        )
     # P4: 非经常性损益与政府补助依赖
     profit_scans.append(
         make_unknown(
@@ -1548,30 +1842,96 @@ def _build_fraud_scans(
         )
     )
     # P5: 减值计提充分性
-    profit_scans.append(
-        make_unknown(
-            "fraud-profit-impairment",
-            "应收、存货及商誉减值计提充分性",
-            "排查坏账准备、存货跌价及商誉减值计提是否明显低于账龄/库龄风险水平。",
-            "未提供坏账准备计提政策、账龄迁移率及存货跌价测试底稿",
-            "核心客户资信极佳或存货为通用大宗商品且价格上行",
-            "信用减值与资产减值明细表、应收账龄及商誉减值测试报告",
-        )
+    ar_aging = latest_notes.get("ar_aging") or {}
+    cf_ind = latest_notes.get("cf_indirect_notes") or {}
+    ar_total = ar_aging.get("合计")
+    ar_gt1 = sum(
+        v
+        for k, v in ar_aging.items()
+        if k != "合计" and any(tok in k for tok in ("1至2年", "2至3年", "3年以上", "1年以上", "2年以上"))
     )
+    gt1_ratio = (ar_gt1 / ar_total) if (ar_total and ar_total > 0) else None
+    p5_ev_parts: list[str] = []
+    if ar_total is not None and gt1_ratio is not None:
+        p5_ev_parts.append(f"{note_period}附注应收账款账面余额 {ar_total:,.2f} 亿元，其中1年以上 {ar_gt1:,.2f} 亿元（占比 {gt1_ratio * 100:.2f}%）")
+    if "资产减值准备" in cf_ind:
+        p5_ev_parts.append(f"现金流附注资产减值准备 {cf_ind['资产减值准备']:,.2f} 亿元")
+    if "信用减值损失" in cf_ind:
+        p5_ev_parts.append(f"信用减值损失 {cf_ind['信用减值损失']:,.2f} 亿元")
+    if p5_ev_parts:
+        is_aging_warn = gt1_ratio is not None and gt1_ratio >= 0.20
+        profit_scans.append(
+            {
+                "id": "fraud-profit-impairment",
+                "title": "应收、存货及商誉减值计提充分性",
+                "scan": "排查坏账准备、存货跌价及商誉减值计提是否明显低于账龄/库龄风险水平。",
+                "status": "attention" if is_aging_warn else "clear",
+                "conclusion": (
+                    f"1年以上长账龄应收占比较高（{'；'.join(p5_ev_parts)}），须重点核查坏账计提比例与期后回款。"
+                    if is_aging_warn
+                    else f"公开附注已披露应收账龄及减值准备（{'；'.join(p5_ev_parts)}），长账龄占比可控，仍须首访核对存货库龄与跌价测试口径。"
+                ),
+                "evidence": "；".join(p5_ev_parts) + "。",
+                "alternative": "核心客户资信优良、质保金跨期结算或存货为通用大宗商品。",
+                "materials": "坏账准备计提政策、存货库龄及商誉减值测试底稿。",
+            }
+        )
+    else:
+        profit_scans.append(
+            make_unknown(
+                "fraud-profit-impairment",
+                "应收、存货及商誉减值计提充分性",
+                "排查坏账准备、存货跌价及商誉减值计提是否明显低于账龄/库龄风险水平。",
+                "未提供坏账准备计提政策、账龄迁移率及存货跌价测试底稿",
+                "核心客户资信极佳或存货为通用大宗商品且价格上行",
+                "信用减值与资产减值明细表、应收账龄及商誉减值测试报告",
+            )
+        )
 
     # Debt chain (5 items)
     debt_scans: list[dict[str, Any]] = []
     # D1: 存贷双高与受限资金
-    debt_scans.append(
-        make_unknown(
-            "fraud-debt-cash-borrowing",
-            "存贷双高与货币资金受限排查",
-            "比对账面货币资金与有息负债规模及利息收益率，识别大额受限资金或资金被关联方占用。",
-            "未提供货币资金受限明细、利息收入及分项有息借款余额",
-            "票据保证金、外币留存或集团资金归集导致账面资金与借款并存",
-            "货币资金受限明细表、定期存单质押清单及银行存款函证/对账单",
+    cash_note = latest_notes.get("cash_breakdown") or {}
+    if cash_note and ("其他货币资金" in cash_note or "银行存款" in cash_note):
+        c_tot = cash_note.get("合计")
+        c_other = cash_note.get("其他货币资金")
+        c_bank = cash_note.get("银行存款")
+        other_ratio = (c_other / c_tot) if (c_tot and c_tot > 0 and c_other is not None) else None
+        ev_parts = [f"{note_period}附注货币资金构成："]
+        if c_bank is not None:
+            ev_parts.append(f"银行存款 {c_bank:,.2f} 亿元")
+        if c_other is not None:
+            ev_parts.append(
+                f"其他货币资金 {c_other:,.2f} 亿元" + (f"（占 {other_ratio * 100:.2f}%）" if other_ratio is not None else "")
+            )
+        is_restricted_warn = other_ratio is not None and other_ratio >= 0.25
+        debt_scans.append(
+            {
+                "id": "fraud-debt-cash-borrowing",
+                "title": "存贷双高与货币资金受限排查",
+                "scan": "比对账面货币资金与有息负债规模及利息收益率，识别大额受限资金或资金被关联方占用。",
+                "status": "attention" if is_restricted_warn else "clear",
+                "conclusion": (
+                    f"其他货币资金占比偏高（{'、'.join(ev_parts[1:])}），须重点核实票据保证金、质押存单等受限原因与可动用现金余额。"
+                    if is_restricted_warn
+                    else f"公开附注已披露货币资金结构（{'、'.join(ev_parts[1:])}），其他货币资金占比可控，首访仍须核对受限明细及银行对账单。"
+                ),
+                "evidence": ev_parts[0] + "、".join(ev_parts[1:]) + "。",
+                "alternative": "票据保证金、外币留存或集团资金归集导致其他货币资金并存。",
+                "materials": "货币资金受限明细表、定期存单质押清单及银行存款函证/对账单。",
+            }
         )
-    )
+    else:
+        debt_scans.append(
+            make_unknown(
+                "fraud-debt-cash-borrowing",
+                "存贷双高与货币资金受限排查",
+                "比对账面货币资金与有息负债规模及利息收益率，识别大额受限资金或资金被关联方占用。",
+                "未提供货币资金受限明细、利息收入及分项有息借款余额",
+                "票据保证金、外币留存或集团资金归集导致账面资金与借款并存",
+                "货币资金受限明细表、定期存单质押清单及银行存款函证/对账单",
+            )
+        )
     # D2: 表外担保与隐性债务
     if judicial_cnt > 0:
         debt_scans.append(
@@ -1687,6 +2047,10 @@ def _build_material_catalog(
     has_risk = mcp_status.get("risk") == "ok"
     has_upload = data_mode in ("dual_source", "upload_only")
     has_full_public = bool(scope.get("has_full_public_statements"))
+    note_period, latest_notes = _select_latest_hydc_notes(bundle.get("hydc_notes"))
+    has_asset_notes = bool(
+        latest_notes.get("cash_breakdown") or latest_notes.get("ar_aging") or latest_notes.get("inventory_breakdown")
+    )
 
     catalog: list[dict[str, Any]] = [
         {
@@ -1797,11 +2161,19 @@ def _build_material_catalog(
             "timing": "后续补件",
             "lookFor": "保证金/冻结资金占比、1年以上应收账龄、滞销存货及核心不动产抵押状态",
             "stage": "后续补",
-            "coverage": "missing",
-            "acquisitionChannel": "customer",
-            "sourceLabel": "客户提供·资产明细与抵质押台账",
-            "evidence": "",
-            "remainingGap": "需补充货币资金受限说明、应收账龄表、存货库龄及抵质押资产清单。",
+            "coverage": "partial" if has_asset_notes else "missing",
+            "acquisitionChannel": "hybrid" if has_asset_notes else "customer",
+            "sourceLabel": "行业洞察·HYDC财务附注＋客户提供" if has_asset_notes else "客户提供·资产明细与抵质押台账",
+            "evidence": (
+                f"已通过行业洞察（HYDC）取得 {note_period} 期财务附注（含货币资金结构、应收账龄或存货构成），但具体受限原因与抵质押权属仍待核实。"
+                if has_asset_notes
+                else ""
+            ),
+            "remainingGap": (
+                "公开附注已覆盖基础结构，仍需补充货币资金受限原因明细、存货库龄及核心资产抵质押清单。"
+                if has_asset_notes
+                else "需补充货币资金受限说明、应收账龄表、存货库龄及抵质押资产清单。"
+            ),
         },
         {
             "id": "mat-rel-01",
@@ -1894,7 +2266,12 @@ def _default_rating(
     return "C" if red_count >= 1 else "B"
 
 
-def _default_questions(company_name: str, data_mode: str) -> dict[str, list[dict[str, str]]]:
+def _default_questions(
+    company_name: str,
+    data_mode: str,
+    *,
+    has_full_public_statements: bool = False,
+) -> dict[str, list[dict[str, str]]]:
     return {
         "破冰": [
             {
@@ -1931,9 +2308,13 @@ def _default_questions(company_name: str, data_mode: str) -> dict[str, list[dict
         "验证": [
             {
                 "question": (
-                    "本次首访能否协助提供近三年审计报告（含附注）及最新一期完整三表，便于我们准确梳理财务画像？"
-                    if data_mode in ("public_only", "limited_no_financials")
-                    else "上传报表与公开口径或附注细节能否对照审计报告及近一年纳税申报表做一次口径核对？"
+                    "公开合并三表已初步梳理，本次首访能否协助核对审计报告签章页、关键科目附注及近一年纳税申报表？"
+                    if (data_mode == "public_only" and has_full_public_statements)
+                    else (
+                        "本次首访能否协助提供近三年审计报告（含附注）及最新一期完整三表，便于我们准确梳理财务画像？"
+                        if data_mode in ("public_only", "limited_no_financials")
+                        else "上传报表与公开口径或附注细节能否对照审计报告及近一年纳税申报表做一次口径核对？"
+                    )
                 ),
                 "listen": "听企业资料配合度、财务规范性及报表口径一致性。",
             },
@@ -1960,6 +2341,10 @@ def _cap_editorial_input(payload: dict[str, Any], max_bytes: int = EDITORIAL_INP
             trimmed[list_key] = trimmed[list_key][:3]
             if len(json.dumps(trimmed, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) <= max_bytes:
                 return trimmed
+    if len(json.dumps(trimmed, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > max_bytes:
+        trimmed.pop("financial_notes_summary", None)
+        if len(json.dumps(trimmed, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) <= max_bytes:
+            return trimmed
     for list_key in ("announcements", "opinions", "credit_lines", "supply_chain_top"):
         if list_key in trimmed:
             trimmed[list_key] = []
@@ -1987,14 +2372,16 @@ def build_materials(work_dir: Path, bundle: dict[str, Any]) -> dict[str, Any]:
     hydc_records = bundle.get("hydc_records") or []
     if hydc_records:
         source_inventory.append({"type": "industry_insight", "name": "行业洞察·HYDC公开三表", "status": "ok", "records": len(hydc_records)})
-    if public_records:
-        source_inventory.append({"type": "industry_insight", "name": "行业洞察·get_enterprise_finance_report", "status": "ok", "records": len(public_records)})
+    mcp_only_count = max(0, len(public_records) - len(hydc_records))
+    if mcp_only_count > 0 or (not hydc_records and public_records):
+        source_inventory.append({"type": "industry_insight", "name": "行业洞察·get_enterprise_finance_report", "status": "ok", "records": mcp_only_count or len(public_records)})
 
     normalized, metrics = _run_calculation_pipeline(work_dir, scope, merged_records, conflicts, source_inventory)
     flow = _build_flow_data(normalized)
     _write_json(work_dir / "flow.json", flow)
 
-    chart_series, metric_catalog = _build_chart_series(normalized, metrics, public_ratios)
+    is_fin_inst = _is_financial_institution(company_name, bundle.get("basic"))
+    chart_series, metric_catalog = _build_chart_series(normalized, metrics, public_ratios, is_fin_inst=is_fin_inst)
     statement_tables = _build_statement_tables(normalized)
 
     has_full_public = bool(scope.get("has_full_public_statements"))
@@ -2030,7 +2417,6 @@ def build_materials(work_dir: Path, bundle: dict[str, Any]) -> dict[str, Any]:
         )
     )
 
-    is_fin_inst = _is_financial_institution(company_name, bundle.get("basic"))
     financial_analysis = _build_financial_analysis(
         normalized,
         metrics,
@@ -2044,7 +2430,7 @@ def build_materials(work_dir: Path, bundle: dict[str, Any]) -> dict[str, Any]:
     fraud_scans = _build_fraud_scans(bundle, normalized, metrics, public_ratios)
     material_catalog = _build_material_catalog(bundle, conflicts)
     default_rating = _default_rating(data_mode, risks)
-    questions = _default_questions(company_name, data_mode)
+    questions = _default_questions(company_name, data_mode, has_full_public_statements=has_full_public)
 
     first_id = next((r["title"] for r in risks if r["kind"] == "identified" and r.get("summary")), "财务口径或风险线索待核")
     first_pd = next((r["title"] for r in risks if r["kind"] == "pending" and r.get("summary")), "完整三表与现金流质量")
@@ -2112,6 +2498,9 @@ def build_materials(work_dir: Path, bundle: dict[str, Any]) -> dict[str, Any]:
     ann_data = bundle.get("announcement") or {}
     op_data = bundle.get("opinion") or {}
 
+    note_period, latest_notes = _select_latest_hydc_notes(bundle.get("hydc_notes"))
+    notes_summary = {"period": note_period, **latest_notes} if latest_notes else {}
+
     editorial_input: dict[str, Any] = {
         "company": {
             "name": company_name,
@@ -2123,11 +2512,13 @@ def build_materials(work_dir: Path, bundle: dict[str, Any]) -> dict[str, Any]:
             "established": basic.get("成立日期") or "",
             "data_mode": data_mode,
             "has_full_statements": has_full_statements,
+            "has_hydc_notes": bool(latest_notes),
             "public_statement_source": public_statement_source,
             "data_period": data_period,
             "rating_cap": "D" if data_mode == "limited_no_financials" else ("A" if has_full_statements else "B"),
         },
         "financial_series": chart_series[-5:],
+        **({"financial_notes_summary": notes_summary} if notes_summary else {}),
         "main_business_breakdown": _extract_main_business_breakdown(finance_report),
         "conflicts": conflicts[:5],
         "supply_chain_summary": {

@@ -36,7 +36,9 @@ def build_runs_filter(
     if who_ids is not None:
         where.append(f"{alias}.user_id = ANY(string_to_array(:who_ids, ','))")
         params["who_ids"] = who_ids
-    if status:
+    if status == "failed":
+        where.append(f"{alias}.status IN ('error', 'timeout', 'interrupted')")
+    elif status:
         where.append(f"{alias}.status = :status")
         params["status"] = status
     if origin == "interactive":
@@ -77,8 +79,9 @@ ORDER BY 2 DESC
 
 ERROR_RECENT = f"""
 SELECT r.run_id, r.thread_id, r.user_id, r.status, r.model_name, r.error,
+       r.total_input_tokens, r.total_output_tokens, r.token_usage_by_model,
        r.created_at, r.updated_at, r.first_human_message,
-       e.error_type
+       coalesce(e.error_type, nullif(split_part(r.error, ':', 1), ''), 'unknown') AS error_type
 FROM runs r
 LEFT JOIN LATERAL (
     SELECT event_metadata::jsonb ->> 'error_type' AS error_type
@@ -100,7 +103,7 @@ SELECT r.created_at::date AS day,
 FROM runs r
 WHERE __WHERE__
 GROUP BY 1
-ORDER BY 1
+ORDER BY 1 DESC
 """
 
 OUTLIER_STATS = """
@@ -117,7 +120,8 @@ WHERE __WHERE__
 
 OUTLIER_SELECT = """
 SELECT r.run_id, r.thread_id, r.user_id, r.status, r.model_name,
-       r.total_tokens, r.llm_call_count, r.created_at, r.updated_at,
+       r.total_tokens, r.total_input_tokens, r.total_output_tokens, r.token_usage_by_model,
+       r.llm_call_count, r.created_at, r.updated_at,
        r.first_human_message, u.email
 FROM runs r
 LEFT JOIN users u ON u.id = r.user_id
@@ -132,7 +136,8 @@ OUTLIER_CALLS = OUTLIER_SELECT.format(order="r.llm_call_count DESC")
 
 STALE_RUNS = """
 SELECT r.run_id, r.thread_id, r.user_id, r.status, r.model_name,
-       r.total_tokens, r.llm_call_count, r.created_at, r.updated_at,
+       r.total_tokens, r.total_input_tokens, r.total_output_tokens, r.token_usage_by_model,
+       r.llm_call_count, r.created_at, r.updated_at,
        r.first_human_message, u.email
 FROM runs r
 LEFT JOIN users u ON u.id = r.user_id
@@ -155,7 +160,7 @@ SELECT r.created_at::date AS day,
 FROM runs r
 WHERE __WHERE__
 GROUP BY 1
-ORDER BY 1
+ORDER BY 1 DESC
 """
 
 TREND_PERCENTILES = """
@@ -165,7 +170,7 @@ SELECT r.created_at::date AS day,
 FROM runs r
 WHERE __WHERE__ AND r.status = 'success'
 GROUP BY 1
-ORDER BY 1
+ORDER BY 1 DESC
 """
 
 TREND_MODELS = """
@@ -204,12 +209,14 @@ SKILLS = (
     + """
 SELECT s ->> 'name' AS skill,
        max(s ->> 'category') AS category,
+       max(s ->> 'description') AS description,
        string_agg(DISTINCT s ->> 'activation', ',') AS activation,
        count(DISTINCT run_id) AS runs,
        max(created_at) AS last_used
 FROM used
+WHERE lower(s ->> 'name') NOT LIKE 'auto-%'
 GROUP BY 1
-ORDER BY 4 DESC
+ORDER BY 5 DESC
 """
 )
 
@@ -218,6 +225,7 @@ SKILL_TOTAL = (
     + """
 SELECT count(DISTINCT run_id) AS runs, count(DISTINCT s ->> 'name') AS skills
 FROM used
+WHERE lower(s ->> 'name') NOT LIKE 'auto-%'
 """
 )
 
@@ -248,6 +256,7 @@ SELECT count(*) AS n
 FROM run_events
 WHERE event_type = 'llm.tool.result'
   AND content LIKE '%describe_skill%'
+  AND content NOT LIKE '%auto-%'
   AND created_at >= now() - make_interval(days => CAST(:days AS int))
 """
 

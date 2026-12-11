@@ -11,10 +11,13 @@ import json
 import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import skills as skills_module  # noqa: E402
 from db import resolve_user_ids  # noqa: E402
+from pricing import estimate_run_cost, fmt_cost  # noqa: E402
 from queries import build_runs_filter  # noqa: E402
 from ui import (  # noqa: E402
     clamp_days,
@@ -81,6 +84,9 @@ def test_filter_builder() -> None:
     assert "who_ids" not in params2
     assert "operation_kind = 'run'" in where2
 
+    where3, _ = build_runs_filter(days=1, status="failed")
+    assert "r.status IN ('error', 'timeout', 'interrupted')" in where3
+
 
 def test_resolve_user_ids() -> None:
     codes = {"u1": "sh001"}
@@ -108,6 +114,44 @@ def test_extract_skill_usages_dedupes() -> None:
     ]
     usages = extract_skill_usages(events)
     assert [u["name"] for u in usages] == ["a", "b"]
+
+
+def test_pricing_peak_idle_cache_and_unpriced() -> None:
+    tz = ZoneInfo("Asia/Shanghai")
+
+    def row(hour: int, usages: dict) -> dict:
+        return {"created_at": datetime(2026, 1, 1, hour, 0, tzinfo=tz), "token_usage_by_model": usages}
+
+    full = {"deepseek-v4.1-flash-1017": {"input_tokens": 1_000_000, "output_tokens": 1_000_000}}
+    peak = estimate_run_cost(row(10, full), tz)
+    assert round(peak.total, 6) == 10.0
+    idle = estimate_run_cost(row(23, full), tz)
+    assert round(idle.total, 6) == 5.0
+
+    cached = estimate_run_cost(
+        row(10, {"deepseek-v4.1-flash-1017": {"input_tokens": 1_000_000, "output_tokens": 0, "cache_read_tokens": 1_000_000}}),
+        tz,
+    )
+    assert round(cached.total, 6) == 0.04
+
+    unpriced = estimate_run_cost(
+        row(10, {"qwen3.8-flash": {"input_tokens": 1_000_000, "output_tokens": 0}}),
+        tz,
+    )
+    assert unpriced.complete is False
+    assert fmt_cost(unpriced) == "—"
+
+
+def test_skill_labels_and_frontmatter(tmp_path) -> None:
+    assert skills_module.activation_label("automatic") == "自动"
+    assert skills_module.activation_label("slash") == "手动"
+    assert skills_module.activation_label("automatic,slash") == "自动、手动"
+    assert skills_module.category_label("public") == "公共"
+
+    path = tmp_path / "demo" / "SKILL.md"
+    path.parent.mkdir()
+    path.write_text("---\nname: demo\ndisplay_name: 演示技能\ndescription: x\n---\n# Demo\n", encoding="utf-8")
+    assert skills_module._parse(path) == ("demo", "演示技能")
 
 
 def test_routes_registered() -> None:

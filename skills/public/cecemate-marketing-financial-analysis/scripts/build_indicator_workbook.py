@@ -126,11 +126,18 @@ def main():
     multi_ws = wb.create_sheet("多期报表", 0)
     multi_ws.delete_rows(1, 1)
     row_cursor = 1
-    for key, label in [("bs", "资产负债表（期末时点）"), ("is", "利润表（单季）"), ("cf", "现金流量表（累计）")]:
+    import re
+
+    for key, default_label in [("bs", "资产负债表（期末时点）"), ("is", "利润表（年度／累计）"), ("cf", "现金流量表（累计）")]:
         table = tables.get(key, {})
         periods = table.get("periods", [])
         if not periods:
             continue
+        if key == "is":
+            is_single_quarter = all(re.fullmatch(r"\d{4}Q[1-4]", str(p)) for p in periods)
+            label = "利润表（单季）" if is_single_quarter else "利润表（年度／累计）"
+        else:
+            label = default_label
         multi_ws.cell(row_cursor, 1, label)
         multi_ws.cell(row_cursor, 2, "单位：" + str(table.get("unit", "亿元")))
         for cell in multi_ws[row_cursor]:

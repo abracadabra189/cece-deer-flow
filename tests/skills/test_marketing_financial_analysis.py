@@ -477,8 +477,20 @@ def _sample_hydc_bs(cutoff: str, cash_yi: float, ar_yi: float, ta_yi: float, tl_
         f"---\n\n"
         f"### 资产负债表附注\n\n"
         f"**货币资金**\n\n"
-        f"| 项目 | 期末余额 |\n|---|---:|\n"
-        f"| 合计 | 999.00 亿 |\n"
+        f"| 项目 | 期初余额 | 期末余额 |\n|---|---:|---:|\n"
+        f"| 银行存款 | 5.00 亿 | {cash_yi - 0.5:.2f} 亿 |\n"
+        f"| 其他货币资金 | 0.40 亿 | 0.50 亿 |\n"
+        f"| 合计 | 5.40 亿 | {cash_yi:.2f} 亿 |\n\n"
+        f"**应收账款**\n\n"
+        f"| 项目 | 期初余额 | 期末余额 |\n|---|---:|---:|\n"
+        f"| 1年以内(含1年) | 1.90 亿 | {ar_yi * 0.9:.2f} 亿 |\n"
+        f"| 1至2年 | 0.15 亿 | {ar_yi * 0.1:.2f} 亿 |\n"
+        f"| 合计 | 2.05 亿 | {ar_yi:.2f} 亿 |\n\n"
+        f"**存货**\n\n"
+        f"| 项目 | 期初余额 | 期末余额 |\n|---|---:|---:|\n"
+        f"| 原材料 | 1.00 亿 | 1.20 亿 |\n"
+        f"| 库存商品 | 1.80 亿 | 2.30 亿 |\n"
+        f"| 合计 | 2.80 亿 | 3.50 亿 |\n"
     )
 
 
@@ -513,7 +525,16 @@ def _sample_hydc_is(cutoff: str, rev_yi: float, cost_yi: float, np_yi: float) ->
             f"| 六、净利润 | {np_yi:.2f} 亿 |\n"
             f"|   归属于母公司所有者的净利润 | {np_yi * 0.95:.2f} 亿 |\n"
             f"|   少数股东损益 | {np_yi * 0.05:.2f} 亿 |\n\n"
-            f"---\n\n### 利润分配表附注\n\n| 项目 | 本期金额 |\n|---|---:|\n| 合计 | 999.00 亿 |\n"
+            f"---\n\n### 利润分配表附注\n\n"
+            f"**财务费用**\n\n"
+            f"| 项目 | 上年同期金额 | 本期金额 |\n|---|---:|---:|\n"
+            f"| 减:利息资本化 | 0.05 亿 | 0.08 亿 |\n"
+            f"| 利息支出 | 0.12 亿 | 0.10 亿 |\n"
+            f"| 合计 | -0.10 亿 | -0.15 亿 |\n\n"
+            f"**研发支出**\n\n"
+            f"| 项目 | 上年同期金额 | 本期金额 |\n|---|---:|---:|\n"
+            f"| 其中:费用化研发支出 | 0.80 亿 | 0.90 亿 |\n"
+            f"| 合计 | 0.80 亿 | 0.90 亿 |\n"
         ),
         "pscnCount": 12,
     }
@@ -541,6 +562,9 @@ def _sample_hydc_cf(cutoff: str, sales_cash_yi: float, ocf_yi: float, capex_yi: 
         f"**📋 五、附注(将净利润调节为经营活动现金流量)**\n\n"
         f"| 项目 | 金额 |\n|------|------:|\n"
         f"| 净利润 | 999.00 亿 |\n"
+        f"| 加:资产减值准备 | 0.18 亿 |\n"
+        f"| 信用减值损失 | 0.06 亿 |\n"
+        f"| 固定资产折旧 | 0.45 亿 |\n"
     )
 
 
@@ -680,7 +704,34 @@ def test_hydc_full_statements_end_to_end_and_rating_a_unlocked(tmp_path: Path) -
     )
     assert receipt["status"] == "ready", receipt["checks"]["errors"]
     assert receipt["rating"] == "A"
-    assert "HYDC" in out_html.read_text(encoding="utf-8")
+    html_text = out_html.read_text(encoding="utf-8")
+    assert "HYDC" in html_text
+
+    # Verify HYDC financial notes ("审计附录"/附注) parsed and surfaced into fraud scans, catalog, and editorial_input
+    assert ed_in["company"]["has_hydc_notes"] is True
+    assert "financial_notes_summary" in ed_in
+    assert ed_in["financial_notes_summary"]["cash_breakdown"]["其他货币资金"] == 0.5
+    assert ed_in["financial_notes_summary"]["rd_expenditure_breakdown"]["合计"] == 0.9
+    assert ed_in["financial_notes_summary"]["cf_indirect_notes"]["资产减值准备"] == 0.18
+    asset_mat = next(m for m in base_fields["materialCatalog"] if m["id"] == "mat-asset-01")
+    assert asset_mat["coverage"] == "partial"
+    assert asset_mat["acquisitionChannel"] == "hybrid"
+    scans_by_id = {
+        s["id"]: s for g in base_fields["fraudScans"].values() for s in g["scans"]
+    }
+    assert scans_by_id["fraud-profit-expense-cap"]["status"] == "clear"
+    assert scans_by_id["fraud-profit-impairment"]["status"] == "clear"
+    assert scans_by_id["fraud-debt-cash-borrowing"]["status"] == "clear"
+
+    # Verify Indicators tab (主要指标) contract: metric_catalog has id/name/period_series & flow_by_period has profit/cash
+    assert base_fields["metric_catalog"]
+    m0 = base_fields["metric_catalog"][0]
+    assert m0["id"] == "revenue" and m0["name"] == "营业收入" and m0["display_unit"] == "亿元"
+    assert m0["period_series"], "metric_catalog must populate period_series for report-interactions.js"
+    assert base_fields["flow_period_order"]
+    latest_flow = base_fields["flow_by_period"][base_fields["flow_period_order"][-1]]
+    assert latest_flow["profit"] and latest_flow["profit"]["graph"]["nodes"]
+    assert latest_flow["cash"] and latest_flow["cash"]["graph"]["nodes"]
 
 
 def test_hydc_no_statements_graceful_fallback(tmp_path: Path) -> None:
@@ -719,6 +770,147 @@ def test_hydc_no_statements_graceful_fallback(tmp_path: Path) -> None:
 
     ed_in = json.loads((work_dir / "editorial_input.json").read_text(encoding="utf-8"))
     assert ed_in["company"]["rating_cap"] == "B"
+
+
+def test_positive_cashflow_period_comparison_fin_inst_and_excel_header(tmp_path: Path) -> None:
+    """Regression suite for 4 audit defects:
+    1) Positive OCF must not emit cashflow-statement-pending or unknown fraud-profit-ocf-gap.
+    2) Interim cumulative period (2026Q1-Q3) must not be compared against full-year (2025).
+    3) Financial institution: debt_to_asset_ratio includes 2026Q1-Q3 (from debt_to_assets),
+       current_ratio=0.0 placeholder is suppressed, solvency periods are not duplicated.
+    4) Excel 多期报表 labels Income Statement as 利润表（年度／累计） for annual/cumulative data.
+    """
+    from openpyxl import load_workbook
+
+    work_dir = tmp_path / "work_insurer"
+    work_dir.mkdir()
+    mcp_res = _sample_mcp_responses("示例人寿保险股份有限公司")
+    mcp_res["search_enterprise_by_name"]["数据"]["匹配企业"]["统一社会信用代码"] = "9110000071092841XX"
+    mcp_res["get_enterprise_basic"]["数据"].update(
+        {
+            "企业名称": "示例人寿保险股份有限公司",
+            "统一社会信用代码": "9110000071092841XX",
+            "所属行业": "保险业",
+        }
+    )
+    mcp_res["get_enterprise_finance_report"]["数据"]["财务指标"] = [
+        {"指标名称": "营业收入", "单位": "亿元", "数据": [{"报告年度": "2022", "值": 8000.0}, {"报告年度": "2023", "值": 8378.0}, {"报告年度": "2024", "值": 5285.0}, {"报告年度": "2025", "值": 5900.0}]},
+        {"指标名称": "净利润", "单位": "亿元", "数据": [{"报告年度": "2022", "值": 320.0}, {"报告年度": "2023", "值": 461.0}, {"报告年度": "2024", "值": 1069.0}, {"报告年度": "2025", "值": 1565.52}]},
+        {"指标名称": "资产负债率", "单位": "%", "数据": [{"报告年度": "2022", "值": 89.5}, {"报告年度": "2023", "值": 90.1}, {"报告年度": "2024", "值": 92.0}, {"报告年度": "2025", "值": 91.5}]},
+        {"指标名称": "流动比率", "单位": "倍", "数据": [{"报告年度": "2022", "值": 0.0}, {"报告年度": "2023", "值": 0.0}, {"报告年度": "2024", "值": 0.0}, {"报告年度": "2025", "值": 0.0}]},
+    ]
+
+    def _insurer_bs(cutoff: str, ta_yi: float, tl_yi: float, te_yi: float) -> str:
+        return (
+            f"### 示例人寿保险(601628) 资产负债表\n\n"
+            f"**截止日期**: {cutoff} | **报表类型**: 合并报表 | **调整**: 未调整 | **单位**: 元\n\n"
+            f"**📋 一、资产**\n\n"
+            f"| 项目 | 金额 |\n|------|------:|\n"
+            f"| 货币资金 | 110.00 亿 |\n"
+            f"| 资产总计 | {ta_yi:.2f} 亿 |\n\n"
+            f"**📋 二、负债**\n\n"
+            f"| 项目 | 金额 |\n|------|------:|\n"
+            f"| 负债合计 | {tl_yi:.2f} 亿 |\n\n"
+            f"**📋 三、所有者权益**\n\n"
+            f"| 项目 | 金额 |\n|------|------:|\n"
+            f"| 所有者权益(或股东权益)合计 | {te_yi:.2f} 亿 |\n"
+        )
+
+    def _insurer_hydc(cmd: str) -> Any:
+        if "queryCompanyID" in cmd:
+            return {
+                "result": {
+                    "list": [
+                        {
+                            "company_code": "100001",
+                            "credit_code": "9110000071092841XX",
+                            "company_name": "示例人寿保险股份有限公司",
+                        }
+                    ]
+                }
+            }
+        if "queryBalanceSheet" in cmd:
+            if "--report-period 2025Q4" in cmd:
+                return _insurer_bs("2025年12月31日", 74000.0, 67710.0, 6290.0)
+            if "--report-period 2024Q4" in cmd:
+                return _insurer_bs("2024年12月31日", 67000.0, 61640.0, 5360.0)
+            if "--report-period 2023Q4" in cmd:
+                return _insurer_bs("2023年12月31日", 58000.0, 52258.0, 5742.0)
+            return _insurer_bs("2026年09月30日", 80000.0, 73464.0, 6536.0)
+        if "queryIncomeStatement" in cmd:
+            if "--report-period 2025Q4" in cmd:
+                return _sample_hydc_is("2025年12月31日", 5900.0, 4200.0, 1565.52)
+            if "--report-period 2024Q4" in cmd:
+                return _sample_hydc_is("2024年12月31日", 5285.0, 3900.0, 1069.0)
+            if "--report-period 2023Q4" in cmd:
+                return _sample_hydc_is("2023年12月31日", 8378.0, 7500.0, 461.0)
+            # 2026Q1-Q3 (9 months) is lower than 2025 full year (12 months), must NOT trigger fake drop
+            return _sample_hydc_is("2026年09月30日", 4100.0, 3000.0, 913.29)
+        if "queryCashFlowStatement" in cmd:
+            if "--report-period 2025Q4" in cmd:
+                return _sample_hydc_cf("2025年12月31日", 6000.0, 4599.25, 100.0)
+            if "--report-period 2024Q4" in cmd:
+                return _sample_hydc_cf("2024年12月31日", 5400.0, 3787.95, 90.0)
+            if "--report-period 2023Q4" in cmd:
+                return _sample_hydc_cf("2023年12月31日", 5000.0, 3843.66, 80.0)
+            return _sample_hydc_cf("2026年09月30日", 4200.0, 3949.90, 70.0)
+        return ""
+
+    marketing_collection.run_collection(
+        work_dir=work_dir,
+        params={"company_name": "示例人寿保险股份有限公司", "credit_code": "9110000071092841XX"},
+        check_cancel=lambda: None,
+        dispatcher=FakeDispatcher(mcp_res),
+        hydc_client=FakeHydcClient(_insurer_hydc),
+    )
+    base_fields = json.loads((work_dir / "base_fields.json").read_text(encoding="utf-8"))
+
+    # 1) Cashflow contradiction fixed in both eight-dim risks & fraud scans
+    risk_ids = {r["id"] for r in base_fields["risks"]}
+    assert "cashflow-statement-pending" not in risk_ids
+    assert "cashflow-bank-flow-pending" in risk_ids
+    scans_by_id = {s["id"]: s for g in base_fields["fraudScans"].values() for s in g["scans"]}
+    assert scans_by_id["fraud-profit-ocf-gap"]["status"] == "clear"
+    assert "净现比" in scans_by_id["fraud-profit-ocf-gap"]["evidence"]
+
+    # 2) Incomparable 2026Q1-Q3 vs 2025 must NOT trigger profit-decline-or-loss
+    assert "profit-decline-or-loss" not in risk_ids
+    assert marketing_brief._find_comparable_period_pair({"2024": 100.0, "2025": 60.0, "2026Q1-Q3": 50.0}) == ("2024", 100.0, "2025", 60.0)
+    assert marketing_brief._find_comparable_period_pair({"2025Q1-Q3": 100.0, "2025": 150.0, "2026Q1-Q3": 70.0}) == ("2025Q1-Q3", 100.0, "2026Q1-Q3", 70.0)
+
+    # 3) Financial institution: debt_to_asset_ratio has 2026Q1-Q3, current_ratio has no 0.0, solvency periods deduped
+    catalog_by_id = {m["id"]: m for m in base_fields["metric_catalog"]}
+    dar_series = catalog_by_id["debt_to_asset_ratio"]["period_series"]
+    assert "report:2026Q1-Q3" in dar_series
+    assert dar_series["report:2026Q1-Q3"]["value"] is not None
+    assert abs(dar_series["report:2026Q1-Q3"]["value"] - 0.9183) < 0.001
+    cr_vals = [pt["value"] for pt in catalog_by_id["current_ratio"]["values"] if pt["value"] is not None]
+    assert cr_vals == [], f"Financial institution current_ratio must suppress 0.0 placeholder, got {cr_vals}"
+    assert "金融机构" in catalog_by_id["current_ratio"]["reading"]
+
+    solvency = next(d for d in base_fields["financialAnalysis"] if d["id"] == "solvency")
+    long_rows = next(s["rows"] for s in solvency["sections"] if s["id"] == "long_term")
+    dar_row = next(r for r in long_rows if r["name"] == "资产负债率")
+    assert "2026-09-30" in dar_row["values"]
+    assert "2022-12-31" in dar_row["values"]
+    assert "2022" not in dar_row["values"], "Instant backfill keys must normalize YYYY -> YYYY-12-31"
+
+    # 4) Excel 多期报表 Income Statement header must be 利润表（年度／累计）
+    ed = json.loads((work_dir / "editorial.template.json").read_text(encoding="utf-8"))
+    ed["rating"] = "A"
+    ed_path = work_dir / "editorial.json"
+    ed_path.write_text(json.dumps(ed, ensure_ascii=False, indent=2), encoding="utf-8")
+    out_html = tmp_path / "out_insurer" / "示例人寿保险股份有限公司信贷财务分析报告.html"
+    out_xlsx = tmp_path / "out_insurer" / "示例人寿保险股份有限公司财务指标附件.xlsx"
+    receipt = render_marketing.render_all(
+        data_dir=work_dir, output_html=out_html, output_xlsx=out_xlsx, editorial_path=ed_path
+    )
+    assert receipt["status"] == "ready", receipt["checks"]["errors"]
+    wb = load_workbook(out_xlsx, read_only=True)
+    multi_a_col = [row[0] for row in wb["多期报表"].iter_rows(values_only=True) if row and row[0]]
+    assert "利润表（年度／累计）" in multi_a_col
+    assert "利润表（单季）" not in multi_a_col
+
 
 
 
