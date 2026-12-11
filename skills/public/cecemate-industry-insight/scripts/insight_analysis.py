@@ -748,6 +748,7 @@ def _company_block(materials: Materials, analysis: Analysis) -> dict[str, Any]:
                 for key, value in qualification.items()
             },
             "enriched": bool(basic or tags or score or listing or ip or qualification),
+            "full_enriched": bool(tags or listing or ip or qualification),
         }
         rows.append(entry)
         analysis.add(entry["value_score"], entry["tech_score"])
@@ -762,6 +763,7 @@ def _company_block(materials: Materials, analysis: Analysis) -> dict[str, Any]:
     block: dict[str, Any] = {"companies": rows, "count": len(rows)}
     analysis.add(len(rows))
     block["enriched_count"] = sum(1 for row in rows if row["enriched"])
+    block["full_enriched_count"] = sum(1 for row in rows if row.get("full_enriched"))
     districts: dict[str, int] = {}
     ownership: dict[str, int] = {}
     listings = 0

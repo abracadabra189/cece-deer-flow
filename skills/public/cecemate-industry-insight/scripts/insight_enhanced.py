@@ -773,7 +773,11 @@ def emit_enterprise_analysis(
         f"其余为非上市头部企业。"
     )
     if enriched_count:
-        sentence += f"上述企业中有 {fmt_num(enriched_count)} 家已通过企业明细接口补充工商、标签、评分、知产与资质信息。"
+        sentence += f"上述企业中有 {fmt_num(enriched_count)} 家已通过企业明细接口补充工商与评分信息"
+        full_count = to_float(companies.get("full_enriched_count")) or 0
+        if full_count:
+            sentence += f"，其中 {fmt_num(full_count)} 家另补充标签、上市进程、知产与资质明细"
+        sentence += "。"
     else:
         sentence += "企业明细接口未返回数据，龙头企业深化分析仅覆盖清单既有字段。"
     builder.paragraph(sentence, enhanced=True)
