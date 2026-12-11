@@ -29,7 +29,11 @@ import type {
   SkillCatalogCategory,
   SkillReferenceCase,
 } from "@/core/skills/type";
-import { isSkillVisible, skillDisplayName } from "@/core/skills/visibility";
+import {
+  isSkillVisible,
+  skillDisplayDescription,
+  skillDisplayName,
+} from "@/core/skills/visibility";
 import {
   buildComposerDraftKey,
   getSessionComposerDraftStorage,
@@ -87,10 +91,6 @@ function nonEmptyOr(value: string | null | undefined, fallback: string) {
   return fallback;
 }
 
-function skillDescription(skill: Skill) {
-  return nonEmptyOr(skill.display_description, skill.description);
-}
-
 function SkillCard({
   skill,
   onSelect,
@@ -105,7 +105,7 @@ function SkillCard({
     `${ASSET_ROOT}/skill-card-default.svg`,
   );
   const canOpenDetails = skill.catalog_category !== "general_tool";
-  const description = skillDescription(skill);
+  const description = skillDisplayDescription(skill);
   const content = (
     <>
       <Image
@@ -434,7 +434,7 @@ function CeceMateSkillsPageContent() {
                 <div>
                   <DialogTitle>{skillDisplayName(selected)}</DialogTitle>
                   <DialogDescription>
-                    {skillDescription(selected)}
+                    {skillDisplayDescription(selected)}
                   </DialogDescription>
                 </div>
               </DialogHeader>
