@@ -9,8 +9,9 @@ conversations. It is deliberately separate from the application:
   `default_transaction_read_only` is on;
 - it uses its own compose file, so starting or stopping it never touches the
   Gateway, frontend, Postgres or Redis;
-- it has no authentication. Bind it to loopback and reach it through an SSH
-  tunnel, or put it behind your own access layer.
+- it has one operator account (`OPS_USERNAME`) with a PBKDF2 password hash and a
+  signed session cookie, because a LAN bind without a login exposes every
+  conversation on the database.
 
 It answers: *who used the system, what did they ask, what did the assistant
 answer, how many tokens did it cost, and which runs failed.*
@@ -23,11 +24,11 @@ answer, how many tokens did it cost, and which runs failed.*
 | `threads_meta` | conversation title and owner |
 | `runs` | status, model, tokens, timing, `first_human_message`, `last_ai_message`, error |
 | `run_events` | full message timeline for one conversation (only when you open it) |
-| MySQL `st_mgr_user` (optional) | user `code`, matched against the PG email prefix |
+| MySQL `st_mgr_user` (optional) | `name`, `company`, `code` / `account` / `mobile`, matched against the PG email prefix |
 
-## User code mapping (optional)
+## User mapping (optional)
 
-Set the `OPS_MYSQL_*` variables and the console shows the MySQL `code` instead
+Set the `OPS_MYSQL_*` variables and the console shows the MySQL `name` instead
 of the raw email. The match is:
 
 ```
@@ -35,18 +36,21 @@ LOWER(st_mgr_user.code) == LOWER(prefix of users.email before "@")
 ```
 
 Only emails on `OPS_MAP_EMAIL_DOMAIN` (default `users.deerflow.internal`) are
-eligible. The prefix is matched against MySQL `code` first, then against the
-digits of `mobile`, because an internal account may log in with either:
+eligible. The prefix is matched against `code` first, then `account`, then the
+digits of `mobile`, because an internal account may log in with any of them:
 
-- `sh02311@users.deerflow.internal` → `code = SH02311` → shows `sh02311`
-- `18939869352@users.deerflow.internal` → `mobile = 18939869352` → shows
-  the code of that row (`sh02311`)
+- `sh02311@users.deerflow.internal` → `code = SH02311` → shows `张三`
+- `18939869352@users.deerflow.internal` → `mobile = 18939869352` → shows the
+  name of that row
 
-The displayed label is always the lowercased code. Personal accounts
-(`@qq.com`, `@163.com`, ...) are never mapped and keep their email, even if
-their prefix happens to look like a code or mobile. If MySQL is unconfigured or unreachable, every user falls back
-to email and the page still works; the code set is cached for
-`OPS_CODE_CACHE_SECONDS` (default 300).
+The email stays visible underneath the name. Personal accounts (`@qq.com`,
+`@163.com`, ...) are never mapped and keep their email, even if their prefix
+happens to look like a code or mobile. If MySQL is unconfigured or unreachable,
+every user falls back to email and the page still works; the mapping is cached
+for `OPS_CODE_CACHE_SECONDS` (default 300).
+
+The same row's `company` drives the run-list company filter and the scope
+switcher.
 
 The MySQL account should be read-only. Only `SELECT` on `a_sh_mgr.st_mgr_user`
 is issued; table and column names come from validated identifiers, never from
@@ -92,7 +96,7 @@ detail page reads one run's events through `(thread_id, run_id)`.
    docker compose -f docker-compose.ops.yaml up -d --build
    ```
 
-   The published address is `${OPS_BIND_HOST:-127.0.0.1}:${OPS_PORT:-8099}`.
+   The published address is `${OPS_BIND_HOST:-127.0.0.1}:${OPS_PORT:-17179}`.
    Keep `OPS_BIND_HOST=127.0.0.1` and use a tunnel, or set a LAN IP and restrict
    the firewall.
 
@@ -100,14 +104,41 @@ detail page reads one run's events through `(thread_id, run_id)`.
 
    ```bash
    # loopback bind:
-   ssh -L 8099:127.0.0.1:8099 <user>@<host>
-   # then: http://127.0.0.1:8099
+   ssh -L 17179:127.0.0.1:17179 <user>@<host>
+   # then: http://127.0.0.1:17179
 
    # LAN bind (OPS_BIND_HOST=192.168.x.y):
-   # http://192.168.x.y:8099
+   # http://192.168.x.y:17179
    ```
 
-   `GET /healthz` returns `ok` when the database is reachable.
+   `GET /healthz` returns `ok` when the database is reachable and never requires
+   a session. The login page asks for `OPS_USERNAME` and the password whose hash
+   is in `OPS_PASSWORD_HASH`.
+
+## Login
+
+One account, no user table. The password is stored as
+`pbkdf2_sha256$<iterations>$<salt>$<digest>` and the session is an HMAC-signed,
+`HttpOnly`, `SameSite=Lax` cookie (`OPS_SESSION_HOURS`, default 12). After five
+failed attempts in five minutes the client IP is blocked for five minutes.
+
+Generate the two secrets once:
+
+```bash
+cd deploy/ops
+python -c "import auth; print(auth.hash_password('your-password'))"
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Put the first line in `OPS_PASSWORD_HASH` (single-quoted, because it contains
+`$`) and the second in `OPS_SESSION_SECRET`. Changing `OPS_SESSION_SECRET`
+invalidates every session. There is no password-reset flow: replace the hash and
+recreate the container. Set `OPS_COOKIE_SECURE=1` only when traffic reaches the
+console over HTTPS.
+
+Limits: the cookie is the only credential, there is no per-user audit and no
+CSRF token (the login form is the only state-changing endpoint). Anyone who can
+read `.env` can read every conversation the console shows.
 
 ## Deploy on the server
 
@@ -134,9 +165,17 @@ Postgres by container name and does not depend on a laptop.
    OPS_MYSQL_CODE_COLUMN=code
    OPS_MYSQL_MOBILE_COLUMN=mobile
    OPS_MYSQL_NAME_COLUMN=name
+   OPS_MYSQL_COMPANY_COLUMN=company
+   OPS_MYSQL_ACCOUNT_COLUMN=account
    OPS_MAP_EMAIL_DOMAIN=users.deerflow.internal
    OPS_BIND_HOST=127.0.0.1
+   OPS_PORT=17179
    OPS_ENV=test224
+   OPS_ORG_COMPANY=武汉市经济和信息化局
+   OPS_ORG_LABEL=武汉经信局
+   OPS_USERNAME=roottt
+   OPS_PASSWORD_HASH='pbkdf2_sha256$...'
+   OPS_SESSION_SECRET=<random-32-bytes>
    SKILLS_HOST_DIR=/opt/cece-harness-test224/skills
    DEER_FLOW_NETWORK=cece-harness-test224-net
    ```
@@ -154,10 +193,10 @@ Postgres by container name and does not depend on a laptop.
 
 4. Access:
 
-   - `OPS_BIND_HOST=127.0.0.1`: `ssh -L 8099:127.0.0.1:8099 root@<server>`,
-     then open `http://127.0.0.1:8099`.
-   - `OPS_BIND_HOST=<server-lan-ip>`: open `http://<server-lan-ip>:8099` and
-     restrict the firewall to trusted sources.
+   - `OPS_BIND_HOST=127.0.0.1`: `ssh -L 17179:127.0.0.1:17179 root@<server>`,
+     then open `http://127.0.0.1:17179`.
+   - `OPS_BIND_HOST=<server-lan-ip>`: open `http://<server-lan-ip>:17179`, log
+     in, and restrict the firewall to trusted sources.
 
 ## Cost estimate
 
@@ -192,10 +231,42 @@ DeepSeek-V4.1-Flash prices are CNY per million tokens, evaluated in
   duration, by model and origin.
 - `/skills` — skills actually loaded per run (`skill_usages`), plus explicit
   `@` references and middleware activations; `/skills/{name}` shows one skill.
+- A scope switcher in the nav (`全部用户` / company label) applies every page;
+  `/org` redirects to `/?org=1`.
 - `/runs/{run_id}` — one run's error, token split, loaded skills and event
   timeline.
 - `/threads/{thread_id}` — the message timeline: user input, assistant answers,
   and collapsed tool results.
+
+`/trends` also draws four charts from the same rows: daily runs (success /
+failed), daily estimated cost, duration p50/p95, and model usage. They are
+inline SVG with no JavaScript and no external requests, so the page works on an
+isolated network; hover a bar or point for the exact value. The tables below
+the charts remain the source of truth.
+
+## Monitoring scope
+
+The six pages share one scope switcher in the nav: `全部用户` (default) and the
+company label. Choosing the company appends `org=1` to the current URL, and every
+page, filter and drill-down keeps it, so all dimensions are computed with
+`user_id = ANY(<company members>)`:
+
+| Setting | Meaning |
+| --- | --- |
+| `OPS_ORG_COMPANY` | `st_mgr_user.company` value, default `武汉市经济和信息化局` |
+| `OPS_ORG_LABEL` | switcher and banner label, default `武汉经信局` |
+| `/org` | shortcut that redirects to `/?org=1` |
+
+Membership is matched like the rest of the console: only
+`@users.deerflow.internal` accounts participate, and the email prefix must equal
+`code`, `account` or the digits of `mobile` in `st_mgr_user`. Company rows
+without a matching PG account are not shown; the banner reports the matched
+count and the MySQL total, so an empty scope is explicit rather than a silent
+empty table.
+
+The scope reuses the standard queries, including the optional user filter in the
+skill queries, so its cost is the same as the corresponding global page and it is
+cached for 60 seconds. It is read-only and adds no write path.
 
 ## Skill display names
 
@@ -223,6 +294,16 @@ catalog discovery, not usage.
 ## Usability notes
 
 - Day presets (`今天 / 7天 / 30天`) and `重置` keep the other filters.
+- The run list has a multi-select company filter (`st_mgr_user.company`). The
+  dropdown lists every company in the table with its member count, is scrollable
+  and searchable, and intersects with the name and scope filters. Picking a
+  company whose accounts have never logged in shows an explicit empty state.
+- The model filter was removed; the model column and the `/trends` model table
+  remain.
+- Tool details are hidden by default; `工具 加载` or `?details=1` fetches them.
+- The run list is paginated (`OPS_PAGE_LIMIT`, default 200 per page); every
+  filter and the scope survive paging. Conversation pages show 100 messages per
+  page.
 - `失败 / 中断` matches `error`, `timeout` and `interrupted`; the individual
   statuses remain available.
 - The nav shows `OPS_ENV` (for example `test224`) and a refresh button. The
@@ -292,9 +373,10 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_runs_first_human_trgm
 
 ## Notes and limits
 
-- **No login.** That is intentional for a single-operator tool. `OPS_BIND_HOST`
-  controls the published interface: keep `127.0.0.1` and use an SSH tunnel, or
-  set a LAN IP and restrict the firewall to trusted sources.
+- **Login is a single shared account.** It keeps casual visitors out of a LAN
+  bind; it is not an audit trail. Rotate `OPS_PASSWORD_HASH` and
+  `OPS_SESSION_SECRET` when someone leaves, and keep `.env` readable only by
+  the operator (`chmod 600`).
 - **Data is live**, not a snapshot: it reads the application database directly.
   A read replica is unnecessary at this query volume; add one only if the page
   becomes multi-user or starts running heavy aggregations.

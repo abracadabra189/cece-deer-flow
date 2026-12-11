@@ -162,6 +162,27 @@ def test_cli_is_byte_reproducible(tmp_path):
     assert first == {p.name: p.read_bytes() for p in output.iterdir()}
 
 
+def test_cli_accepts_explicit_release_date_for_cleaned_sources(tmp_path):
+    source = tmp_path / "source.md"
+    source.write_text(
+        "# 产品手册\\_清洗版\\_20261211\n\n# 产品手册・知识库清洗版\n## 功能\n完整内容。\n",
+        encoding="utf-8",
+    )
+    output = tmp_path / "data"
+    subprocess.run(
+        [sys.executable, str(SCRIPT), str(source), str(output), "--title", "产品手册", "--release-date", "2026-12-10"],
+        check=True,
+        capture_output=True,
+    )
+    manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["version"] == manifest["date"] == "2026-12-10"
+    assert manifest["title"] == "产品手册"
+    assert manifest["source_sha256"] == hashlib.sha256(source.read_bytes()).hexdigest()
+    entries = json.loads((output / "entries.json").read_text(encoding="utf-8"))
+    assert entries[0]["chapter"] == "产品手册 / 功能"
+    assert manifest["audit"]["structural_headings"][0]["chapter"] == "产品手册"
+
+
 def test_packaged_corpus_contract_and_audit():
     entries = json.loads((DATA / "entries.json").read_text(encoding="utf-8"))
     manifest = json.loads((DATA / "manifest.json").read_text(encoding="utf-8"))
@@ -193,17 +214,9 @@ def test_packaged_corpus_contract_and_audit():
         assert all(isinstance(entry[k], list) for k in ("aliases", "scenarios", "source_lines"))
         assert 1 <= entry["source_lines"][0] <= entry["source_lines"][1]
         assert "![Image]" not in entry["content"]
-    retired = {e["title"] for e in entries if e["status"] == "retired"}
-    assert retired == {
-        "企业分群（下线）",
-        "项目库（下线）",
-        "舆情（下线）",
-        "公告（下线）",
-        "法律法规（下线）",
-    }
-    assert any(e["title"] == "查公告" and e["status"] == "active" for e in entries)
-    assert any(e["title"] == "企业舆情" and e["status"] == "active" for e in entries)
-    assert manifest["audit"]["omitted_images"] == 216
+    assert manifest["version"] == manifest["date"] == "2026-12-10"
+    assert {e["status"] for e in entries} == {"active"}
+    assert manifest["audit"]["omitted_images"] == 0
     assert manifest["audit"]["coverage"]["unaccounted_lines"] == []
     assert hashlib.sha256((DATA / "entries.json").read_bytes()).hexdigest() == manifest["entries_sha256"]
     assert all(isinstance(k, str) and isinstance(v, list) for k, v in aliases.items())

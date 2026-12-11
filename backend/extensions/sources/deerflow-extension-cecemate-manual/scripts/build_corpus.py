@@ -14,9 +14,11 @@ import hashlib
 import json
 import re
 from collections import Counter
+from datetime import date
 from pathlib import Path
 
 HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$")
+EDITORIAL_TITLE_SUFFIX = re.compile(r"_清洗版_\d{8}$|[・·]\s*知识库清洗版$")
 AUTHOR = re.compile(r"[@＠][\u3400-\u9fff]{2,8}(?=[*~\s]|$)")
 OFFLINE = re.compile(r"[（(]\s*(?:已)?下线\s*[）)]")
 CITATION = re.compile(r"\[\^[^\]]+\]|【[^】]*†[^】]*】")
@@ -29,12 +31,13 @@ ALIASES = {
     "CeCeMate": ["行业洞察", "产业数据服务平台", "CeCe"],
     "AI问数": ["智能问数", "自然语言查数"],
     "查企业": ["企业搜索", "企业查询", "企业检索"],
-    "查公告": ["招标公告", "中标公告", "招中标公告"],
+    "查公告": ["招标公告", "中标公告", "招中标公告", "招中标"],
     "查政策": ["政策", "政策查询", "政策检索"],
     "查研报": ["研报", "研报查询", "研报检索", "研究报告"],
     "供应链图谱": ["上下游", "供应链", "上下游企业"],
     "企业监控": ["监控企业", "企业动态", "监控报告"],
     "股权穿透图": ["股权穿透", "股权关系"],
+    "资质榜单": ["企业资质", "资质"],
     "科技人才": ["人才检索", "人才搜索", "AI人才助手"],
     "进出口企业库": ["进口企业", "出口企业", "进出口交易"],
 }
@@ -150,7 +153,7 @@ def structured_fields(content):
     return result
 
 
-def build_corpus(source_bytes):
+def build_corpus(source_bytes, *, display_title=None):
     """Return (entries, manifest, aliases), deterministically from source bytes."""
     lines = source_bytes.decode("utf-8-sig").splitlines()
     audit = {
@@ -248,6 +251,8 @@ def build_corpus(source_bytes):
             finish(number - 1)
             level = len(heading[1])
             name = plain_heading(heading[2])
+            if level == 1 and display_title and EDITORIAL_TITLE_SUFFIX.search(name):
+                name = display_title
             if not title:
                 title = name
             while stack and stack[-1][0] >= level:
@@ -324,7 +329,7 @@ def build_corpus(source_bytes):
     }
     date, version = max(revisions, default=("", ""))
     manifest = {
-        "title": title,
+        "title": display_title or title,
         "version": version,
         "date": date,
         "source_sha256": hashlib.sha256(source_bytes).hexdigest(),
@@ -339,8 +344,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--title", help="Set the citation title and replace editorial top-level headings")
+    parser.add_argument("--release-date", help="Set the citation version and date to YYYY-MM-DD")
     args = parser.parse_args()
-    entries, manifest, aliases = build_corpus(args.source.read_bytes())
+    display_title = None
+    if args.title is not None:
+        display_title = args.title.strip()
+        if not display_title or len(display_title) > 200:
+            parser.error("--title must contain 1 to 200 characters")
+    entries, manifest, aliases = build_corpus(args.source.read_bytes(), display_title=display_title)
+    if args.release_date is not None:
+        try:
+            release_date = date.fromisoformat(args.release_date).isoformat()
+        except ValueError:
+            parser.error("--release-date must be a valid YYYY-MM-DD date")
+        if release_date != args.release_date:
+            parser.error("--release-date must use YYYY-MM-DD")
+        manifest.update(version=release_date, date=release_date)
     args.output.mkdir(parents=True, exist_ok=True)
     for filename, value in (
         ("entries.json", entries),

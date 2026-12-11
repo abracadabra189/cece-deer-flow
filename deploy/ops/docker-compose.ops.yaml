@@ -5,8 +5,8 @@
 #
 #   cp .env.example .env
 #   docker compose -f docker-compose.ops.yaml up -d --build
-#   ssh -L 8099:127.0.0.1:8099 <user>@<host>
-#   open http://127.0.0.1:8099
+#   ssh -L 17179:127.0.0.1:17179 <user>@<host>
+#   open http://127.0.0.1:17179
 services:
   ops:
     build: .
@@ -23,18 +23,29 @@ services:
       OPS_MYSQL_CODE_COLUMN: ${OPS_MYSQL_CODE_COLUMN:-code}
       OPS_MYSQL_MOBILE_COLUMN: ${OPS_MYSQL_MOBILE_COLUMN:-mobile}
       OPS_MYSQL_NAME_COLUMN: ${OPS_MYSQL_NAME_COLUMN:-name}
+      OPS_MYSQL_COMPANY_COLUMN: ${OPS_MYSQL_COMPANY_COLUMN:-company}
+      OPS_MYSQL_ACCOUNT_COLUMN: ${OPS_MYSQL_ACCOUNT_COLUMN:-account}
       OPS_CODE_CACHE_SECONDS: ${OPS_CODE_CACHE_SECONDS:-60}
       OPS_MAP_EMAIL_DOMAIN: ${OPS_MAP_EMAIL_DOMAIN:-users.deerflow.internal}
       OPS_TZ: ${OPS_TZ:-Asia/Shanghai}
       OPS_ENV: ${OPS_ENV:-}
+      # Optional dedicated page for one st_mgr_user.company. Empty label hides
+      # the nav item; the /org route still refuses to guess a company.
+      OPS_ORG_COMPANY: ${OPS_ORG_COMPANY:-}
+      OPS_ORG_LABEL: ${OPS_ORG_LABEL:-}
       OPS_SKILLS_DIR: /skills
+      OPS_USERNAME: ${OPS_USERNAME:-}
+      OPS_PASSWORD_HASH: ${OPS_PASSWORD_HASH:-}
+      OPS_SESSION_SECRET: ${OPS_SESSION_SECRET:-}
+      OPS_SESSION_HOURS: ${OPS_SESSION_HOURS:-12}
+      OPS_COOKIE_SECURE: ${OPS_COOKIE_SECURE:-}
       OPS_MAX_DAYS: ${OPS_MAX_DAYS:-90}
       OPS_PAGE_LIMIT: ${OPS_PAGE_LIMIT:-200}
       OPS_STATEMENT_TIMEOUT_MS: ${OPS_STATEMENT_TIMEOUT_MS:-5000}
     ports:
       # Host bind address. Keep 127.0.0.1 for tunnel-only access; set
       # OPS_BIND_HOST to a LAN address to share it on the network.
-      - "${OPS_BIND_HOST:-127.0.0.1}:${OPS_PORT:-8099}:8099"
+      - "${OPS_BIND_HOST:-127.0.0.1}:${OPS_PORT:-17179}:17179"
     volumes:
       # Read-only skill tree for display_name. On the server set
       # SKILLS_HOST_DIR to the application's skills directory.

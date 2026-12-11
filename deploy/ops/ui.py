@@ -15,6 +15,8 @@ from fastapi.responses import HTMLResponse
 TZ = ZoneInfo(os.environ.get("OPS_TZ", "Asia/Shanghai"))
 MAX_DAYS = max(1, int(os.environ.get("OPS_MAX_DAYS", "90")))
 ENV = os.environ.get("OPS_ENV", "").strip()
+ORG_LABEL = os.environ.get("OPS_ORG_LABEL", "").strip() or "武汉经信局"
+ORG_COMPANY = os.environ.get("OPS_ORG_COMPANY", "").strip() or "武汉市经济和信息化局"
 
 # Operators want these accounts visually distinct everywhere. Match the email
 # prefix (stable) and the name (readable) so both survive a mapping change.
@@ -48,6 +50,8 @@ CSS = """
   --bad-soft: #fdecec;
   --warn: #b7791f;
   --warn-soft: #fff5e1;
+  --watch: #6a4bd6;
+  --watch-soft: #f3efff;
   --shadow: 0 10px 30px rgba(15, 42, 86, .07);
   --shadow-lg: 0 18px 60px rgba(15, 42, 86, .12);
   --sans: "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", "Noto Sans SC", sans-serif;
@@ -83,13 +87,46 @@ h2 { font-size: 18px; margin: 26px 0 12px; }
   margin-right: 9px; background: linear-gradient(135deg, var(--blue-2), var(--blue)); box-shadow: 0 0 0 4px rgba(1, 106, 222, .10); }
 .nav .brand-sub { font-family: var(--mono); font-size: 9px; letter-spacing: .16em; color: var(--blue); margin-left: 7px; }
 .nav a { position: relative; color: var(--ink-2); font-size: 12px; font-weight: 500; }
-.nav a::before { counter-increment: nav; content: "0" counter(nav); font-family: var(--mono); font-size: 9px; color: var(--blue); opacity: .55; margin-right: 5px; }
+.nav .tabs { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 22px; }
+.nav .tabs a::before { counter-increment: nav; content: "0" counter(nav); font-family: var(--mono); font-size: 9px; color: var(--blue); opacity: .55; margin-right: 5px; }
 .nav a:hover { color: var(--blue); text-decoration: none; }
-.nav a.active { color: var(--blue); font-weight: 600; }
-.nav a.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -15px; height: 2px; border-radius: 2px;
+.nav .tabs a.active { color: var(--blue); font-weight: 600; }
+.nav .tabs a.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -15px; height: 2px; border-radius: 2px;
   background: linear-gradient(90deg, var(--blue-2), var(--blue)); }
+.scope { display: inline-flex; align-items: center; gap: 2px; padding: 3px;
+  background: var(--surface-3); border: 1px solid var(--line-strong); border-radius: 999px; }
+.scope a { font-size: 11px; font-weight: 500; color: var(--ink-2); padding: 4px 10px; border-radius: 999px; }
+.scope a:hover { color: var(--blue); text-decoration: none; }
+.scope a.active { background: var(--blue); color: #fff; box-shadow: 0 2px 6px rgba(1, 106, 222, .22); }
+.scope-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  background: var(--surface); border: 1px solid var(--line-strong); border-left: 3px solid var(--watch);
+  border-radius: 10px; padding: 9px 12px; font-size: 12px; color: var(--ink-2); margin-bottom: 16px; }
+.scope-banner .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--watch); box-shadow: 0 0 0 3px rgba(106, 75, 214, .14); }
+.scope-banner b { color: var(--watch); }
+.scope-banner a { margin-left: auto; font-size: 11px; white-space: nowrap; }
+.pager { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 14px 0;
+  font-size: 12px; color: var(--ink-2); }
+.pager a { font-family: var(--mono); font-size: 11px; }
+.pager .current { color: var(--muted); }
 .nav .tag { font-family: var(--mono); font-size: 9px; letter-spacing: .12em; color: var(--blue);
   background: var(--blue-soft); border: 1px solid rgba(1, 106, 222, .16); border-radius: 999px; padding: 4px 9px; }
+.nav-exit { font-family: var(--mono); font-size: 9px; letter-spacing: .08em; color: var(--muted); }
+.nav-exit:hover { color: var(--bad); text-decoration: none; }
+.login-wrap { min-height: calc(100vh - 160px); display: flex; align-items: center; justify-content: center; padding: 24px 0; }
+.login-card { width: min(430px, 100%); background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: 18px; padding: 34px 32px; box-shadow: var(--shadow-lg); }
+.login-brand { font-size: 18px; font-weight: 700; margin-bottom: 22px; }
+.login-brand::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+  margin-right: 9px; background: linear-gradient(135deg, var(--blue-2), var(--blue)); box-shadow: 0 0 0 4px rgba(1, 106, 222, .10); }
+.login-brand small { font-family: var(--mono); font-size: 9px; letter-spacing: .16em; color: var(--blue); margin-left: 7px; }
+.login-card h1 { font-size: 28px; margin-bottom: 6px; }
+.login-card form { display: flex; flex-direction: column; gap: 14px; margin-top: 24px; }
+.login-card label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--ink-2); }
+.login-card input { width: 100%; padding: 10px 12px; }
+.login-card button { width: 100%; padding: 11px; font-size: 13px; }
+.login-error { background: var(--bad-soft); color: var(--bad); border: 1px solid rgba(209, 67, 67, .22);
+  padding: 10px 12px; border-radius: 8px; font-size: 12px; margin-top: 14px; }
+.login-note { margin-top: 16px; font-size: 11px; color: var(--muted); line-height: 1.6; }
 .top { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
 .top h1::before { content: "OPS /"; display: block; font-family: var(--mono); font-size: 9px; letter-spacing: .2em;
   margin-bottom: 8px; background: linear-gradient(90deg, var(--blue-2), var(--blue)); -webkit-background-clip: text; background-clip: text; color: transparent; }
@@ -105,10 +142,50 @@ h2 { font-size: 18px; margin: 26px 0 12px; }
 .card .n { font-family: var(--mono); font-size: 28px; font-weight: 600; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
 .card .k { font-size: 10px; letter-spacing: .08em; color: var(--ink-2); }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 22px; }
-form.filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end;
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(520px, 100%), 1fr)); gap: 16px; margin-bottom: 6px; }
+.chart-card { background: var(--surface); border: 1px solid var(--line-strong); border-radius: 14px;
+  padding: 16px 16px 12px; box-shadow: var(--shadow); }
+.chart-card h3 { font-size: 13px; margin: 0 0 2px; letter-spacing: -.01em; }
+.chart-sub { font-size: 11px; color: var(--muted); margin-bottom: 10px; }
+.chart-svg { width: 100%; height: auto; display: block; }
+.chart-scroll { overflow-x: auto; }
+.chart-scroll .chart-svg { min-width: 520px; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 8px; font-size: 11px; color: var(--ink-2); }
+.chart-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+.chart-empty { display: flex; align-items: center; justify-content: center; min-height: 160px; color: var(--muted); font-size: 12px; }
+.chart-bars { display: flex; flex-direction: column; gap: 9px; padding: 8px 0 4px; }
+.chart-bar-row { display: grid; grid-template-columns: minmax(72px, 38%) 1fr auto; align-items: center; gap: 10px; font-size: 12px; }
+.chart-bar-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.chart-bar-track { height: 7px; border-radius: 4px; background: var(--surface-3); overflow: hidden; }
+.chart-bar-fill { display: block; height: 100%; border-radius: 4px; }
+.chart-bar-value { font-family: var(--mono); font-size: 10px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+form.filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start;
+  position: relative; z-index: 5;
   background: var(--surface); border: 1px solid var(--line-strong); border-radius: 14px; padding: 14px 16px;
   margin-bottom: 22px; box-shadow: var(--shadow); }
 form.filters label { display: flex; flex-direction: column; gap: 6px; font-size: 11px; color: var(--ink-2); }
+.filter-field { display: flex; flex-direction: column; gap: 6px; font-size: 11px; color: var(--ink-2); }
+.multi { position: relative; }
+.multi > summary { list-style: none; cursor: pointer; position: relative; min-width: 210px; max-width: 300px;
+  padding: 8px 30px 8px 10px; background: #fff; border: 1px solid var(--line-strong); border-radius: 8px;
+  font: 13px/1.2 var(--sans); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.multi > summary::-webkit-details-marker { display: none; }
+.multi > summary::after { content: "▾"; position: absolute; right: 10px; top: 8px; color: var(--muted); }
+.multi[open] > summary { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(1, 106, 222, .10); }
+.multi-menu { position: absolute; z-index: 40; top: calc(100% + 5px); left: 0; min-width: 320px; max-width: 420px;
+  max-height: 380px; overflow: auto; background: #fff; border: 1px solid var(--line-strong);
+  border-radius: 10px; box-shadow: var(--shadow-lg); padding: 8px; }
+.multi-search { position: sticky; top: 0; z-index: 1; width: 100%; margin: 0 0 6px; padding: 7px 9px; font: 12px/1.2 var(--sans);
+  border: 1px solid var(--line-strong); border-radius: 7px; background: #fff; color: var(--ink); }
+.multi-search:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px rgba(1, 106, 222, .10); }
+.multi-head { display: flex; justify-content: space-between; align-items: center; padding: 2px 8px 8px; font-size: 10px; }
+.multi-head a { font-size: 10px; }
+.multi-menu .multi-option { display: flex; flex-direction: row; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px;
+  font-size: 12px; color: var(--ink-2); cursor: pointer; }
+.multi-option:hover { background: var(--surface-3); }
+.multi-option input { accent-color: var(--blue); }
+.multi-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.multi-option .muted { margin-left: auto; font-size: 10px; }
 input, select, button { font: 13px/1.2 var(--sans); padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: #fff; color: var(--ink); }
 input:focus, select:focus { outline: 3px solid rgba(1, 106, 222, .14); border-color: var(--blue); }
 button { cursor: pointer; border: 0; border-radius: 8px; color: #fff; font-weight: 600;
@@ -122,11 +199,10 @@ th { background: var(--surface-2); color: var(--ink-2); font-family: var(--mono)
 tbody tr:last-child td { border-bottom: 0; }
 tbody tr:nth-child(even) td { background: #fbfdff; }
 tbody tr:hover td { background: var(--surface-3); }
-tbody tr.watch td { background: #fff1f1; }
-tbody tr.watch:hover td { background: #ffe7e7; }
-tbody tr.watch td:first-child { box-shadow: inset 3px 0 0 var(--bad); }
-.watch-label { color: var(--bad); font-weight: 600; }
-.watch-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--bad); margin-right: 5px; vertical-align: 1px; }
+tbody tr td.watch-cell { background: var(--watch-soft); box-shadow: inset 2px 0 0 var(--watch); }
+tbody tr:hover td.watch-cell { background: #eae2ff; }
+.watch-label { color: var(--watch); font-weight: 600; }
+.watch-dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--watch); box-shadow: 0 0 0 3px rgba(106, 75, 214, .14); margin-right: 6px; vertical-align: 1px; }
 .nowrap { white-space: nowrap; }
 .q { color: var(--ink); }
 .answer { color: var(--muted); font-size: 12px; margin-top: 3px; }
@@ -136,6 +212,7 @@ tbody tr.watch td:first-child { box-shadow: inset 3px 0 0 var(--bad); }
 .run { background: var(--blue-soft); color: var(--blue); border-color: rgba(1, 106, 222, .18); }
 .other { background: #eef2f6; color: var(--ink-2); border-color: var(--line-strong); }
 .warn { background: var(--warn-soft); color: var(--warn); border-color: rgba(183, 121, 31, .18); }
+.watch-badge { background: var(--watch-soft); color: var(--watch); border-color: rgba(106, 75, 214, .22); }
 .msg { background: var(--surface); border: 1px solid var(--line-strong); border-left: 3px solid var(--line-strong);
   border-radius: 12px; padding: 14px 16px; margin-bottom: 10px; box-shadow: 0 4px 14px rgba(15, 42, 86, .04); }
 .msg .who { font-family: var(--mono); font-size: 9px; letter-spacing: .05em; color: var(--muted); margin-bottom: 8px; }
@@ -172,7 +249,7 @@ label.inline { flex-direction: row; align-items: center; gap: 6px; }
 a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible {
   outline: 3px solid rgba(1, 106, 222, .25); outline-offset: 2px; }
 @keyframes rise { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: none; } }
-.top, .cards, form.filters, .grid, table, .msg { animation: rise .35s ease-out both; }
+.top, .cards, form.filters, .grid, .charts, table, .msg { animation: rise .35s ease-out both; }
 .cards .card:nth-child(2) { animation-delay: .03s; }
 .cards .card:nth-child(3) { animation-delay: .06s; }
 .cards .card:nth-child(4) { animation-delay: .09s; }
@@ -283,12 +360,28 @@ def fmt_relative(value: Any) -> str:
     return fmt_dt(value)
 
 
+def query_pairs(params: dict[str, Any]) -> list[tuple[str, str]]:
+    """Flatten a filter dict, expanding list values into repeated parameters."""
+    pairs: list[tuple[str, str]] = []
+    for key, value in params.items():
+        if value is None or value == "":
+            continue
+        if isinstance(value, (list, tuple)):
+            pairs.extend((key, str(item)) for item in value if item not in (None, ""))
+        else:
+            pairs.append((key, str(value)))
+    return pairs
+
+
 def day_presets(days: int, params: dict[str, Any], reset_href: str = "/") -> str:
     base = {key: value for key, value in params.items() if value is not None and value != ""}
     links = []
     for value, label in ((1, "今天"), (7, "7天"), (30, "30天")):
         attrs = ' class="active"' if days == value else ""
-        links.append(f'<a href="?{urlencode({**base, "days": value})}"{attrs}>{label}</a>')
+        links.append(f'<a href="?{urlencode(query_pairs(base) + [("days", value)])}"{attrs}>{label}</a>')
+    if base.get("org"):
+        separator = "&" if "?" in reset_href else "?"
+        reset_href = f"{reset_href}{separator}org=1"
     links.append(f'<span class="sep">·</span><a class="reset" href="{reset_href}">重置</a>')
     return f'<span class="presets">{"".join(links)}</span>'
 
@@ -350,23 +443,56 @@ NAV_ITEMS = [
 ]
 
 
-def nav(active: str = "") -> str:
+def nav(
+    active: str = "",
+    org: bool = False,
+    all_href: str = "/",
+    org_href: str = "/?org=1",
+) -> str:
     links = []
     for key, href, label in NAV_ITEMS:
+        target = f"{href}?org=1" if org else href
         attrs = ' class="active" aria-current="page"' if key == active else ""
-        links.append(f'<a href="{href}"{attrs}>{label}</a>')
+        links.append(f'<a href="{target}"{attrs}>{label}</a>')
     env = f" · {ENV}" if ENV else ""
+    all_class = ' class="active"' if not org else ""
+    org_class = ' class="active"' if org else ""
     return (
         '<nav class="nav" aria-label="主导航">'
         '<span class="brand">CeCeMate<span class="brand-sub">OPS</span></span>'
-        f"{''.join(links)}"
+        '<span class="scope" role="group" aria-label="监控范围">'
+        f'<a href="{esc(all_href)}"{all_class}>全部用户</a>'
+        f'<a href="{esc(org_href)}"{org_class}>{esc(ORG_LABEL)}</a>'
+        "</span>"
+        f'<span class="tabs">{"".join(links)}</span>'
         f'<span class="nav-right"><span class="tag">READ ONLY{esc(env)}</span>'
+        '<a class="nav-exit" href="/logout">退出</a>'
         '<button type="button" class="nav-refresh" onclick="location.reload()" aria-label="刷新数据">刷新</button></span>'
         "</nav>"
     )
 
 
-def shell(title: str, body: str, active: str = "") -> HTMLResponse:
+def shell(
+    title: str,
+    body: str,
+    active: str = "",
+    show_nav: bool = True,
+    show_footer: bool = True,
+    org: bool = False,
+    org_note: str = "",
+    all_href: str = "/",
+    org_href: str = "/?org=1",
+) -> HTMLResponse:
+    nav_html = nav(active, org, all_href, org_href) if show_nav else ""
+    banner = ""
+    if org and show_nav:
+        note = f" · {esc(org_note)}" if org_note else ""
+        banner = f'<div class="scope-banner"><span class="dot"></span>当前范围 <b>{esc(ORG_LABEL)}</b> · {esc(ORG_COMPANY)}{note}<a href="{esc(all_href)}">查看全部 →</a></div>'
+    footer_html = (
+        f'<footer class="footer"><span>DeerFlow Ops · read-only{f" · {esc(ENV)}" if ENV else ""}</span><span>页面生成 {datetime.now(TZ).strftime("%Y-%m-%d %H:%M")} · 聚合缓存 ≤60 秒 · 成本为估算，≥ 含未定价模型</span></footer>'
+        if show_footer
+        else ""
+    )
     return HTMLResponse(
         f"""<!doctype html>
 <html lang="zh-CN">
@@ -380,9 +506,9 @@ def shell(title: str, body: str, active: str = "") -> HTMLResponse:
 <body>
 <a class="skip" href="#main">跳到主要内容</a>
 <div class="wrap">
-{nav(active)}
-<main id="main">{body}</main>
-<footer class="footer"><span>DeerFlow Ops · read-only{f" · {esc(ENV)}" if ENV else ""}</span><span>页面生成 {datetime.now(TZ).strftime("%Y-%m-%d %H:%M")} · 聚合缓存 ≤60 秒 · 成本为估算，≥ 含未定价模型</span></footer>
+{nav_html}
+<main id="main">{banner}{body}</main>
+{footer_html}
 </div>
 <script>
 document.addEventListener('click', async (event) => {{
@@ -396,6 +522,22 @@ document.addEventListener('click', async (event) => {{
   }} catch (error) {{
     target.textContent = target.dataset.copy;
   }}
+}});
+document.addEventListener('click', (event) => {{
+  document.querySelectorAll('details.multi[open]').forEach((node) => {{
+    if (!node.contains(event.target)) node.open = false;
+  }});
+}});
+document.addEventListener('input', (event) => {{
+  const input = event.target.closest('[data-multi-search]');
+  if (!input) return;
+  const query = input.value.trim().toLowerCase();
+  input.closest('.multi-menu').querySelectorAll('.multi-option').forEach((label) => {{
+    label.style.display = !query || label.textContent.toLowerCase().includes(query) ? '' : 'none';
+  }});
+}});
+document.addEventListener('keydown', (event) => {{
+  if (event.key === 'Enter' && event.target.closest('[data-multi-search]')) event.preventDefault();
 }});
 </script>
 </body>

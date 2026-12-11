@@ -197,6 +197,7 @@ WITH used AS (
     FROM run_events
     WHERE event_type = 'llm.ai.response'
       AND created_at >= now() - make_interval(days => CAST(:days AS int))
+      AND (CAST(:who_ids AS text) IS NULL OR user_id = ANY(string_to_array(:who_ids, ',')))
       AND content LIKE '%"skill_usages"%'
       AND pg_input_is_valid(content, 'jsonb')
   ) e
@@ -236,6 +237,7 @@ FROM (
   FROM run_events
   WHERE event_type = 'llm.human.input'
     AND created_at >= now() - make_interval(days => CAST(:days AS int))
+    AND (CAST(:who_ids AS text) IS NULL OR user_id = ANY(string_to_array(:who_ids, ',')))
     AND content LIKE '%"skill_references"%'
     AND pg_input_is_valid(content, 'jsonb')
 ) e
@@ -248,6 +250,7 @@ SELECT content::jsonb -> 'changes' ->> 'skill_name' AS skill, count(DISTINCT run
 FROM run_events
 WHERE event_type = 'middleware:skill_activation'
   AND created_at >= now() - make_interval(days => CAST(:days AS int))
+  AND (CAST(:who_ids AS text) IS NULL OR user_id = ANY(string_to_array(:who_ids, ',')))
 GROUP BY 1
 """
 
@@ -258,6 +261,7 @@ WHERE event_type = 'llm.tool.result'
   AND content LIKE '%describe_skill%'
   AND content NOT LIKE '%auto-%'
   AND created_at >= now() - make_interval(days => CAST(:days AS int))
+  AND (CAST(:who_ids AS text) IS NULL OR user_id = ANY(string_to_array(:who_ids, ',')))
 """
 
 SKILL_DETAIL = (

@@ -17,9 +17,10 @@ class CecemateManualProvider:
     async def search(self, query: str) -> RetrievalResult:
         hits = []
         meta = self.corpus.manifest
+        revision = meta.date if meta.version == meta.date else f"{meta.version} ({meta.date})"
         for match in self.retriever.search(query):
             entry = match.entry
-            label = f"{entry.chapter} | {meta.version} ({meta.date})"
+            label = f"{entry.chapter} | {revision}"
             if entry.status == "retired":
                 label += " | 已下线 / retired"
             if match.partial:

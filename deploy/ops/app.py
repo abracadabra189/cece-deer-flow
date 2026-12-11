@@ -8,14 +8,28 @@ timeout. See README.md for deployment and the measured query costs.
 from __future__ import annotations
 
 import json
+import os
 import re
+import time
 from datetime import datetime
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import parse_qs, quote, urlencode
 
-from db import DATABASE_URL, PAGE_LIMIT, cached, fetch, resolve_user_ids, user_code_map
-from fastapi import FastAPI, Query
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from auth import (
+    COOKIE_NAME,
+    COOKIE_SECURE,
+    SESSION_HOURS,
+    SESSION_SECRET,
+    USERNAME,
+    check_credentials,
+    configured,
+    make_token,
+    verify_token,
+)
+from charts import bar_list, line_chart, stacked_bars
+from db import DATABASE_URL, PAGE_LIMIT, cached, company_catalog, company_user_map, fetch, resolve_user_ids, user_code_map
+from fastapi import FastAPI, Query, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from pricing import CostEstimate, estimate_run_cost, fmt_cost
 from queries import (
     ERROR_DAILY,
@@ -41,6 +55,7 @@ from queries import (
 from skills import activation_label, category_label
 from skills import display_name as skill_display_name
 from ui import (
+    ENV,
     MAX_DAYS,
     TZ,
     cards_row,
@@ -61,12 +76,204 @@ from ui import (
     kpi,
     origin_label,
     pretty_json,
+    query_pairs,
     shell,
     stacked_bar,
     status_badge,
 )
 
+ORG_COMPANY = os.environ.get("OPS_ORG_COMPANY", "").strip() or "武汉市经济和信息化局"
+ORG_LABEL = os.environ.get("OPS_ORG_LABEL", "").strip() or "武汉经信局"
+
+
+def scope_hrefs(request: Request, org: int) -> tuple[str, str]:
+    """Switcher targets: the current page with and without ``org=1``."""
+    pairs = [(key, value) for key, value in request.query_params.multi_items() if key != "org"]
+    base = request.url.path
+    all_href = base + (f"?{urlencode(pairs)}" if pairs else "")
+    org_href = base + "?" + urlencode(pairs + [("org", "1")])
+    return all_href, org_href
+
+
+def with_org(params: dict[str, Any], org: int) -> dict[str, Any]:
+    return {**params, "org": "1"} if org else params
+
+
+def narrow_ids(current: str | None, allowed: set[str]) -> str:
+    """Intersect a resolved user list with another allowed set."""
+    if current is None:
+        return ",".join(sorted(allowed))
+    return ",".join(uid for uid in current.split(",") if uid in allowed)
+
+
+def page_bounds(total: int, page: int, limit: int) -> tuple[int, int, int]:
+    """Clamp a page number and return ``(page, pages, offset)``."""
+    pages = max(1, (total + limit - 1) // limit)
+    page = min(max(page, 1), pages)
+    return page, pages, (page - 1) * limit
+
+
+def page_shell(
+    request: Request,
+    title: str,
+    body: str,
+    active: str,
+    org: int,
+    note: str = "",
+) -> HTMLResponse:
+    all_href, org_href = scope_hrefs(request, org)
+    return shell(
+        title,
+        body,
+        active,
+        org=bool(org),
+        org_note=note,
+        all_href=all_href,
+        org_href=org_href,
+    )
+
+
+async def org_member_ids() -> tuple[list[str], int]:
+    ids, _, _, total = await company_user_map(ORG_COMPANY)
+    return ids, total
+
+
+def scope_note(ids: list[str], total: int) -> str:
+    if not ids:
+        return f"0 个匹配账号，st_mgr_user 中该公司有 {total} 人"
+    return f"{len(ids)} 个匹配账号"
+
+
 app = FastAPI(title="DeerFlow Ops", docs_url=None, redoc_url=None, openapi_url=None)
+
+PUBLIC_PATHS = {"/login", "/logout", "/healthz", "/favicon.ico"}
+_FAILURES: dict[str, list[float]] = {}
+MAX_FAILURES = 5
+WINDOW_SECONDS = 300
+
+
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def _blocked(ip: str) -> bool:
+    now = time.time()
+    attempts = [stamp for stamp in _FAILURES.get(ip, []) if now - stamp < WINDOW_SECONDS]
+    if attempts:
+        _FAILURES[ip] = attempts
+    else:
+        _FAILURES.pop(ip, None)
+    return len(attempts) >= MAX_FAILURES
+
+
+def _record_failure(ip: str) -> None:
+    now = time.time()
+    attempts = [stamp for stamp in _FAILURES.get(ip, []) if now - stamp < WINDOW_SECONDS]
+    attempts.append(now)
+    _FAILURES[ip] = attempts
+
+
+def safe_next(value: str) -> str:
+    value = (value or "").strip()
+    if not value.startswith("/") or value.startswith("//") or "\\" in value or "\r" in value or "\n" in value:
+        return "/"
+    return value
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    if response.headers.get("content-type", "").startswith("text/html"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
+
+@app.middleware("http")
+async def require_login(request: Request, call_next):
+    path = request.url.path
+    if path in PUBLIC_PATHS or request.method == "OPTIONS":
+        return await call_next(request)
+    if not configured():
+        return RedirectResponse("/login", status_code=303)
+    if verify_token(request.cookies.get(COOKIE_NAME, ""), SESSION_SECRET):
+        return await call_next(request)
+    if path.startswith("/api/"):
+        return PlainTextResponse("unauthorized", status_code=401)
+    target = path + (f"?{request.url.query}" if request.url.query else "")
+    return RedirectResponse(
+        f"/login?next={quote(target, safe='/?=&')}",
+        status_code=303,
+    )
+
+
+def login_page(error: str = "", next_url: str = "/") -> HTMLResponse:
+    if not configured():
+        error = "服务未配置登录账号（OPS_USERNAME、OPS_PASSWORD_HASH、OPS_SESSION_SECRET）。"
+    body = f"""
+<div class="login-wrap">
+  <div class="login-card">
+    <div class="login-brand">CeCeMate<small>OPS</small></div>
+    <h1>登录运营台</h1>
+    <div class="muted">只读 · 数据源 {esc(ENV) if ENV else "默认"}</div>
+    {f'<div class="login-error">{esc(error)}</div>' if error else ""}
+    <form method="post" action="/login">
+      <input type="hidden" name="next" value="{esc(next_url)}">
+      <label>账号<input name="username" autocomplete="username" autofocus required></label>
+      <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit">登录</button>
+    </form>
+    <div class="login-note">仅限授权运营人员。登录状态保持 {SESSION_HOURS} 小时。</div>
+  </div>
+</div>
+"""
+    return shell("登录", body, show_nav=False, show_footer=False)
+
+
+@app.get("/login", response_class=HTMLResponse)
+async def login_get(request: Request, next: str = "") -> Response:
+    if configured() and verify_token(request.cookies.get(COOKIE_NAME, ""), SESSION_SECRET):
+        return RedirectResponse("/", status_code=303)
+    return login_page(next_url=safe_next(next))
+
+
+@app.post("/login")
+async def login_post(request: Request):
+    if not configured():
+        return login_page(error="服务未配置登录账号。", next_url="/")
+    body = (await request.body()).decode("utf-8", "replace")
+    form = parse_qs(body)
+    username = (form.get("username") or [""])[0]
+    password = (form.get("password") or [""])[0]
+    next_url = safe_next((form.get("next") or ["/"])[0])
+    ip = _client_ip(request)
+    if _blocked(ip):
+        return login_page(error="尝试次数过多，请 5 分钟后再试。", next_url=next_url)
+    if not check_credentials(username, password):
+        _record_failure(ip)
+        return login_page(error="用户名或密码错误。", next_url=next_url)
+    _FAILURES.pop(ip, None)
+    response = RedirectResponse(next_url, status_code=303)
+    response.set_cookie(
+        COOKIE_NAME,
+        make_token(SESSION_SECRET, USERNAME),
+        max_age=SESSION_HOURS * 3600,
+        httponly=True,
+        samesite="lax",
+        secure=COOKIE_SECURE,
+        path="/",
+    )
+    return response
+
+
+@app.get("/logout")
+async def logout() -> RedirectResponse:
+    response = RedirectResponse("/login", status_code=303)
+    response.delete_cookie(COOKIE_NAME, path="/")
+    return response
+
 
 THREAD_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -97,8 +304,42 @@ def watch_span(label: str, watched: bool) -> str:
     return f'<span class="watch-label"><span class="watch-dot"></span>{esc(label)}</span>'
 
 
+def watch_cell(watched: bool, base: str = "nowrap") -> str:
+    """Class attribute for the user-name cell.
+
+    Only that one cell is tinted: a whole red row made every number look
+    suspect and hid the zebra striping that separates adjacent runs.
+    """
+    classes = " ".join(part for part in (base, "watch-cell" if watched else "") if part)
+    return f' class="{classes}"' if classes else ""
+
+
 def watch_badge(watched: bool) -> str:
-    return '<span class="badge bad" style="margin-left:8px">关注</span>' if watched else ""
+    return '<span class="badge watch-badge" style="margin-left:8px">关注</span>' if watched else ""
+
+
+def fmt_cost_tick(value: float) -> str:
+    """Compact axis label for the cost chart (no thousands separator)."""
+    if value <= 0:
+        return "0"
+    if value >= 10:
+        return f"¥{value:.0f}"
+    if value >= 1:
+        return f"¥{value:.1f}".replace(".0", "")
+    if value >= 0.1:
+        return f"¥{value:.2f}".rstrip("0").rstrip(".")
+    return f"¥{value:.3f}".rstrip("0").rstrip(".")
+
+
+def fmt_seconds_tick(value: float) -> str:
+    """Compact axis label for latency: 45s, 3m, 1.2h."""
+    if value <= 0:
+        return "0"
+    if value < 60:
+        return f"{value:.0f}s"
+    if value < 3600:
+        return f"{value / 60:.1f}m".replace(".0m", "m")
+    return f"{value / 3600:.1f}h".replace(".0h", "h")
 
 
 def user_labels(row: dict[str, Any], emails: dict[str, str], names: dict[str, str]) -> tuple[str, str, bool]:
@@ -182,21 +423,32 @@ async def healthz() -> PlainTextResponse:
 
 @app.get("/", response_class=HTMLResponse)
 async def index(
+    request: Request,
     user: str = "",
     who: str = "",
     days: int = Query(7),
     status: str = "",
     origin: str = "",
-    model: str = "",
+    company: list[str] = Query(default=[]),
     q: str = "",
-    details: int = 1,
+    details: int = 0,
+    org: int = 0,
+    page: int = Query(1),
 ) -> HTMLResponse:
     days = clamp_days(days)
+    org_ids: list[str] = []
+    org_total = 0
     try:
-        codes, emails, names = await user_code_map()
+        codes, emails, names, companies_by_id = await user_code_map()
+        if org:
+            org_ids, org_total = await org_member_ids()
         who_ids = resolve_user_ids(who, codes, emails, names) if who.strip() else None
-        where_sql, params = build_runs_filter(days=days, user=user, who_ids=who_ids, status=status, origin=origin, model=model, q=q)
-        params["limit"] = PAGE_LIMIT
+        if org:
+            who_ids = narrow_ids(who_ids, set(org_ids))
+        if company:
+            selected = set(company)
+            who_ids = narrow_ids(who_ids, {uid for uid, name in companies_by_id.items() if name in selected})
+        where_sql, params = build_runs_filter(days=days, user=user, who_ids=who_ids, status=status, origin=origin, q=q)
         stats = (
             await fetch(
                 f"""
@@ -211,6 +463,10 @@ async def index(
                 **params,
             )
         )[0]
+        total_runs = int(stats["runs"] or 0)
+        page, pages, offset = page_bounds(total_runs, page, PAGE_LIMIT)
+        params["limit"] = PAGE_LIMIT
+        params["offset"] = offset
         rows = await fetch(
             f"""
             SELECT r.run_id, r.thread_id, r.user_id, r.status, r.model_name,
@@ -225,7 +481,7 @@ async def index(
             LEFT JOIN users u ON u.id = r.user_id
             WHERE {where_sql}
             ORDER BY r.created_at DESC
-            LIMIT :limit
+            LIMIT :limit OFFSET :offset
             """,
             **params,
         )
@@ -244,7 +500,7 @@ async def index(
             except Exception:  # noqa: BLE001 - optional enrichment
                 errors_by_run = {}
     except Exception as exc:  # noqa: BLE001 - rendered in the page
-        return shell("运营台", error_box(exc), "runs")
+        return page_shell(request, "运营台", error_box(exc), "runs", org)
 
     cards = cards_row(
         [
@@ -263,7 +519,7 @@ async def index(
         answer = clip(row["last_ai_message"], 90)
         error = clip(row["error"], 120)
         label, secondary, watched = user_labels(row, emails, names)
-        row_class = ' class="watch"' if watched else ""
+        company_name = companies_by_id.get(str(row["user_id"]), "")
         tools = " ".join(f"{tool}×{count}" for tool, count in tools_by_run.get(run_id, [])[:4])
         if not details:
             tools_cell = '<span class="muted">未加载</span>'
@@ -277,14 +533,15 @@ async def index(
         trace_id = str(row["trace_id"] or "")
         assistant = str(row["assistant_id"] or "")
         assistant_note = f'<div class="muted">{esc(assistant)}</div>' if assistant and assistant != "lead_agent" else ""
-        run_cell = f'<a href="/runs/{esc(run_id)}" title="{esc(run_id)}">{esc(run_id[:8])}…</a>'
+        run_cell = f'<a href="/runs/{esc(run_id)}{"?org=1" if org else ""}" title="{esc(run_id)}">{esc(run_id[:8])}…</a>'
         trace_cell = f'<code class="trace" data-copy="{esc(trace_id)}" title="{esc(trace_id)}">{esc(trace_id[:8])}…</code>' if trace_id else '<span class="muted">—</span>'
         body_rows.append(
-            f"""<tr{row_class}>
+            f"""<tr>
   <td class="nowrap">{fmt_dt(row["created_at"])}<div class="muted">{esc(origin_label(row["origin_kind"]))}</div></td>
-  <td class="nowrap"><span title="{esc(secondary or label)}">{watch_span(label, watched)}</span>
+  <td{watch_cell(watched)}><span title="{esc(secondary or label)}">{watch_span(label, watched)}</span>
       {f'<div class="muted">{esc(secondary)}</div>' if secondary else ""}</td>
-  <td><a href="/threads/{esc(row["thread_id"])}">{esc(clip(row["display_name"], 40) or "(未命名会话)")}</a>
+  <td class="nowrap" title="{esc(company_name)}">{esc(clip(company_name, 20) or "—")}</td>
+  <td><a href="/threads/{esc(row["thread_id"])}{"?org=1" if org else ""}">{esc(clip(row["display_name"], 40) or "(未命名会话)")}</a>
       <div class="q">{esc(question)}</div>
       {f'<div class="answer">答：{esc(answer)}</div>' if answer else ""}
       {f'<div class="answer">错误：{esc(error)}</div>' if error else ""}
@@ -300,22 +557,70 @@ async def index(
 </tr>"""
         )
     if not body_rows:
-        body_rows.append('<tr><td colspan="10" class="muted">没有匹配的 run；试试放宽天数，或点筛选栏的「重置」。</td></tr>')
+        body_rows.append('<tr><td colspan="11" class="muted">没有匹配的 run；试试放宽天数，或点筛选栏的「重置」。</td></tr>')
 
     base_params: dict[str, Any] = {"days": days}
-    for key, value in (("user", user), ("who", who), ("status", status), ("origin", origin), ("model", model), ("q", q)):
+    for key, value in (("user", user), ("who", who), ("status", status), ("origin", origin), ("q", q)):
         if value:
             base_params[key] = value
-    detail_href = "/?" + urlencode({**base_params, "details": 1})
-    hide_href = "/?" + urlencode({**base_params, "details": 0})
+    if company:
+        base_params["company"] = company
+    if org:
+        base_params["org"] = "1"
+    detail_href = "/?" + urlencode(query_pairs({**base_params, "details": 1}))
+    hide_href = "/?" + urlencode(query_pairs({**base_params, "details": 0}))
     preset_params = {key: value for key, value in base_params.items() if key != "days"}
     preset_params["details"] = details
 
     who_notice = ""
-    if who.strip() and not who_ids:
+    if org and not org_ids:
+        who_notice = f'<div class="err">st_mgr_user 中「{esc(ORG_COMPANY)}」有 {org_total} 人，但当前数据库没有匹配的登录账号。</div>'
+    elif company and not who_ids:
+        who_notice = '<div class="err">所选公司没有匹配的登录账号。</div>'
+    elif who.strip() and not who_ids:
         who_notice = f'<div class="err">没有匹配「{esc(who)}」的用户（按名字 / 编码 / 邮箱匹配）</div>'
 
+    catalog = await cached(("company_catalog",), 300, company_catalog)
+    if catalog:
+        company_counts = dict(catalog)
+    else:
+        company_counts = {}
+        for name in companies_by_id.values():
+            if name:
+                company_counts[name] = company_counts.get(name, 0) + 1
+    if org:
+        org_companies = {companies_by_id.get(uid, "") for uid in org_ids}
+        company_counts = {name: count for name, count in company_counts.items() if name in org_companies}
+    selected_companies = list(dict.fromkeys(company))
+    if not selected_companies:
+        company_summary = "全部公司"
+    elif len(selected_companies) == 1:
+        company_summary = clip(selected_companies[0], 16)
+    else:
+        company_summary = f"已选 {len(selected_companies)} 家公司"
+    company_options = (
+        "".join(
+            f'<label class="multi-option"><input type="checkbox" name="company" value="{esc(name)}" {"checked" if name in selected_companies else ""}><span class="multi-name">{esc(name)}</span><span class="muted">{count}</span></label>'
+            for name, count in sorted(company_counts.items(), key=lambda item: (-item[1], item[0]))
+        )
+        or '<div class="muted" style="padding:8px">没有可选公司</div>'
+    )
+    clear_pairs = [(key, value) for key, value in request.query_params.multi_items() if key != "company"]
+    clear_company_href = request.url.path + (f"?{urlencode(clear_pairs)}" if clear_pairs else "")
+
     tool_header = f'<a href="{hide_href}">隐藏</a>' if details else f'<a href="{detail_href}">加载</a>'
+
+    def pager_href(number: int) -> str:
+        return "/?" + urlencode(query_pairs({**base_params, "details": details, "page": number}))
+
+    pager_parts = [f"<span>共 {total_runs} 条 · 第 {page}/{pages} 页</span>"]
+    if page > 1:
+        pager_parts.append(f'<a href="{pager_href(1)}">« 首页</a>')
+        pager_parts.append(f'<a href="{pager_href(page - 1)}">‹ 上一页</a>')
+    if page < pages:
+        pager_parts.append(f'<a href="{pager_href(page + 1)}">下一页 ›</a>')
+        pager_parts.append(f'<a href="{pager_href(pages)}">末页 »</a>')
+    pager = f'<div class="pager">{"".join(pager_parts)}</div>'
 
     body = f"""
 <div class="top">
@@ -324,9 +629,20 @@ async def index(
 {cards}
 {who_notice}
 <form class="filters" method="get">
+  {'<input type="hidden" name="org" value="1">' if org else ""}
   <input type="hidden" name="user" value="{esc(user)}">
   <label>天数{day_presets(days, preset_params, "/")}<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" style="width:80px"></label>
   <label>名字 / 编码 / 邮箱<input name="who" value="{esc(who)}" placeholder="如 张三 / sh02311" style="width:200px"></label>
+  <div class="filter-field"><span>公司</span>
+    <details class="multi">
+      <summary>{esc(company_summary)}</summary>
+      <div class="multi-menu">
+        <div class="multi-head"><span class="muted">可多选 · 不选为全部</span><a href="{esc(clear_company_href)}">清除</a></div>
+        <input class="multi-search" type="search" placeholder="搜索 {len(company_counts)} 家公司" data-multi-search autocomplete="off">
+        {company_options}
+      </div>
+    </details>
+  </div>
   <label>状态
     <select name="status">
       <option value="" {"selected" if not status else ""}>全部</option>
@@ -339,31 +655,33 @@ async def index(
     </select>
   </label>
   <label>来源<select name="origin">{origin_options(origin)}</select></label>
-  <label>模型<input name="model" value="{esc(model)}" placeholder="可留空" style="width:150px"></label>
   <label>关键词<input name="q" value="{esc(q)}" placeholder="搜索问题 / 回答" style="width:180px"></label>
   <label>工具详情
     <select name="details">
       <option value="1" {"selected" if details else ""}>显示（较慢）</option>
-      <option value="0" {"selected" if not details else ""}>隐藏</option>
+      <option value="0" {"selected" if not details else ""}>隐藏（默认）</option>
     </select>
   </label>
   <button type="submit">筛选</button>
 </form>
 <div style="overflow-x:auto">
 <table>
-<thead><tr><th>时间</th><th>用户</th><th>会话 / 问题</th><th>状态</th>
+<thead><tr><th>时间</th><th>用户</th><th title="st_mgr_user.company">公司</th><th>会话 / 问题</th><th>状态</th>
 <th>run / trace</th><th>耗时</th><th>tokens</th><th>成本</th><th>工具 {tool_header}</th><th>模型</th></tr></thead>
 <tbody>{"".join(body_rows)}</tbody>
 </table>
 </div>
-<div class="muted" style="margin-top:8px">最多显示 {PAGE_LIMIT} 条；缩小时间范围可看到更早的记录。点击 run 看这一轮的完整事件，点击 trace 可复制。工具详情默认加载（约有 60 秒缓存）。</div>
+{pager}
+<div class="muted" style="margin-top:8px">每页 {PAGE_LIMIT} 条；筛选条件会保留在分页链接里。点击 run 看这一轮的完整事件，点击 trace 可复制。工具详情默认隐藏（约有 60 秒缓存），需要时切到“显示”。</div>
 """
-    return shell("运营台", body, "runs")
+    return page_shell(request, "运营台", body, "runs", org, scope_note(org_ids, org_total))
 
 
 @app.get("/users", response_class=HTMLResponse)
-async def users(days: int = Query(7), who: str = "") -> HTMLResponse:
+async def users(request: Request, days: int = Query(7), who: str = "", org: int = 0) -> HTMLResponse:
     days = clamp_days(days)
+    org_ids: list[str] = []
+    org_total = 0
     try:
         rows = await fetch(
             """
@@ -383,9 +701,13 @@ async def users(days: int = Query(7), who: str = "") -> HTMLResponse:
             """,
             days=days,
         )
-        codes, _, names = await user_code_map()
+        codes, _, names, _ = await user_code_map()
+        if org:
+            org_ids, org_total = await org_member_ids()
+            allowed = set(org_ids)
+            rows = [row for row in rows if str(row["id"]) in allowed]
     except Exception as exc:  # noqa: BLE001
-        return shell("用户", error_box(exc), "users")
+        return page_shell(request, "用户", error_box(exc), "users", org)
 
     if who.strip():
         needle = who.strip().lower()
@@ -398,17 +720,16 @@ async def users(days: int = Query(7), who: str = "") -> HTMLResponse:
         name = names.get(user_id, "")
         label = name or email or user_id
         watched = is_watched(email, name)
-        row_class = ' class="watch"' if watched else ""
         detail = email if name and email else ""
         secondary = f'<div class="muted">{esc(detail)}</div>' if detail else ""
         body_rows.append(
-            f"""<tr{row_class}>
-  <td><a href="/?user={esc(user_id)}">{watch_span(label, watched)}</a>{secondary}</td>
+            f"""<tr>
+  <td{watch_cell(watched, "")}><a href="/?user={esc(user_id)}{"&org=1" if org else ""}">{watch_span(label, watched)}</a>{secondary}</td>
   <td class="nowrap">{esc(row["system_role"])}</td>
   <td class="nowrap">{"已禁用" if row["disabled"] else "正常"}</td>
   <td class="nowrap">{int(row["runs"] or 0)}</td>
   <td class="nowrap">{fmt_tokens(row["tokens"])}</td>
-  <td class="nowrap"><a href="/?user={esc(user_id)}&status=failed&days={days}">{int(row["failed"] or 0)}</a></td>
+  <td class="nowrap"><a href="/?user={esc(user_id)}&status=failed&days={days}{"&org=1" if org else ""}">{int(row["failed"] or 0)}</a></td>
   <td class="nowrap" title="{fmt_dt(row["last_run"])}">{fmt_relative(row["last_run"])}</td>
 </tr>"""
         )
@@ -418,36 +739,45 @@ async def users(days: int = Query(7), who: str = "") -> HTMLResponse:
     body = f"""
 <div class="top"><h1>用户</h1><div class="muted">近 {days} 天 · 按活跃度排序</div></div>
 <form class="filters" method="get">
-  <label>天数{day_presets(days, {"who": who}, "/users")}<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" style="width:80px"></label>
+  {'<input type="hidden" name="org" value="1">' if org else ""}
+  <label>天数{day_presets(days, with_org({"who": who}, org), "/users")}<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" style="width:80px"></label>
   <label>名字 / 编码 / 邮箱<input name="who" value="{esc(who)}" placeholder="如 张三 / sh02311" style="width:220px"></label>
   <button type="submit">筛选</button>
 </form>
 <table>
-<thead><tr><th>用户</th><th>角色</th><th>状态</th><th>runs</th><th>tokens</th><th>失败</th><th>最近活跃</th></tr></thead>
+<thead><tr><th style="width:240px">用户</th><th>角色</th><th>状态</th><th>runs</th><th>tokens</th><th>失败</th><th>最近活跃</th></tr></thead>
 <tbody>{"".join(body_rows)}</tbody>
 </table>
 """
-    return shell("用户", body, "users")
+    return page_shell(request, "用户", body, "users", org, scope_note(org_ids, org_total))
 
 
 @app.get("/errors", response_class=HTMLResponse)
 async def errors(
+    request: Request,
     days: int = Query(7),
     who: str = "",
     user: str = "",
     origin: str = "",
-    model: str = "",
+    org: int = 0,
 ) -> HTMLResponse:
     days = clamp_days(days)
+    org_ids: list[str] = []
+    org_total = 0
     try:
-        codes, emails, names = await user_code_map()
+        codes, emails, names, _ = await user_code_map()
+        if org:
+            org_ids, org_total = await org_member_ids()
         who_ids = resolve_user_ids(who, codes, emails, names) if who.strip() else None
-        where_sql, params = build_runs_filter(days=days, user=user, who_ids=who_ids, origin=origin, model=model)
-        groups = await cached(("err_groups", days, user, who_ids, origin, model), 60, lambda: fetch(ERROR_GROUPS.replace("__WHERE__", where_sql), **params))
-        recent = await cached(("err_recent", days, user, who_ids, origin, model), 60, lambda: fetch(ERROR_RECENT.replace("__WHERE__", where_sql), **params))
-        daily = await cached(("err_daily", days, user, who_ids, origin, model), 60, lambda: fetch(ERROR_DAILY.replace("__WHERE__", where_sql), **params))
+        if org:
+            allowed = set(org_ids)
+            who_ids = ",".join(uid for uid in (who_ids or "").split(",") if uid in allowed) if who_ids is not None else ",".join(org_ids)
+        where_sql, params = build_runs_filter(days=days, user=user, who_ids=who_ids, origin=origin)
+        groups = await cached(("err_groups", days, user, who_ids, origin), 60, lambda: fetch(ERROR_GROUPS.replace("__WHERE__", where_sql), **params))
+        recent = await cached(("err_recent", days, user, who_ids, origin), 60, lambda: fetch(ERROR_RECENT.replace("__WHERE__", where_sql), **params))
+        daily = await cached(("err_daily", days, user, who_ids, origin), 60, lambda: fetch(ERROR_DAILY.replace("__WHERE__", where_sql), **params))
     except Exception as exc:  # noqa: BLE001
-        return shell("错误", error_box(exc), "errors")
+        return page_shell(request, "错误", error_box(exc), "errors", org)
 
     total_bad = sum(int(row["bad"] or 0) for row in daily)
     total_runs = sum(int(row["total"] or 0) for row in daily)
@@ -468,7 +798,7 @@ async def errors(
   <td class="nowrap">{int(row["runs"] or 0)}</td>
   <td class="nowrap">{int(row["users"] or 0)}</td>
   <td class="nowrap">{fmt_dt(row["last_seen"])}</td>
-  <td class="nowrap">{f'<a href="/runs/{esc(row["sample_run"])}">示例</a>' if row["sample_run"] else "—"}</td>
+  <td class="nowrap">{f'<a href="/runs/{esc(row["sample_run"])}{"?org=1" if org else ""}">示例</a>' if row["sample_run"] else "—"}</td>
 </tr>"""
         )
     if not group_rows:
@@ -491,13 +821,12 @@ async def errors(
     recent_rows = []
     for row in recent:
         label, _, watched = user_labels(row, emails, names)
-        row_class = ' class="watch"' if watched else ""
         cost = estimate_run_cost(row, TZ)
         recent_rows.append(
-            f"""<tr{row_class}>
+            f"""<tr>
   <td class="nowrap">{fmt_dt(row["created_at"])}</td>
-  <td class="nowrap">{watch_span(label, watched)}</td>
-  <td><a href="/runs/{esc(row["run_id"])}">{esc(clip(row["first_human_message"], 100) or "(无问题文本)")}</a>
+  <td{watch_cell(watched)}>{watch_span(label, watched)}</td>
+  <td><a href="/runs/{esc(row["run_id"])}{"?org=1" if org else ""}">{esc(clip(row["first_human_message"], 100) or "(无问题文本)")}</a>
       <div class="answer">{esc(clip(row["error"], 140))}</div></td>
   <td class="nowrap">{esc(clip(row["error_type"], 40) or "—")}</td>
   <td class="nowrap">{status_badge(row["status"])}</td>
@@ -512,11 +841,11 @@ async def errors(
 <div class="top"><h1>错误</h1><div class="muted">近 {days} 天 · 失败与中断</div></div>
 {cards}
 <form class="filters" method="get">
+  {'<input type="hidden" name="org" value="1">' if org else ""}
   <input type="hidden" name="user" value="{esc(user)}">
-  <label>天数{day_presets(days, {"user": user, "who": who, "origin": origin, "model": model}, "/errors")}<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" style="width:80px"></label>
+  <label>天数{day_presets(days, with_org({"user": user, "who": who, "origin": origin}, org), "/errors")}<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" style="width:80px"></label>
   <label>名字 / 编码 / 邮箱<input name="who" value="{esc(who)}" style="width:200px"></label>
   <label>来源<select name="origin">{origin_options(origin)}</select></label>
-  <label>模型<input name="model" value="{esc(model)}" style="width:150px"></label>
   <button type="submit">筛选</button>
 </form>
 <div class="grid">
@@ -536,23 +865,30 @@ async def errors(
 <thead><tr><th>时间</th><th>用户</th><th>问题 / 错误</th><th>类型</th><th>状态</th><th>模型</th><th>成本</th></tr></thead>
 <tbody>{"".join(recent_rows)}</tbody></table></div>
 """
-    return shell("错误", body, "errors")
+    return page_shell(request, "错误", body, "errors", org, scope_note(org_ids, org_total))
 
 
 @app.get("/outliers", response_class=HTMLResponse)
-async def outliers(days: int = Query(7), who: str = "", user: str = "", model: str = "") -> HTMLResponse:
+async def outliers(request: Request, days: int = Query(7), who: str = "", user: str = "", org: int = 0) -> HTMLResponse:
     days = clamp_days(days)
+    org_ids: list[str] = []
+    org_total = 0
     try:
-        codes, emails, names = await user_code_map()
+        codes, emails, names, _ = await user_code_map()
+        if org:
+            org_ids, org_total = await org_member_ids()
         who_ids = resolve_user_ids(who, codes, emails, names) if who.strip() else None
-        where_sql, params = build_runs_filter(days=days, user=user, who_ids=who_ids, model=model)
-        stats = (await cached(("out_stats", days, user, who_ids, model), 60, lambda: fetch(OUTLIER_STATS.replace("__WHERE__", where_sql), **params)))[0]
-        by_tokens = await cached(("out_tokens", days, user, who_ids, model), 60, lambda: fetch(OUTLIER_TOKENS.replace("__WHERE__", where_sql), **params))
-        by_seconds = await cached(("out_seconds", days, user, who_ids, model), 60, lambda: fetch(OUTLIER_SECONDS.replace("__WHERE__", where_sql), **params))
-        by_calls = await cached(("out_calls", days, user, who_ids, model), 60, lambda: fetch(OUTLIER_CALLS.replace("__WHERE__", where_sql), **params))
-        stale = await cached(("out_stale", days, user, who_ids, model), 60, lambda: fetch(STALE_RUNS.replace("__WHERE__", where_sql), **params))
+        if org:
+            allowed = set(org_ids)
+            who_ids = ",".join(uid for uid in (who_ids or "").split(",") if uid in allowed) if who_ids is not None else ",".join(org_ids)
+        where_sql, params = build_runs_filter(days=days, user=user, who_ids=who_ids)
+        stats = (await cached(("out_stats", days, user, who_ids), 60, lambda: fetch(OUTLIER_STATS.replace("__WHERE__", where_sql), **params)))[0]
+        by_tokens = await cached(("out_tokens", days, user, who_ids), 60, lambda: fetch(OUTLIER_TOKENS.replace("__WHERE__", where_sql), **params))
+        by_seconds = await cached(("out_seconds", days, user, who_ids), 60, lambda: fetch(OUTLIER_SECONDS.replace("__WHERE__", where_sql), **params))
+        by_calls = await cached(("out_calls", days, user, who_ids), 60, lambda: fetch(OUTLIER_CALLS.replace("__WHERE__", where_sql), **params))
+        stale = await cached(("out_stale", days, user, who_ids), 60, lambda: fetch(STALE_RUNS.replace("__WHERE__", where_sql), **params))
     except Exception as exc:  # noqa: BLE001
-        return shell("异常", error_box(exc), "outliers")
+        return page_shell(request, "异常", error_box(exc), "outliers", org)
 
     cards = cards_row(
         [
@@ -567,13 +903,12 @@ async def outliers(days: int = Query(7), who: str = "", user: str = "", model: s
         body_rows = []
         for row in rows:
             label, _, watched = user_labels(row, emails, names)
-            row_class = ' class="watch"' if watched else ""
             cost = estimate_run_cost(row, TZ)
             body_rows.append(
-                f"""<tr{row_class}>
+                f"""<tr>
   <td class="nowrap">{fmt_dt(row["created_at"])}</td>
-  <td class="nowrap">{watch_span(label, watched)}</td>
-  <td><a href="/runs/{esc(row["run_id"])}">{esc(clip(row["first_human_message"], 90) or "(无问题文本)")}</a></td>
+  <td{watch_cell(watched)}>{watch_span(label, watched)}</td>
+  <td><a href="/runs/{esc(row["run_id"])}{"?org=1" if org else ""}">{esc(clip(row["first_human_message"], 90) or "(无问题文本)")}</a></td>
   <td class="nowrap">{status_badge(row["status"])}</td>
   <td class="nowrap">{fmt_tokens(row["total_tokens"])}</td>
   <td class="nowrap">{fmt_cost(cost)}</td>
@@ -591,10 +926,10 @@ async def outliers(days: int = Query(7), who: str = "", user: str = "", model: s
 <div class="top"><h1>异常</h1><div class="muted">近 {days} 天 · 大 run、长 run、疑似卡死</div></div>
 {cards}
 <form class="filters" method="get">
+  {'<input type="hidden" name="org" value="1">' if org else ""}
   <input type="hidden" name="user" value="{esc(user)}">
-  <label>天数{day_presets(days, {"user": user, "who": who, "model": model}, "/outliers")}<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" style="width:80px"></label>
+  <label>天数{day_presets(days, with_org({"user": user, "who": who}, org), "/outliers")}<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" style="width:80px"></label>
   <label>名字 / 编码 / 邮箱<input name="who" value="{esc(who)}" style="width:200px"></label>
-  <label>模型<input name="model" value="{esc(model)}" style="width:150px"></label>
   <button type="submit">筛选</button>
 </form>
 <h2>按 tokens</h2>{table(by_tokens)}
@@ -602,22 +937,36 @@ async def outliers(days: int = Query(7), who: str = "", user: str = "", model: s
 <h2>按模型调用次数</h2>{table(by_calls)}
 <h2>疑似卡死 / 超长</h2>{table(stale)}
 """
-    return shell("异常", body, "outliers")
+    return page_shell(request, "异常", body, "outliers", org, scope_note(org_ids, org_total))
 
 
 @app.get("/trends", response_class=HTMLResponse)
-async def trends(days: int = Query(14), who: str = "", user: str = "", origin: str = "", model: str = "") -> HTMLResponse:
+async def trends(
+    request: Request,
+    days: int = Query(14),
+    who: str = "",
+    user: str = "",
+    origin: str = "",
+    org: int = 0,
+) -> HTMLResponse:
     days = clamp_days(days)
+    org_ids: list[str] = []
+    org_total = 0
     try:
-        codes, emails, names = await user_code_map()
+        codes, emails, names, _ = await user_code_map()
+        if org:
+            org_ids, org_total = await org_member_ids()
         who_ids = resolve_user_ids(who, codes, emails, names) if who.strip() else None
-        where_sql, params = build_runs_filter(days=days, user=user, who_ids=who_ids, origin=origin, model=model)
-        daily = await cached(("trend_daily", days, user, who_ids, origin, model), 60, lambda: fetch(TREND_DAILY.replace("__WHERE__", where_sql), **params))
-        percentiles = await cached(("trend_pct", days, user, who_ids, origin, model), 60, lambda: fetch(TREND_PERCENTILES.replace("__WHERE__", where_sql), **params))
-        models = await cached(("trend_models", days, user, who_ids, origin, model), 60, lambda: fetch(TREND_MODELS.replace("__WHERE__", where_sql), **params))
-        origins = await cached(("trend_origins", days, user, who_ids, origin, model), 60, lambda: fetch(TREND_ORIGINS.replace("__WHERE__", where_sql), **params))
+        if org:
+            allowed = set(org_ids)
+            who_ids = ",".join(uid for uid in (who_ids or "").split(",") if uid in allowed) if who_ids is not None else ",".join(org_ids)
+        where_sql, params = build_runs_filter(days=days, user=user, who_ids=who_ids, origin=origin)
+        daily = await cached(("trend_daily", days, user, who_ids, origin), 60, lambda: fetch(TREND_DAILY.replace("__WHERE__", where_sql), **params))
+        percentiles = await cached(("trend_pct", days, user, who_ids, origin), 60, lambda: fetch(TREND_PERCENTILES.replace("__WHERE__", where_sql), **params))
+        models = await cached(("trend_models", days, user, who_ids, origin), 60, lambda: fetch(TREND_MODELS.replace("__WHERE__", where_sql), **params))
+        origins = await cached(("trend_origins", days, user, who_ids, origin), 60, lambda: fetch(TREND_ORIGINS.replace("__WHERE__", where_sql), **params))
         cost_rows = await cached(
-            ("trend_cost", days, user, who_ids, origin, model),
+            ("trend_cost", days, user, who_ids, origin),
             60,
             lambda: fetch(
                 f"""SELECT r.created_at, r.total_input_tokens, r.total_output_tokens, r.total_tokens,
@@ -627,7 +976,7 @@ async def trends(days: int = Query(14), who: str = "", user: str = "", origin: s
             ),
         )
     except Exception as exc:  # noqa: BLE001
-        return shell("趋势", error_box(exc), "trends")
+        return page_shell(request, "趋势", error_box(exc), "trends", org)
 
     total_runs = sum(int(row["runs"] or 0) for row in daily)
     total_bad = sum(int(row["bad"] or 0) for row in daily)
@@ -645,11 +994,12 @@ async def trends(days: int = Query(14), who: str = "", user: str = "", origin: s
         day = str(row["created_at"].date()) if row["created_at"] else "—"
         cost_by_day[day] = cost_by_day.get(day, 0.0) + estimate.total
 
+    cost_summary = CostEstimate(total=round(cost_total, 6), complete=cost_complete, idle=False, detail="")
     cards = cards_row(
         [
             kpi("runs", total_runs),
             kpi("tokens", fmt_tokens(total_tokens)),
-            kpi("估算成本", fmt_cost(CostEstimate(total=round(cost_total, 6), complete=cost_complete, idle=False, detail=""))),
+            kpi("估算成本", fmt_cost(cost_summary)),
             kpi("失败率", fmt_pct(total_bad, total_runs)),
             kpi("单日最多用户", active_users),
         ]
@@ -680,17 +1030,80 @@ async def trends(days: int = Query(14), who: str = "", user: str = "", origin: s
         '<tr><td colspan="2" class="muted">没有数据</td></tr>'
     ]
 
+    chronological = list(reversed(daily))
+    labels = [fmt_day(row["day"]) for row in chronological]
+    run_points = [(label, int(row["ok"] or 0), int(row["bad"] or 0)) for label, row in zip(labels, chronological)]
+    cost_values = [float(cost_by_day.get(str(row["day"]), 0.0)) for row in chronological]
+
+    def percentile_value(day: str, field: str) -> float | None:
+        item = pct.get(day)
+        if not item:
+            return None
+        value = item.get(field)
+        return float(value) if value is not None else None
+
+    p50_values = [percentile_value(str(row["day"]), "p50") for row in chronological]
+    p95_values = [percentile_value(str(row["day"]), "p95") for row in chronological]
+    model_bars = bar_list(
+        [(str(row["model"]), int(row["runs"] or 0), f"{fmt_tokens(row['tokens'])} tokens") for row in models[:8]],
+        color="var(--blue)",
+        empty="窗口内没有模型数据",
+    )
+    cost_chart = line_chart(
+        labels,
+        [("成本", cost_values, "var(--watch)")],
+        y_fmt=fmt_cost_tick,
+        value_fmt=lambda value: fmt_cost(CostEstimate(total=value, complete=cost_complete, idle=False, detail="")),
+        area=True,
+        aria_label="每日估算成本",
+    )
+    latency_chart = line_chart(
+        labels,
+        [("p50", p50_values, "var(--blue)"), ("p95", p95_values, "var(--warn)")],
+        y_fmt=fmt_seconds_tick,
+        aria_label="每日时长分位",
+    )
+    top_models = min(8, len(models))
+    charts = f"""
+<div class="charts">
+  <div class="chart-card">
+    <h3>每日运行量</h3>
+    <div class="chart-sub">成功 / 失败 / 中断 · 共 {total_runs} 次</div>
+    <div class="chart-scroll">{stacked_bars(run_points)}</div>
+    <div class="chart-legend"><span><i style="background:var(--blue)"></i>成功</span><span><i style="background:var(--bad)"></i>失败 / 中断</span></div>
+  </div>
+  <div class="chart-card">
+    <h3>每日估算成本</h3>
+    <div class="chart-sub">按 run 开始时间计价 · 合计 {esc(fmt_cost(cost_summary))}</div>
+    <div class="chart-scroll">{cost_chart}</div>
+    <div class="chart-legend"><span><i style="background:var(--watch)"></i>估算成本（≥ 含未定价模型）</span></div>
+  </div>
+  <div class="chart-card">
+    <h3>时长分位</h3>
+    <div class="chart-sub">仅成功 run · p50 / p95</div>
+    <div class="chart-scroll">{latency_chart}</div>
+    <div class="chart-legend"><span><i style="background:var(--blue)"></i>p50</span><span><i style="background:var(--warn)"></i>p95</span></div>
+  </div>
+  <div class="chart-card">
+    <h3>模型用量</h3>
+    <div class="chart-sub">按 run 数 · Top {top_models}</div>
+    {model_bars}
+  </div>
+</div>
+"""
+
     body = f"""
 <div class="top"><h1>趋势</h1><div class="muted">近 {days} 天</div></div>
 {cards}
 <form class="filters" method="get">
+  {'<input type="hidden" name="org" value="1">' if org else ""}
   <input type="hidden" name="user" value="{esc(user)}">
-  <label>天数{day_presets(days, {"user": user, "who": who, "origin": origin, "model": model}, "/trends")}<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" style="width:80px"></label>
+  <label>天数{day_presets(days, with_org({"user": user, "who": who, "origin": origin}, org), "/trends")}<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" style="width:80px"></label>
   <label>名字 / 编码 / 邮箱<input name="who" value="{esc(who)}" style="width:200px"></label>
   <label>来源<select name="origin">{origin_options(origin)}</select></label>
-  <label>模型<input name="model" value="{esc(model)}" style="width:150px"></label>
   <button type="submit">筛选</button>
 </form>
+{charts}
 <h2>按天</h2>
 <div style="overflow-x:auto"><table>
 <thead><tr><th>日期</th><th>runs</th><th>成功 / 失败</th><th>tokens</th><th>成本</th><th>用户</th><th>p50</th><th>p95</th></tr></thead>
@@ -700,20 +1113,30 @@ async def trends(days: int = Query(14), who: str = "", user: str = "", origin: s
   <div><h2>按来源</h2><table><thead><tr><th>来源</th><th>runs</th></tr></thead><tbody>{"".join(origin_rows)}</tbody></table></div>
 </div>
 """
-    return shell("趋势", body, "trends")
+    return page_shell(request, "趋势", body, "trends", org, scope_note(org_ids, org_total))
+
+
+@app.get("/org")
+async def org_redirect() -> RedirectResponse:
+    return RedirectResponse("/?org=1", status_code=307)
 
 
 @app.get("/skills", response_class=HTMLResponse)
-async def skills(days: int = Query(30)) -> HTMLResponse:
+async def skills(request: Request, days: int = Query(30), org: int = 0) -> HTMLResponse:
     days = clamp_days(days)
+    org_ids: list[str] = []
+    org_total = 0
     try:
-        usage = await cached(("skills", days), 60, lambda: fetch(SKILLS, days=days))
-        total = (await cached(("skill_total", days), 60, lambda: fetch(SKILL_TOTAL, days=days)))[0]
-        refs = await cached(("skill_refs", days), 60, lambda: fetch(SKILL_REFS, days=days))
-        acts = await cached(("skill_acts", days), 60, lambda: fetch(SKILL_ACTIVATIONS, days=days))
-        describes = (await cached(("skill_describes", days), 60, lambda: fetch(SKILL_DESCRIBES, days=days)))[0]
+        if org:
+            org_ids, org_total = await org_member_ids()
+        who_ids = ",".join(org_ids) if org else None
+        usage = await cached(("skills", days, who_ids), 60, lambda: fetch(SKILLS, days=days, who_ids=who_ids))
+        total = (await cached(("skill_total", days, who_ids), 60, lambda: fetch(SKILL_TOTAL, days=days, who_ids=who_ids)))[0]
+        refs = await cached(("skill_refs", days, who_ids), 60, lambda: fetch(SKILL_REFS, days=days, who_ids=who_ids))
+        acts = await cached(("skill_acts", days, who_ids), 60, lambda: fetch(SKILL_ACTIVATIONS, days=days, who_ids=who_ids))
+        describes = (await cached(("skill_describes", days, who_ids), 60, lambda: fetch(SKILL_DESCRIBES, days=days, who_ids=who_ids)))[0]
     except Exception as exc:  # noqa: BLE001
-        return shell("技能", error_box(exc), "skills")
+        return page_shell(request, "技能", error_box(exc), "skills", org)
 
     ref_map = {str(row["skill"]): int(row["runs"] or 0) for row in refs}
     act_map = {str(row["skill"]): int(row["runs"] or 0) for row in acts}
@@ -737,7 +1160,7 @@ async def skills(days: int = Query(30)) -> HTMLResponse:
         raw = f'<div class="muted">{esc(skill)}</div>' if display != skill else ""
         body_rows.append(
             f"""<tr>
-  <td><a href="/skills/{label}" title="{esc(description)}">{esc(display)}</a>{raw}</td>
+  <td><a href="/skills/{label}{"?org=1" if org else ""}" title="{esc(description)}">{esc(display)}</a>{raw}</td>
   <td class="nowrap">{esc(category_label(row["category"]))}</td>
   <td class="nowrap">{esc(activation_label(row["activation"]))}</td>
   <td class="nowrap">{int(row["runs"] or 0)}</td>
@@ -754,7 +1177,8 @@ async def skills(days: int = Query(30)) -> HTMLResponse:
 <div class="top"><h1>技能</h1><div class="muted">近 {days} 天 · 以实际加载（skill_usages）为准</div></div>
 {cards}
 <form class="filters" method="get">
-  <label>天数{day_presets(days, {}, "/skills")}<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" style="width:80px"></label>
+  {'<input type="hidden" name="org" value="1">' if org else ""}
+  <label>天数{day_presets(days, with_org({}, org), "/skills")}<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" style="width:80px"></label>
   <button type="submit">刷新</button>
 </form>
 <table>
@@ -767,24 +1191,29 @@ async def skills(days: int = Query(30)) -> HTMLResponse:
 “加载”来自 additional_kwargs.skill_usages，同一次 run 内会去重，子 Agent 不计入。
 </div>
 """
-    return shell("技能", body, "skills")
+    return page_shell(request, "技能", body, "skills", org, scope_note(org_ids, org_total))
 
 
 @app.get("/skills/{name}", response_class=HTMLResponse)
-async def skill_detail(name: str, days: int = Query(30)) -> HTMLResponse:
+async def skill_detail(request: Request, name: str, days: int = Query(30), org: int = 0) -> HTMLResponse:
     days = clamp_days(days)
+    org_ids: list[str] = []
+    org_total = 0
     if not SKILL_NAME_RE.match(name):
-        return shell("技能", '<div class="err">非法的技能名</div>', "skills")
+        return page_shell(request, "技能", '<div class="err">非法的技能名</div>', "skills", org)
     try:
-        rows = await cached(("skill_detail", name, days), 60, lambda: fetch(SKILL_DETAIL, days=days, skill=name))
-        _, emails, names = await user_code_map()
+        if org:
+            org_ids, org_total = await org_member_ids()
+        who_ids = ",".join(org_ids) if org else None
+        rows = await cached(("skill_detail", name, days, who_ids), 60, lambda: fetch(SKILL_DETAIL, days=days, skill=name, who_ids=who_ids))
+        _, emails, names, _ = await user_code_map()
     except Exception as exc:  # noqa: BLE001
-        return shell("技能", error_box(exc), "skills")
+        return page_shell(request, "技能", error_box(exc), "skills", org)
 
     display = skill_display_name(name)
     subtitle = f"{name} · 近 {days} 天" if display != name else f"近 {days} 天"
     if not rows:
-        return shell("技能", f'<div class="err">近 {days} 天没有「{esc(display)}」的加载记录</div>', "skills")
+        return page_shell(request, "技能", f'<div class="err">近 {days} 天没有「{esc(display)}」的加载记录</div>', "skills", org)
 
     per_day: dict[str, int] = {}
     per_user: dict[str, int] = {}
@@ -802,21 +1231,20 @@ async def skill_detail(name: str, days: int = Query(30)) -> HTMLResponse:
     day_rows = [f"<tr><td class='nowrap'>{esc(day)}</td><td class='nowrap'>{count}</td><td>{hbar(count, max_day, 'var(--blue)')}</td></tr>" for day, count in sorted(per_day.items())]
     user_rows = []
     for label, count in sorted(per_user.items(), key=lambda item: -item[1]):
-        cls = ' class="watch"' if label in watched_labels else ""
-        user_rows.append(f"<tr{cls}><td>{watch_span(label, label in watched_labels)}</td><td>{count}</td></tr>")
+        watched = label in watched_labels
+        user_rows.append(f"<tr><td{watch_cell(watched, '')}>{watch_span(label, watched)}</td><td>{count}</td></tr>")
     run_rows = []
     for row in rows[:100]:
         uid = str(row["user_id"] or "")
         label = display_user(uid, emails, names)
         watched = is_watched(emails.get(uid), names.get(uid))
-        cls = ' class="watch"' if watched else ""
         run_rows.append(
-            f"""<tr{cls}>
+            f"""<tr>
   <td class="nowrap">{fmt_dt(row["created_at"])}</td>
-  <td class="nowrap">{watch_span(label, watched)}</td>
+  <td{watch_cell(watched)}>{watch_span(label, watched)}</td>
   <td class="nowrap">{esc(category_label(row["category"]))}</td>
   <td class="nowrap">{esc(activation_label(row["activation"]))}</td>
-  <td class="nowrap"><a href="/runs/{esc(row["run_id"])}">{esc(row["run_id"][:8])}…</a></td>
+  <td class="nowrap"><a href="/runs/{esc(row["run_id"])}{"?org=1" if org else ""}">{esc(row["run_id"][:8])}…</a></td>
 </tr>"""
         )
 
@@ -829,12 +1257,12 @@ async def skill_detail(name: str, days: int = Query(30)) -> HTMLResponse:
         ]
     )
     body = f"""
-<div class="back"><a href="/skills">← 返回技能</a></div>
+<div class="back"><a href="/skills{"?org=1" if org else ""}">← 返回技能</a></div>
 <div class="top"><h1>{esc(display)}</h1><div class="muted">{esc(subtitle)}</div></div>
 {cards}
 <div class="grid">
   <div><h2>按天</h2><table><thead><tr><th>日期</th><th>runs</th><th></th></tr></thead><tbody>{"".join(day_rows)}</tbody></table></div>
-  <div><h2>按用户</h2><table><thead><tr><th>用户</th><th>runs</th></tr></thead>
+  <div><h2>按用户</h2><table><thead><tr><th style="width:220px">用户</th><th>runs</th></tr></thead>
   <tbody>{"".join(user_rows)}</tbody></table></div>
 </div>
 <h2>最近 run</h2>
@@ -842,13 +1270,13 @@ async def skill_detail(name: str, days: int = Query(30)) -> HTMLResponse:
 <thead><tr><th>时间</th><th>用户</th><th>分类</th><th>激活</th><th>run</th></tr></thead>
 <tbody>{"".join(run_rows)}</tbody></table></div>
 """
-    return shell(display, body, "skills")
+    return page_shell(request, display, body, "skills", org, scope_note(org_ids, org_total))
 
 
 @app.get("/runs/{run_id}", response_class=HTMLResponse)
-async def run_detail(run_id: str) -> HTMLResponse:
+async def run_detail(request: Request, run_id: str, org: int = 0) -> HTMLResponse:
     if not RUN_ID_RE.match(run_id):
-        return shell("Run", '<div class="err">非法的 run ID</div>', "runs")
+        return page_shell(request, "Run", '<div class="err">非法的 run ID</div>', "runs", org)
     try:
         rows = await fetch(
             """
@@ -861,7 +1289,7 @@ async def run_detail(run_id: str) -> HTMLResponse:
             rid=run_id,
         )
         if not rows:
-            return shell("Run", f'<div class="err">找不到 run {esc(run_id)}</div>', "runs")
+            return page_shell(request, "Run", f'<div class="err">找不到 run {esc(run_id)}</div>', "runs", org)
         run = rows[0]
         thread_id = str(run["thread_id"])
         events = await fetch(
@@ -874,9 +1302,9 @@ async def run_detail(run_id: str) -> HTMLResponse:
             tid=thread_id,
             rid=run_id,
         )
-        _, emails, names = await user_code_map()
+        _, emails, names, _ = await user_code_map()
     except Exception as exc:  # noqa: BLE001
-        return shell("Run", error_box(exc), "runs")
+        return page_shell(request, "Run", error_box(exc), "runs", org)
 
     label, secondary, watched = user_labels(run, emails, names)
     owner_note = f"{label}（{secondary}）" if secondary else label
@@ -973,7 +1401,7 @@ async def run_detail(run_id: str) -> HTMLResponse:
 
     title = f"Run {run_id[:12]}"
     body = f"""
-<div class="back"><a href="/">← 返回运营台</a> · <a href="/threads/{esc(thread_id)}">完整会话</a></div>
+<div class="back"><a href="/{"?org=1" if org else ""}">← 返回运营台</a> · <a href="/threads/{esc(thread_id)}{"?org=1" if org else ""}">完整会话</a></div>
 <div class="top">
   <div><h1>{esc(title)}</h1>
     <div class="muted">用户 {esc(owner_note)} · 会话 {esc(thread_id)} · {fmt_dt(run["created_at"])}</div>
@@ -989,13 +1417,14 @@ async def run_detail(run_id: str) -> HTMLResponse:
 <h2>事件时间线（{len(events)} 条）</h2>
 {"".join(rendered)}
 """
-    return shell(title, body, "runs")
+    return page_shell(request, title, body, "runs", org)
 
 
 @app.get("/threads/{thread_id}", response_class=HTMLResponse)
-async def thread(thread_id: str) -> HTMLResponse:
+async def thread(request: Request, thread_id: str, page: int = Query(1), org: int = 0) -> HTMLResponse:
     if not THREAD_ID_RE.match(thread_id):
-        return shell("会话", '<div class="err">非法的会话 ID</div>', "runs")
+        return page_shell(request, "会话", '<div class="err">非法的会话 ID</div>', "runs", org)
+    thread_page_size = 100
     try:
         meta_rows = await fetch(
             """
@@ -1006,6 +1435,22 @@ async def thread(thread_id: str) -> HTMLResponse:
             """,
             tid=thread_id,
         )
+        total_messages = int(
+            (
+                await fetch(
+                    """
+                    SELECT count(*) AS n
+                    FROM run_events
+                    WHERE thread_id = :tid
+                      AND category = 'message'
+                      AND event_type IN ('llm.human.input', 'llm.ai.response', 'llm.tool.result')
+                    """,
+                    tid=thread_id,
+                )
+            )[0]["n"]
+            or 0
+        )
+        page, message_pages, offset = page_bounds(total_messages, page, thread_page_size)
         messages = await fetch(
             """
             SELECT seq, event_type, content, created_at
@@ -1014,13 +1459,15 @@ async def thread(thread_id: str) -> HTMLResponse:
               AND category = 'message'
               AND event_type IN ('llm.human.input', 'llm.ai.response', 'llm.tool.result')
             ORDER BY seq
-            LIMIT 1000
+            LIMIT :limit OFFSET :offset
             """,
             tid=thread_id,
+            limit=thread_page_size,
+            offset=offset,
         )
-        _, emails, names = await user_code_map()
+        _, emails, names, _ = await user_code_map()
     except Exception as exc:  # noqa: BLE001
-        return shell("会话", error_box(exc), "runs")
+        return page_shell(request, "会话", error_box(exc), "runs", org)
 
     meta = meta_rows[0] if meta_rows else None
     title = (meta["display_name"] if meta else None) or thread_id
@@ -1054,12 +1501,29 @@ async def thread(thread_id: str) -> HTMLResponse:
     if not rendered:
         rendered.append('<div class="muted">这个会话还没有可显示的消息。</div>')
 
+    def thread_page_href(number: int) -> str:
+        pairs: list[tuple[str, str]] = [("page", str(number))]
+        if org:
+            pairs.append(("org", "1"))
+        return f"/threads/{quote(thread_id, safe='')}?" + urlencode(pairs)
+
+    pager_parts = [f"<span>共 {total_messages} 条消息 · 第 {page}/{message_pages} 页</span>"]
+    if page > 1:
+        pager_parts.append(f'<a href="{thread_page_href(1)}">« 首页</a>')
+        pager_parts.append(f'<a href="{thread_page_href(page - 1)}">‹ 上一页</a>')
+    if page < message_pages:
+        pager_parts.append(f'<a href="{thread_page_href(page + 1)}">下一页 ›</a>')
+        pager_parts.append(f'<a href="{thread_page_href(message_pages)}">末页 »</a>')
+    pager = f'<div class="pager">{"".join(pager_parts)}</div>'
+
     body = f"""
-<div class="back"><a href="/">← 返回运营台</a></div>
+<div class="back"><a href="/{"?org=1" if org else ""}">← 返回运营台</a></div>
 <div class="top">
   <div><h1>{esc(clip(title, 80))}</h1>
   <div class="muted">用户 {esc(owner_note)} {watch_badge(watched)} · 会话 {esc(thread_id)} · 创建于 {fmt_dt(meta["created_at"]) if meta else "—"}</div></div>
 </div>
+{pager}
 {"".join(rendered)}
+{pager}
 """
-    return shell(title, body, "runs")
+    return page_shell(request, title, body, "runs", org)

@@ -15,6 +15,8 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import auth as auth_module  # noqa: E402
+import charts as charts_module  # noqa: E402
 import skills as skills_module  # noqa: E402
 from db import resolve_user_ids  # noqa: E402
 from pricing import estimate_run_cost, fmt_cost  # noqa: E402
@@ -27,9 +29,21 @@ from ui import (  # noqa: E402
     fmt_pct,
     fmt_seconds,
     fmt_tokens,
+    query_pairs,
 )
 
-from app import app, extract_skill_usages  # noqa: E402
+from app import (  # noqa: E402
+    app,
+    extract_skill_usages,
+    fmt_cost_tick,
+    fmt_seconds_tick,
+    narrow_ids,
+    page_bounds,
+    safe_next,
+    scope_note,
+    watch_cell,
+    with_org,
+)
 
 
 def test_fmt_duration() -> None:
@@ -59,6 +73,35 @@ def test_clip_and_days() -> None:
 def test_fmt_day_accepts_date() -> None:
     assert fmt_day(date(2026, 11, 26)) == "11-26"
     assert fmt_day(datetime(2026, 11, 26, 12, 0)) == "11-26"
+
+
+def test_password_hash_roundtrip() -> None:
+    encoded = auth_module.hash_password("cecemate1211", iterations=1000)
+    assert encoded.startswith("pbkdf2_sha256$1000$")
+    assert auth_module.verify_password("cecemate1211", encoded)
+    assert not auth_module.verify_password("wrong", encoded)
+    assert not auth_module.verify_password("cecemate1211", "garbage")
+    assert not auth_module.verify_password("cecemate1211", "md5$1$aa$bb")
+
+
+def test_session_token_roundtrip_and_tamper() -> None:
+    secret = "test-secret"
+    token = auth_module.make_token(secret, "roottt", hours=1, now=1_000_000)
+    assert auth_module.verify_token(token, secret, now=1_000_100) == "roottt"
+    # Expired.
+    assert auth_module.verify_token(token, secret, now=1_000_000 + 3601) is None
+    # Wrong secret or altered payload.
+    assert auth_module.verify_token(token, "other-secret", now=1_000_100) is None
+    assert auth_module.verify_token(token[:-1] + ("0" if token[-1] != "0" else "1"), secret, now=1_000_100) is None
+    assert auth_module.verify_token("nonsense", secret, now=1_000_100) is None
+
+
+def test_safe_next_rejects_external_redirect() -> None:
+    assert safe_next("/runs/abc?x=1") == "/runs/abc?x=1"
+    assert safe_next("//evil.example") == "/"
+    assert safe_next("/\\evil.example") == "/"
+    assert safe_next("https://evil.example") == "/"
+    assert safe_next("") == "/"
 
 
 def test_filter_builder() -> None:
@@ -97,6 +140,39 @@ def test_resolve_user_ids() -> None:
     assert resolve_user_ids("781907885", codes, emails, names) == "u2"
     assert resolve_user_ids("nobody", codes, emails, names) == ""
     assert resolve_user_ids("", codes, emails, names) == ""
+
+
+def test_watch_cell_tints_only_the_name_cell() -> None:
+    assert watch_cell(False) == ' class="nowrap"'
+    assert watch_cell(False, "") == ""
+    assert watch_cell(True) == ' class="nowrap watch-cell"'
+    assert watch_cell(True, "") == ' class="watch-cell"'
+
+
+def test_scope_helpers() -> None:
+    assert with_org({"a": "1"}, 0) == {"a": "1"}
+    assert with_org({"a": "1"}, 1) == {"a": "1", "org": "1"}
+    assert scope_note(["u1", "u2"], 10) == "2 个匹配账号"
+    assert scope_note([], 142).startswith("0 个匹配账号")
+    assert "142" in scope_note([], 142)
+
+
+def test_query_pairs_and_narrow_ids() -> None:
+    assert query_pairs({"company": ["a", "b"], "days": 7, "empty": ""}) == [
+        ("company", "a"),
+        ("company", "b"),
+        ("days", "7"),
+    ]
+    assert narrow_ids(None, {"b", "a"}) == "a,b"
+    assert narrow_ids("a,c", {"a"}) == "a"
+    assert narrow_ids("a", set()) == ""
+
+
+def test_page_bounds_clamps() -> None:
+    assert page_bounds(0, 5, 200) == (1, 1, 0)
+    assert page_bounds(511, 1, 200) == (1, 3, 0)
+    assert page_bounds(511, 2, 200) == (2, 3, 200)
+    assert page_bounds(511, 99, 200) == (3, 3, 400)
 
 
 def test_extract_skill_usages_dedupes() -> None:
@@ -163,9 +239,60 @@ def test_routes_registered() -> None:
         "/outliers",
         "/trends",
         "/skills",
+        "/org",
         "/skills/{name}",
         "/runs/{run_id}",
         "/threads/{thread_id}",
         "/healthz",
+        "/login",
+        "/logout",
     }
     assert expected <= paths
+
+
+def test_charts_render_and_escape() -> None:
+    empty = charts_module.stacked_bars([])
+    assert "chart-empty" in empty
+
+    svg = charts_module.stacked_bars([("12-01", 3, 1), ("12-02", 5, 0)])
+    assert svg.startswith("<svg")
+    assert svg.count("<rect") == 3
+    assert "12-01 · 成功 3 · 失败 / 中断 1" in svg
+
+    bars = charts_module.bar_list([("<b>x</b>", 5, "10 tokens")])
+    assert "&lt;b&gt;x&lt;/b&gt;" in bars
+    assert "width:100.0%" in bars
+    assert charts_module.bar_list([]).count("chart-empty") == 1
+
+
+def test_line_chart_breaks_on_missing_points() -> None:
+    svg = charts_module.line_chart(
+        ["12-01", "12-02", "12-03", "12-04", "12-05"],
+        [("p50", [10.0, 20.0, None, 30.0, 40.0], "#000")],
+        y_fmt=str,
+        value_fmt=str,
+    )
+    assert svg.count("<path") == 2
+    assert svg.count("<circle") == 4
+    assert svg.count("<title>") == 4
+
+
+def test_chart_axis_rounded() -> None:
+    top, ticks = charts_module._axis(7, integer=True, fmt=charts_module._fmt_int)
+    assert top == 8
+    assert [label for _, label in ticks] == ["0", "2", "4", "6", "8"]
+
+    top, ticks = charts_module._axis(0, integer=True, fmt=charts_module._fmt_int)
+    assert top == 1
+    assert [label for _, label in ticks] == ["0", "1"]
+
+
+def test_tick_formatters() -> None:
+    assert fmt_cost_tick(0) == "0"
+    assert fmt_cost_tick(0.001) == "¥0.001"
+    assert fmt_cost_tick(0.25) == "¥0.25"
+    assert fmt_cost_tick(2.0) == "¥2"
+    assert fmt_cost_tick(24.0) == "¥24"
+    assert fmt_seconds_tick(45) == "45s"
+    assert fmt_seconds_tick(90) == "1.5m"
+    assert fmt_seconds_tick(3600) == "1h"
