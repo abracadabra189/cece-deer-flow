@@ -14,3 +14,11 @@ export function skillDisplayName(
   const displayName = skill.display_name?.trim();
   return displayName ?? skill.name;
 }
+
+/** Return the human-facing description, falling back to the source description. */
+export function skillDisplayDescription(
+  skill: Pick<Skill, "description" | "display_description">,
+): string {
+  const displayDescription = skill.display_description?.trim();
+  return displayDescription || skill.description;
+}

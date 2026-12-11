@@ -31,7 +31,11 @@ import { useI18n } from "@/core/i18n/hooks";
 import { useInfiniteProjectDocuments } from "@/core/projects/hooks";
 import type { ProjectDocument } from "@/core/projects/types";
 import type { Skill } from "@/core/skills/type";
-import { isSkillVisible, skillDisplayName } from "@/core/skills/visibility";
+import {
+  isSkillVisible,
+  skillDisplayDescription,
+  skillDisplayName,
+} from "@/core/skills/visibility";
 import { useInfiniteThreads } from "@/core/threads/hooks";
 import { agentNameOfThread, titleOfThread } from "@/core/threads/utils";
 import { isCompositionConfirmEnter, isIMEComposing } from "@/lib/ime";
@@ -154,7 +158,7 @@ export function MentionPicker({
       .map((skill) => ({
         id: `skill:${skill.name}`,
         label: skillDisplayName(skill),
-        description: skill.description,
+        description: skillDisplayDescription(skill),
         selection: { kind: "skill", skill },
         selected: selectedSkills?.includes(skill.name),
         disabled:
