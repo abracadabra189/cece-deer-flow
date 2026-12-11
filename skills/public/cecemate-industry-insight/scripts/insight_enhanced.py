@@ -583,6 +583,18 @@ def emit_scale_and_structure(builder: Any, materials: Any, analysis: Analysis) -
         else:
             sentence += "。"
     builder.paragraph(sentence, enhanced=True)
+    builder.figure(
+        "stock_trend",
+        f"{materials.region_name}{materials.industry_name}历年存续企业数量",
+        f"数据来源：中经社行业洞察系统，统计截至 {materials.as_of}"
+        "（登记口径存量，按年汇总各规模企业数）",
+    )
+    builder.figure(
+        "new_reg_trend",
+        f"{materials.region_name}{materials.industry_name}历年新注册企业数量",
+        f"数据来源：中经社行业洞察系统，统计截至 {materials.as_of}"
+        "（按年汇总各规模新注册企业数）",
+    )
 
     segments = structure.get("segments") or []
     if not segments:
@@ -593,26 +605,30 @@ def emit_scale_and_structure(builder: Any, materials: Any, analysis: Analysis) -
     top = structure.get("top_segment") or {}
     bottom = structure.get("bottom_segment") or {}
     concentration = structure.get("concentration") or {}
-    sentence = (
-        f"从产业链结构看，{materials.full_region_name}{materials.industry_name}产业覆盖"
-        f"{'、'.join(covered) if covered else '多个'}环节共 {fmt_num(structure.get('segment_count'))} 个一级结构；"
-    )
-    sentence += "、".join(
-        f"{row.get('order') or '未标注链段'}（{row['name']}）企业 {fmt_num(row.get('local_count'))} 家、"
-        f"占本地 {fmt_pct(row.get('local_share_pct'))}"
-        for row in segments
-    )
-    sentence += "。"
+    editorial = getattr(builder, "editorial", {}) or {}
+    sentence = ""
+    if not editorial.get("ch1_structure_narrative"):
+        # 编辑稿已给出各环节企业数与占比，本段只补充集中度、缺口与口径披露，不重复列举。
+        sentence = (
+            f"从产业链结构看，{materials.full_region_name}{materials.industry_name}产业覆盖"
+            f"{'、'.join(covered) if covered else '多个'}环节共 {fmt_num(structure.get('segment_count'))} 个一级结构；"
+        )
+        sentence += "、".join(
+            f"{row.get('order') or '未标注链段'}（{row['name']}）企业 {fmt_num(row.get('local_count'))} 家、"
+            f"占本地 {fmt_pct(row.get('local_share_pct'))}"
+            for row in segments
+        )
+        sentence += "。"
+        if not missing:
+            sentence += "上中下游环节均有主体覆盖，链条整体完整。"
     if missing:
         sentence += f"{'、'.join(missing)}环节本地未采集到企业，链条在该环节存在缺口。"
-    else:
-        sentence += "上中下游环节均有主体覆盖，链条整体完整。"
     if top and bottom and top.get("name") != bottom.get("name"):
         sentence += (
             f"企业数量集中于{top.get('name')}环节（首位占比 {fmt_pct(concentration.get('top_share'))}、"
             f"HHI {fmt_num(concentration.get('hhi'), digits=1)}），"
-            f"{bottom.get('name')}环节企业 {fmt_num(bottom.get('local_count'))} 家，"
-            "构成结构性短板。"
+            f"{bottom.get('name')}环节本地企业 {fmt_num(bottom.get('local_count'))} 家，"
+            "是链条中相对薄弱的环节。"
         )
     sentence += (
         "平台未按产业环节拆分专利与融资数据，报告不对各环节的专利量与融资次数作推断。"
@@ -621,8 +637,13 @@ def emit_scale_and_structure(builder: Any, materials: Any, analysis: Analysis) -
 
 
 # --------------------------------------------------------------------- 企业画像
-def emit_enterprise_analysis(builder: Any, materials: Any, analysis: Analysis) -> None:
-    """注册资本与经营年限分位、区域集中度与区县优势环节、龙头企业画像。"""
+def emit_enterprise_analysis(
+    builder: Any, materials: Any, analysis: Analysis, *, section: str = "all"
+) -> None:
+    """注册资本与经营年限分位、区域集中度与区县优势环节、龙头企业画像。
+
+    `section` 取 `structure` / `companies` / `all`，用于按小节拆分出块。
+    """
     capital = analysis.data.get("capital") or {}
     age = analysis.data.get("age") or {}
     region = analysis.data.get("region") or {}
@@ -631,7 +652,7 @@ def emit_enterprise_analysis(builder: Any, materials: Any, analysis: Analysis) -
 
     bands = capital.get("bands") or {}
     below = capital.get("below") or []
-    if bands and below:
+    if section != "companies" and bands and below:
         sentence = (
             f"注册资本样本量 N={fmt_num(bands.get('sample'))} 家，共 {fmt_num(bands.get('bands'))} 个区间。"
             f"按累计占比定位，中位数落在{bands.get('median')}区间"
@@ -646,7 +667,7 @@ def emit_enterprise_analysis(builder: Any, materials: Any, analysis: Analysis) -
         builder.paragraph(sentence, enhanced=True)
 
     age_bands = age.get("bands") or {}
-    if age_bands:
+    if section != "companies" and age_bands:
         sentence = (
             f"经营年限样本量 N={fmt_num(age_bands.get('sample'))} 家。"
             f"中位数落在{age_bands.get('median')}区间"
@@ -669,7 +690,7 @@ def emit_enterprise_analysis(builder: Any, materials: Any, analysis: Analysis) -
 
     concentration = region.get("concentration") or {}
     districts = region.get("districts") or []
-    if concentration and districts:
+    if section != "companies" and concentration and districts:
         ordered = sorted(districts, key=lambda row: to_float(row.get("count")) or 0.0, reverse=True)
         residual = region.get("residual") or {}
         sentence = (
@@ -688,7 +709,7 @@ def emit_enterprise_analysis(builder: Any, materials: Any, analysis: Analysis) -
         builder.paragraph(sentence, enhanced=True)
 
     entries = node_region.get("districts") or []
-    if entries:
+    if section != "companies" and entries:
         builder.paragraph(
             f"叠加各行政区对应产业节点的企业分布规模，识别各区具备比较优势的产业链环节：",
             enhanced=True,
@@ -708,12 +729,15 @@ def emit_enterprise_analysis(builder: Any, materials: Any, analysis: Analysis) -
                 text += "，高于全市平均结构" if gap > 0 else "，低于全市平均结构"
             bullets.append(text + "。")
         builder.bullets(bullets, enhanced=True)
-    elif districts:
+    elif section != "companies" and districts:
         builder.paragraph(
             "平台未返回区县—产业链节点矩阵，各区优势环节分析整段省略，"
             "区域分析仅覆盖企业数量与评分的分布。",
             enhanced=True,
         )
+
+    if section == "structure":
+        return
 
     rows = companies.get("companies") or []
     if not rows:
@@ -756,6 +780,16 @@ def emit_enterprise_analysis(builder: Any, materials: Any, analysis: Analysis) -
 
     for entry in companies.get("top3") or []:
         builder.paragraph(_company_paragraph(entry), enhanced=True)
+
+
+def emit_enterprise_structure(builder: Any, materials: Any, analysis: Analysis) -> None:
+    """企业结构小节：注册资本、成立年限与地区分布。"""
+    emit_enterprise_analysis(builder, materials, analysis, section="structure")
+
+
+def emit_enterprise_companies(builder: Any, materials: Any, analysis: Analysis) -> None:
+    """优质企业小节：龙头企业画像与逐企深化。"""
+    emit_enterprise_analysis(builder, materials, analysis, section="companies")
 
 
 def _company_paragraph(entry: Mapping[str, Any]) -> str:
@@ -1049,15 +1083,6 @@ def emit_policy_analysis(builder: Any, materials: Any, analysis: Analysis) -> No
                 excerpt or "平台未返回政策摘要",
             ]
         )
-    builder.table(
-        f"{materials.region_name}{materials.industry_name}产业政策环境",
-        f"数据来源：中经社行业洞察系统，统计截至 {materials.as_of}"
-        "（关键句取政策详情摘要前 3—5 句；平台未返回摘要的政策按缺项如实标注）",
-        POLICY_TABLE_COLUMNS,
-        table_rows,
-        enhanced=True,
-    )
-
     theme_counts = policy.get("theme_counts") or {}
     theme_shares = policy.get("theme_shares") or {}
     levels = policy.get("level_counts") or {}
@@ -1076,6 +1101,15 @@ def emit_policy_analysis(builder: Any, materials: Any, analysis: Analysis) -> No
             "其余政策仅具备列表字段，关键句摘录按缺项处理。"
         )
     builder.paragraph(sentence, enhanced=True)
+
+    builder.table(
+        f"{materials.region_name}{materials.industry_name}产业政策环境",
+        f"数据来源：中经社行业洞察系统，统计截至 {materials.as_of}"
+        "（关键句取政策详情摘要前 3—5 句；平台未返回摘要的政策按缺项如实标注）",
+        POLICY_TABLE_COLUMNS,
+        table_rows,
+        enhanced=True,
+    )
 
     national = policy.get("national") or []
     local = policy.get("local") or []
@@ -1303,6 +1337,8 @@ __all__ = [
     "emit_concept_and_scope",
     "emit_conclusions",
     "emit_enterprise_analysis",
+    "emit_enterprise_companies",
+    "emit_enterprise_structure",
     "emit_executive_summary",
     "emit_financing_analysis",
     "emit_innovation_analysis",

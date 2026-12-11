@@ -19,7 +19,8 @@ from insight_enhanced import (
     emit_appendix,
     emit_concept_and_scope,
     emit_conclusions,
-    emit_enterprise_analysis,
+    emit_enterprise_companies,
+    emit_enterprise_structure,
     emit_executive_summary,
     emit_financing_analysis,
     emit_innovation_analysis,
@@ -332,50 +333,52 @@ def _chapter_overview(builder: ContentBuilder, analysis: Analysis) -> None:
         builder.drop("ch1_park_dist", "平台未返回园区分布数据")
 
 
-def _policy_table(builder: ContentBuilder, rows: list[dict[str, Any]], group_label: str) -> None:
-    materials = builder.materials
-    if not rows:
-        return
-    builder.table(
-        f"{materials.region_name}{materials.industry_name}{group_label}重点产业政策",
-        _source(materials, "政策库口径；部分政策仅公开至月份"),
-        (
-            ("序号", "right", 1.2),
-            ("政策标题", "left", 5.5),
-            ("发布日期", "left", 2.2),
-            ("发布机构", "left", 3.0),
-            ("核心内容", "left", 5.28),
-        ),
-        [
-            [
-                str(index),
-                str(row.get("title") or DASH),
-                str(row.get("date") or DASH),
-                str(row.get("issuer") or DASH),
-                str(row.get("core_summary") or DASH),
-            ]
-            for index, row in enumerate(rows, 1)
-        ],
-    )
-
-
 def _chapter_policy(builder: ContentBuilder, analysis: Analysis) -> None:
     materials = builder.materials
     national, local = policies(materials)
-    selected = builder.editorial.get("ch2_selected_policies") or []
-    if not materials.available("ch4_policy") or not (national or local or selected):
+    if not materials.available("ch4_policy") or not (national or local):
         builder.drop("ch4_policy", "近两年未检索到符合条件的产业政策")
         return
+    policy_rows = (analysis.data.get("policy") or {}).get("rows") or []
+    if not policy_rows:
+        builder.drop("ch4_policy", "未采集到产业政策明细")
+        return
     builder.heading(1, "产业政策")
-    builder.paragraph(builder.editorial.get("ch2_policy_narrative"))
-    national_rows = [row for row in selected if row.get("group") == "national"][:5]
-    local_rows = [row for row in selected if row.get("group") != "national"][:5]
-    if not selected:
-        national_rows = national[:5]
-        local_rows = local[:5]
-    _policy_table(builder, national_rows, "国家层面")
-    _policy_table(builder, local_rows, "地方层面")
+    # 政策清单统一由 sheet2 对齐表呈现（序号、名称、发文单位、发布时间、层级、关键句），
+    # 不再重复输出国家、地方两张清单表与编辑稿叙述。
     emit_policy_analysis(builder, materials, analysis)
+
+
+def _has_enterprise_structure(analysis: Analysis) -> bool:
+    """企业结构小节是否有内容：注册资本、年限、区域集中度或区县优势环节。"""
+    capital = analysis.data.get("capital") or {}
+    age = analysis.data.get("age") or {}
+    region = analysis.data.get("region") or {}
+    node_region = analysis.data.get("node_region") or {}
+    return bool(
+        capital.get("bands")
+        or age.get("bands")
+        or region.get("concentration")
+        or node_region.get("districts")
+    )
+
+
+def _has_companies(analysis: Analysis) -> bool:
+    """优质企业小节是否有龙头企业画像。"""
+    companies = analysis.data.get("companies") or {}
+    return bool(companies.get("companies"))
+
+
+def _has_innovation(analysis: Analysis) -> bool:
+    """产业创新小节是否有专利或研报内容。"""
+    patent = analysis.data.get("patent") or {}
+    research = analysis.data.get("research") or {}
+    return bool(
+        patent.get("types")
+        or patent.get("indicators")
+        or patent.get("keywords")
+        or research.get("reports")
+    )
 
 
 def _chapter_activity(builder: ContentBuilder, analysis: Analysis) -> None:
@@ -414,90 +417,106 @@ def _chapter_activity(builder: ContentBuilder, analysis: Analysis) -> None:
     else:
         builder.drop("ch2_segments", "所选节点为平台末级或未返回核心环节")
 
-    builder.heading(2, "主体活跃度")
-    builder.paragraph(builder.editorial.get("ch3_subject_overview"))
-    builder.figure(
-        "quality_entities",
-        f"{materials.region_name}{materials.industry_name}十一类优质主体本地企业分布",
-        _source(materials, "科技资质均为有效口径，各类互不排斥、不设合计行"),
-    )
     quality_rows = [row for row in (materials.ch03.get("quality_entities") or []) if isinstance(row, dict)]
-    builder.table(
-        f"{materials.region_name}{materials.industry_name}十一类优质主体分布",
-        _source(materials, "按本地企业数降序，各类互不排斥、不设合计行"),
-        (
-            ("主体类型", "left", 4.18),
-            ("本地企业数", "right", 2.6),
-            ("本省企业数", "right", 2.6),
-            ("占本省比例", "right", 2.6),
-            ("全国企业数", "right", 2.6),
-            ("占全国比例", "right", 2.6),
-        ),
-        [
-            [
-                str(row.get("name") or DASH),
-                fmt_num(row.get("local")),
-                fmt_num(row.get("prov")),
-                fmt_pct(row.get("prov_share_pct")),
-                fmt_num(row.get("national")),
-                fmt_pct(row.get("share_pct")),
-            ]
-            for row in quality_rows
-        ],
-    )
-
     companies = [row for row in (materials.ch03.get("companies") or []) if isinstance(row, dict)]
-    if companies:
-        builder.paragraph(builder.editorial.get("ch3_company_lead"))
+    capital = [row for row in (materials.ch03.get("capital_distribution") or []) if isinstance(row, dict)]
+    age = [row for row in (materials.ch03.get("age_distribution") or []) if isinstance(row, dict)]
+    innovation = materials.ch03.get("innovation_local") or {}
+    structure_ready = bool(capital or age) or _has_enterprise_structure(analysis)
+    quality_ready = bool(quality_rows or companies) or _has_companies(analysis)
+    innovation_ready = bool(
+        innovation or builder.editorial.get("ch3_innovation_narrative")
+    ) or _has_innovation(analysis)
+
+    if structure_ready or quality_ready or innovation_ready:
+        builder.heading(2, "主体活跃度")
+    else:
+        builder.drop("ch3_subject", "未采集到主体结构、优质主体与创新数据")
+
+    if structure_ready:
+        builder.heading(3, "企业结构")
+        if capital or age:
+            builder.paragraph(builder.editorial.get("ch3_structure_lead"))
+            builder.figure(
+                "capital_dist",
+                f"{materials.region_name}{materials.industry_name}企业注册资本分布",
+                _source(materials),
+            )
+            builder.figure(
+                "age_dist",
+                f"{materials.region_name}{materials.industry_name}企业经营年限分布",
+                _source(materials),
+            )
+        emit_enterprise_structure(builder, materials, analysis)
+
+    if quality_ready:
+        builder.heading(3, "优质企业")
+        builder.paragraph(builder.editorial.get("ch3_subject_overview"))
+        builder.figure(
+            "quality_entities",
+            f"{materials.region_name}{materials.industry_name}十一类优质主体本地企业分布",
+            _source(materials, "科技资质均为有效口径，各类互不排斥、不设合计行"),
+        )
         builder.table(
-            f"{materials.region_name}{materials.industry_name}重点企业清单",
-            _source(materials, "按产业相关度降序取前 20 家，优质标签超过 3 项时展示前 3 项"),
+            f"{materials.region_name}{materials.industry_name}十一类优质主体分布",
+            _source(materials, "按本地企业数降序，各类互不排斥、不设合计行"),
             (
-                ("序号", "right", 1.2),
-                ("企业名称", "left", 5.5),
-                ("所在区", "left", 2.6),
-                ("注册资本", "right", 2.8),
-                ("成立年份", "right", 2.0),
-                ("优质标签", "left", 3.08),
+                ("主体类型", "left", 4.18),
+                ("本地企业数", "right", 2.6),
+                ("本省企业数", "right", 2.6),
+                ("占本省比例", "right", 2.6),
+                ("全国企业数", "right", 2.6),
+                ("占全国比例", "right", 2.6),
             ),
             [
                 [
-                    str(index),
                     str(row.get("name") or DASH),
-                    str(row.get("district") or DASH),
-                    str(row.get("registered_capital") or DASH),
-                    str(row.get("established_year") or DASH),
-                    fmt_tags(row.get("qualifications")),
+                    fmt_num(row.get("local")),
+                    fmt_num(row.get("prov")),
+                    fmt_pct(row.get("prov_share_pct")),
+                    fmt_num(row.get("national")),
+                    fmt_pct(row.get("share_pct")),
                 ]
-                for index, row in enumerate(companies[:20], 1)
+                for row in quality_rows
             ],
         )
+        if companies:
+            builder.paragraph(builder.editorial.get("ch3_company_lead"))
+            builder.table(
+                f"{materials.region_name}{materials.industry_name}重点企业清单",
+                _source(materials, "按产业相关度降序取前 20 家，优质标签超过 3 项时展示前 3 项"),
+                (
+                    ("序号", "right", 1.2),
+                    ("企业名称", "left", 5.5),
+                    ("所在区", "left", 2.6),
+                    ("注册资本", "right", 2.8),
+                    ("成立年份", "right", 2.0),
+                    ("优质标签", "left", 3.08),
+                ),
+                [
+                    [
+                        str(index),
+                        str(row.get("name") or DASH),
+                        str(row.get("district") or DASH),
+                        str(row.get("registered_capital") or DASH),
+                        str(row.get("established_year") or DASH),
+                        fmt_tags(row.get("qualifications")),
+                    ]
+                    for index, row in enumerate(companies[:20], 1)
+                ],
+            )
+        emit_enterprise_companies(builder, materials, analysis)
 
-    capital = [row for row in (materials.ch03.get("capital_distribution") or []) if isinstance(row, dict)]
-    age = [row for row in (materials.ch03.get("age_distribution") or []) if isinstance(row, dict)]
-    if capital or age:
-        builder.paragraph(builder.editorial.get("ch3_structure_lead"))
-        builder.figure(
-            "capital_dist",
-            f"{materials.region_name}{materials.industry_name}企业注册资本分布",
-            _source(materials),
-        )
-        builder.figure(
-            "age_dist",
-            f"{materials.region_name}{materials.industry_name}企业经营年限分布",
-            _source(materials),
-        )
-    emit_enterprise_analysis(builder, materials, analysis)
-
-    innovation = materials.ch03.get("innovation_local") or {}
-    if innovation or builder.editorial.get("ch3_innovation_narrative"):
-        builder.paragraph(builder.editorial.get("ch3_innovation_narrative"))
-        builder.figure(
-            "innovation",
-            f"{materials.region_name}{materials.industry_name}创新产出累计量",
-            _source(materials),
-        )
-    emit_innovation_analysis(builder, materials, analysis)
+    if innovation_ready:
+        builder.heading(3, "产业创新")
+        if innovation or builder.editorial.get("ch3_innovation_narrative"):
+            builder.paragraph(builder.editorial.get("ch3_innovation_narrative"))
+            builder.figure(
+                "innovation",
+                f"{materials.region_name}{materials.industry_name}创新产出累计量",
+                _source(materials),
+            )
+        emit_innovation_analysis(builder, materials, analysis)
 
     financial_rows = [
         row for row in (materials.ch03.get("listed_financial_trend") or []) if isinstance(row, dict)

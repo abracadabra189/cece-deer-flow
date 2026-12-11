@@ -149,6 +149,53 @@ def spec_age(materials: Materials) -> tuple[dict[str, Any] | None, list[float]]:
     return {"type": "donut", "items": items, "center_label": "经营年限", "center_value": "", "unit_word": "家"}, derived
 
 
+def _yearly_totals(rows: list[dict[str, Any]]) -> list[tuple[str, float]]:
+    """按年汇总规模明细，得到历年企业数（存续或新注册口径）。"""
+    out: list[tuple[str, float]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        year = str(row.get("年份") or "").strip()
+        total = sum(
+            to_float(item.get("企业数量")) or 0.0
+            for item in (row.get("规模明细") or [])
+            if isinstance(item, dict)
+        )
+        if year.isdigit() and total > 0:
+            out.append((year, total))
+    return out
+
+
+def spec_stock_trend(materials: Materials) -> dict[str, Any] | None:
+    """历年存续企业数量（登记口径存量，按年汇总）。"""
+    rows = _yearly_totals(
+        [row for row in (materials.ch01.get("scale_stock_trend") or []) if isinstance(row, dict)]
+    )
+    if len(rows) < 2:
+        return None
+    return {
+        "type": "bar_grouped",
+        "categories": [year for year, _ in rows],
+        "series": [{"name": "存续企业数", "values": [value for _, value in rows]}],
+        "unit": "(家)",
+    }
+
+
+def spec_new_registrations(materials: Materials) -> dict[str, Any] | None:
+    """历年新注册企业数量（按年汇总）。"""
+    rows = _yearly_totals(
+        [row for row in (materials.ch01.get("scale_increment_trend") or []) if isinstance(row, dict)]
+    )
+    if len(rows) < 2:
+        return None
+    return {
+        "type": "bar_grouped",
+        "categories": [year for year, _ in rows],
+        "series": [{"name": "新注册企业数", "values": [value for _, value in rows]}],
+        "unit": "(家)",
+    }
+
+
 def spec_innovation(materials: Materials) -> dict[str, Any] | None:
     """创新产出累计量：优先用旧口径三件套，缺失时回退到专利类型分布。"""
     innovation = materials.ch03.get("innovation_local") or {}
@@ -342,6 +389,8 @@ def build_figures(materials: Materials, *, figures_dir: Path) -> dict[str, Any]:
         "l1_structure": spec_l1_structure(materials),
         "chain_tree": spec_chain_tree(materials),
         "quality_entities": spec_quality_entities(materials),
+        "stock_trend": spec_stock_trend(materials),
+        "new_reg_trend": spec_new_registrations(materials),
         "innovation": spec_innovation(materials),
         "six_dims": spec_six_dims(materials),
         "score_card": spec_score_card(materials),
