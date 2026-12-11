@@ -12,7 +12,7 @@ reference_cases: []
 starter_prompt: 请根据我提供的单户企业财务资料开展营销前初筛，说明关键依据、风险线索和需要补充的材料。
 starter_references: []
 description: |
-  面向银行对公客户经理的单户企业营销前财务初筛。支持两种输入模式：（1）仅提供企业名称时，自动通过行业洞察 MCP 获取公开年度财务指标、供应链、授信、司法风险与工商治理信息；（2）用户上传或粘贴财务三表（Excel/CSV/JSON/表格文本）时，优先解析三表并与行业洞察交叉校验。通过后台持久任务自动完成取数、指标计算、八维风险预扫描、三链16项造假预排查与九类全量材料目录，最终一键交付交互式四模块 HTML 报告及配套 Excel 财务指标附件。不适用于正式贷前尽调、额度审批、定价或授信承诺。
+  面向银行对公客户经理的单户企业营销前财务初筛。支持两种输入模式：（1）仅提供企业名称时，自动通过行业洞察 MCP 获取公开年度财务概览、供应链、授信、司法风险与工商治理信息，并在配置 HYDC 凭据时自动补充上市公司/发债企业近三年及最新一期完整合并三表；（2）用户上传或粘贴财务三表（Excel/CSV/JSON/表格文本）时，优先解析三表并与行业洞察交叉校验。通过后台持久任务自动完成取数、指标计算、八维风险预扫描、三链16项造假预排查与九类全量材料目录，最终一键交付交互式四模块 HTML 报告及配套 Excel 财务指标附件。不适用于正式贷前尽调、额度审批、定价或授信承诺。
 metadata:
   version: 1.0.0
   scenario: marketing_only
@@ -49,7 +49,7 @@ metadata:
 2. **撰写 `editorial.json`**：调用 `write_file` 将审校后的业务判断写入 `/mnt/user-data/workspace/editorial.json`（保持 `editorial.template.json` 的结构）。写作硬性要求：
    - **一句话结论**：`decisionReason` 优先填写完整通顺的 `{"decision": "..."}`（≤80字，直接说明核心依据、关键缺口与推进建议），避免在 `riskA/judgment/missingMaterial` 槽位里塞入长段落导致拼句断句错乱。
    - **纯中文直述**：禁止在 JSON 文本值中使用 `**`、`__`、`` ` ``、`# ` 等 Markdown 标记。
-   - **评级上限**：当 `company.data_mode` 为 `public_only` 或 `limited_no_financials` 时（未取得企业完整三表），`rating` **严禁评为 `A`**（`public_only` 最高评 `B`，`limited_no_financials` 须评 `D`）。
+   - **评级上限**：严格遵循 `editorial_input.json` 中的 `company.rating_cap`——当缺少完整三表时（`company.has_full_statements == false`，含仅取得 MCP 概览的 `public_only` 或 `limited_no_financials`），`rating` **严禁评为 `A`**（仅概览最高评 `B`，无财报须评 `D`）；当已取得完整三表（用户上传三表或 HYDC 公开完整合并三表）时，按真实财务质量与风险在 `A/B/C/D` 中评定。
    - **合规边界**：严禁出现“批复额度”“授信承诺”“给予授信”“批准贷款”“定价为”“利率为”等越权表述；缺失项明确写“无法判断”或“待核实”，不编造数据、不补零。
    - **首访问题数量**：`questions` 必须保持 `破冰` 3 条、`深入` 4 条、`验证` 3 条，且每条聚焦本户真实财务/业务特征。
    - 如对某条八维风险或三链造假扫描有更精准的本户判断，直接参照 `editorial_input.json` 中的 `override_schema` 在 `risk_overrides` / `fraud_overrides` 中按 ID 覆写对应字段（`status == "unknown"` 的造假扫描结论中必须包含“无法判断”）。

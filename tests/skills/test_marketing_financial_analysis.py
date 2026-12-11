@@ -432,3 +432,293 @@ def test_multi_section_csv_with_cumulative_headers() -> None:
     assert by_key[("net_profit", "2025Q1-Q3")]["document_id"].startswith("doc-")
 
 
+class FakeHydcClient:
+    """In-memory mock HYDC client for offline testing."""
+
+    def __init__(self, handler: Any, *, available: bool = True) -> None:
+        self._handler = handler
+        self.available = available
+        self.commands: list[str] = []
+
+    def query(self, command: str) -> Any:
+        self.commands.append(command)
+        return self._handler(command)
+
+
+def _sample_hydc_bs(cutoff: str, cash_yi: float, ar_yi: float, ta_yi: float, tl_yi: float, eq_yi: float) -> str:
+    return (
+        f"### 示例科技(300999) 资产负债表\n\n"
+        f"**截止日期**: {cutoff} | **报表类型**: 合并报表 | **调整**: 未调整 | **单位**: 元\n\n"
+        f"**📋 资产**\n\n"
+        f"| 项目 | 金额 |\n|------|------:|\n"
+        f"| 货币资金 | {cash_yi:.2f} 亿 |\n"
+        f"| 应收账款 | {ar_yi:.2f} 亿 |\n"
+        f"| 其他应收款(含利息和股利) | 1.25 亿 |\n"
+        f"| 其他应收款 | 1.10 亿 |\n"
+        f"| 存货 | 3.50 亿 |\n"
+        f"| 流动资产合计 | {ta_yi * 0.6:.2f} 亿 |\n"
+        f"| 固定资产合计 | 4.80 亿 |\n"
+        f"| 在建工程合计 | 8500.00 万 |\n"
+        f"| ##非流动资产调整项目 | -2000.00 |\n"
+        f"| 资产总计 | {ta_yi:.2f} 亿 |\n\n"
+        f"**📋 负债**\n\n"
+        f"| 项目 | 金额 |\n|------|------:|\n"
+        f"| 短期借款 | 1.50 亿 |\n"
+        f"| 应付账款 | 2.60 亿 |\n"
+        f"| 一年内到期的非流动负债 | 5000.00 万 |\n"
+        f"| 流动负债合计 | {tl_yi * 0.7:.2f} 亿 |\n"
+        f"| 长期借款 | 2.00 亿 |\n"
+        f"| 负债合计 | {tl_yi:.2f} 亿 |\n\n"
+        f"**📋 所有者权益**\n\n"
+        f"| 项目 | 金额 |\n|------|------:|\n"
+        f"| 资本公积 | 2.00 亿 |\n"
+        f"| 归属母公司股东权益合计 | {eq_yi - 0.3:.2f} 亿 |\n"
+        f"| 所有者权益(或股东权益)合计 | {eq_yi:.2f} 亿 |\n\n"
+        f"---\n\n"
+        f"### 资产负债表附注\n\n"
+        f"**货币资金**\n\n"
+        f"| 项目 | 期末余额 |\n|---|---:|\n"
+        f"| 合计 | 999.00 亿 |\n"
+    )
+
+
+def _sample_hydc_is(cutoff: str, rev_yi: float, cost_yi: float, np_yi: float) -> dict[str, Any]:
+    return {
+        "table": (
+            f"### 示例科技(300999) 利润分配表（利润表）\n\n"
+            f"**截止日期**: {cutoff} | **报表类型**: 合并报表 | **调整**: 未调整 | **单位**: 元\n\n"
+            f"**📋 一、营业总收入**\n\n"
+            f"| 项目 | 金额 |\n|------|------:|\n"
+            f"| 一、营业总收入 | {rev_yi:.2f} 亿 |\n"
+            f"| 营业收入 | {rev_yi:.2f} 亿 |\n\n"
+            f"**📋 二、营业总成本**\n\n"
+            f"| 项目 | 金额 |\n|------|------:|\n"
+            f"| 营业成本 | {cost_yi:.2f} 亿 |\n"
+            f"| 营业税金及附加 | 1200.00 万 |\n"
+            f"| 销售费用 | 0.60 亿 |\n"
+            f"| 管理费用 | 0.80 亿 |\n"
+            f"| 研发费用 | 0.90 亿 |\n"
+            f"| 财务费用 | -1500.00 万 |\n"
+            f"|   其中:利息费用 | 1000.00 万 |\n\n"
+            f"**📋 三、非经营性净收益**\n\n"
+            f"| 项目 | 金额 |\n|------|------:|\n"
+            f"| 投资净收益 | 2000.00 万 |\n"
+            f"| 公允价值变动净收益 | 500.00 万 |\n"
+            f"| 其他收益 | 1500.00 万 |\n\n"
+            f"**📋 六、净利润**\n\n"
+            f"| 项目 | 金额 |\n|------|------:|\n"
+            f"| 四、营业利润 | {np_yi * 1.15:.2f} 亿 |\n"
+            f"| 五、利润总额 | {np_yi * 1.16:.2f} 亿 |\n"
+            f"| 减:所得税费用 | {np_yi * 0.16:.2f} 亿 |\n"
+            f"| 六、净利润 | {np_yi:.2f} 亿 |\n"
+            f"|   归属于母公司所有者的净利润 | {np_yi * 0.95:.2f} 亿 |\n"
+            f"|   少数股东损益 | {np_yi * 0.05:.2f} 亿 |\n\n"
+            f"---\n\n### 利润分配表附注\n\n| 项目 | 本期金额 |\n|---|---:|\n| 合计 | 999.00 亿 |\n"
+        ),
+        "pscnCount": 12,
+    }
+
+
+def _sample_hydc_cf(cutoff: str, sales_cash_yi: float, ocf_yi: float, capex_yi: float) -> str:
+    return (
+        f"### 示例科技(300999) 现金流量表\n\n"
+        f"**截止日期**: {cutoff} | **报表类型**: 合并报表 | **调整**: 未调整 | **单位**: 元\n\n"
+        f"**📋 一、经营活动产生的现金流量**\n\n"
+        f"| 项目 | 金额 |\n|------|------:|\n"
+        f"| 销售商品、提供劳务收到的现金 | {sales_cash_yi:.2f} 亿 |\n"
+        f"| 购买商品、接受劳务支付的现金 | {sales_cash_yi * 0.65:.2f} 亿 |\n"
+        f"| 经营活动产生的现金流量净额 | {ocf_yi:.2f} 亿 |\n\n"
+        f"**📋 二、投资活动产生的现金流量**\n\n"
+        f"| 项目 | 金额 |\n|------|------:|\n"
+        f"| 购建固定资产、无形资产和其他长期资产支付的现金 | {capex_yi:.2f} 亿 |\n"
+        f"| 投资活动产生的现金流量净额 | {-capex_yi:.2f} 亿 |\n\n"
+        f"**📋 三、筹资活动产生的现金流量**\n\n"
+        f"| 项目 | 金额 |\n|------|------:|\n"
+        f"| 筹资活动产生的现金流量净额 | -0.20 亿 |\n\n"
+        f"**📋 四、汇率变动及现金等价物**\n\n"
+        f"| 项目 | 金额 |\n|------|------:|\n"
+        f"| 期末现金及现金等价物余额 | 5.50 亿 |\n\n"
+        f"**📋 五、附注(将净利润调节为经营活动现金流量)**\n\n"
+        f"| 项目 | 金额 |\n|------|------:|\n"
+        f"| 净利润 | 999.00 亿 |\n"
+    )
+
+
+def test_parse_hydc_statements_units_notes_and_priority() -> None:
+    bs_recs, bs_meta = marketing_collection.parse_hydc_statement(
+        _sample_hydc_bs("2025年12月31日", 6.20, 2.40, 28.00, 14.00, 14.00),
+        "balance_sheet",
+        company_code="235979",
+    )
+    assert bs_meta["status"] == "ok"
+    assert bs_meta["period"] == "2025-12-31"
+    bs_by_field = {r["field"]: r for r in bs_recs}
+    # Priority: exact 其他应收款 (1.10亿) beats 其他应收款(含利息和股利) (1.25亿)
+    assert bs_by_field["other_receivables"]["value"] == 1.10
+    # Priority: 所有者权益(或股东权益)合计 (14.00亿) beats 归属母公司股东权益合计 (13.70亿)
+    assert bs_by_field["total_equity"]["value"] == 14.00
+    # Unit handling: 万 -> 万元, 亿 -> 亿元
+    assert bs_by_field["construction_in_progress"]["value"] == 8500.0
+    assert bs_by_field["construction_in_progress"]["unit"] == "万元"
+    # Notes section after --- must not overwrite cash (6.20亿)
+    assert bs_by_field["cash"]["value"] == 6.20
+
+    is_recs, is_meta = marketing_collection.parse_hydc_statement(
+        _sample_hydc_is("2025年12月31日", 15.00, 10.20, 2.10),
+        "income_statement",
+        company_code="235979",
+    )
+    assert is_meta["status"] == "ok"
+    assert is_meta["period"] == "2025"
+    is_by_field = {r["field"]: r for r in is_recs}
+    assert is_by_field["revenue"]["value"] == 15.00
+    assert is_by_field["taxes_surcharges"]["value"] == 1200.0
+    assert is_by_field["taxes_surcharges"]["unit"] == "万元"
+    assert is_by_field["investment_income"]["value"] == 2000.0
+    assert is_by_field["fair_value_change"]["value"] == 500.0
+
+    cf_recs, cf_meta = marketing_collection.parse_hydc_statement(
+        _sample_hydc_cf("2026年09月30日", 12.80, 2.40, 0.80),
+        "cash_flow_statement",
+        company_code="235979",
+    )
+    assert cf_meta["period"] == "2026Q1-Q3"
+    assert cf_meta["period_type"] == "cumulative"
+    cf_by_field = {r["field"]: r for r in cf_recs}
+    assert cf_by_field["operating_cash_flow"]["value"] == 2.40
+    # Indirect-method notes section (📋 五、附注) must not leak net_profit=999
+    assert "net_profit" not in cf_by_field
+
+
+def test_hydc_full_statements_end_to_end_and_rating_a_unlocked(tmp_path: Path) -> None:
+    work_dir = tmp_path / "work_hydc"
+    work_dir.mkdir()
+    disp = FakeDispatcher(_sample_mcp_responses())
+
+    def _hydc_handler(cmd: str) -> Any:
+        if "queryCompanyID" in cmd:
+            return {
+                "result": {
+                    "list": [
+                        {
+                            "company_code": "999000",
+                            "credit_code": "91310000WRONG00000",
+                            "company_name": "示例科技股份有限公司",
+                        },
+                        {
+                            "company_code": "235979",
+                            "credit_code": "91310000MA1FL00001",
+                            "company_name": "示例科技股份有限公司",
+                            "secu_list": ["300999"],
+                            "market_list": ["深圳证券交易所"],
+                        },
+                    ]
+                }
+            }
+        assert "--companycode 235979" in cmd, f"expected exact credit_code match 235979, got: {cmd}"
+        if "queryBalanceSheet" in cmd:
+            if "--quarter 25Q4" in cmd:
+                return _sample_hydc_bs("2025年12月31日", 6.20, 2.40, 28.00, 14.00, 14.00)
+            if "--quarter 24Q4" in cmd:
+                return _sample_hydc_bs("2024年12月31日", 5.50, 2.10, 25.00, 13.00, 12.00)
+            if "--quarter 23Q4" in cmd:
+                return _sample_hydc_bs("2023年12月31日", 4.80, 1.80, 20.00, 11.00, 9.00)
+            return _sample_hydc_bs("2026年09月30日", 6.80, 2.60, 30.00, 14.50, 15.50)
+        if "queryIncomeStatement" in cmd:
+            if "--quarter 25Q4" in cmd:
+                return _sample_hydc_is("2025年12月31日", 15.00, 10.20, 2.10)
+            if "--quarter 24Q4" in cmd:
+                return _sample_hydc_is("2024年12月31日", 12.50, 8.60, 1.50)
+            if "--quarter 23Q4" in cmd:
+                return _sample_hydc_is("2023年12月31日", 10.00, 7.00, 1.20)
+            return _sample_hydc_is("2026年09月30日", 12.20, 8.20, 1.75)
+        if "queryCashFlowStatement" in cmd:
+            if "--quarter 25Q4" in cmd:
+                return _sample_hydc_cf("2025年12月31日", 16.00, 2.80, 0.90)
+            if "--quarter 24Q4" in cmd:
+                return _sample_hydc_cf("2024年12月31日", 13.20, 2.10, 0.80)
+            if "--quarter 23Q4" in cmd:
+                return _sample_hydc_cf("2023年12月31日", 10.50, 1.60, 0.70)
+            return _sample_hydc_cf("2026年09月30日", 12.80, 2.20, 0.65)
+        return ""
+
+    hydc = FakeHydcClient(_hydc_handler)
+    result = marketing_collection.run_collection(
+        work_dir=work_dir,
+        params={"company_name": "示例科技股份有限公司"},
+        check_cancel=lambda: None,
+        dispatcher=disp,
+        hydc_client=hydc,
+    )
+    assert result["scope"]["data_mode"] == "public_only"
+    assert result["scope"]["has_full_public_statements"] is True
+    assert result["scope"]["public_statement_source"] == "hydc_full_statements"
+    assert result["scope"]["hydc_company_code"] == "235979"
+    assert result["summary"]["hydc_record_count"] >= 80
+
+    ed_in = json.loads((work_dir / "editorial_input.json").read_text(encoding="utf-8"))
+    assert ed_in["company"]["has_full_statements"] is True
+    assert ed_in["company"]["rating_cap"] == "A"
+
+    base_fields = json.loads((work_dir / "base_fields.json").read_text(encoding="utf-8"))
+    assert base_fields["hasFullStatements"] is True
+    fin_mat = next(m for m in base_fields["materialCatalog"] if m["id"] == "mat-fin-01")
+    assert fin_mat["coverage"] == "partial"
+    assert fin_mat["acquisitionChannel"] == "hybrid"
+
+    # Rating A is now allowed when full public 3-statements are collected via HYDC
+    ed_tpl = json.loads((work_dir / "editorial.template.json").read_text(encoding="utf-8"))
+    ed_tpl["rating"] = "A"
+    ed_tpl["decisionReason"] = {"decision": "近三年营收与经营现金流持续增长，杠杆稳健，建议优先首访并推进立项。"}
+    ed_path = tmp_path / "editorial_hydc.json"
+    ed_path.write_text(json.dumps(ed_tpl, ensure_ascii=False), encoding="utf-8")
+
+    out_html = tmp_path / "out_hydc" / "示例科技股份有限公司信贷财务分析报告.html"
+    out_xlsx = tmp_path / "out_hydc" / "示例科技股份有限公司财务指标附件.xlsx"
+    receipt = render_marketing.render_all(
+        data_dir=work_dir, output_html=out_html, output_xlsx=out_xlsx, editorial_path=ed_path
+    )
+    assert receipt["status"] == "ready", receipt["checks"]["errors"]
+    assert receipt["rating"] == "A"
+    assert "HYDC" in out_html.read_text(encoding="utf-8")
+
+
+def test_hydc_no_statements_graceful_fallback(tmp_path: Path) -> None:
+    work_dir = tmp_path / "work_hydc_empty"
+    work_dir.mkdir()
+    disp = FakeDispatcher(_sample_mcp_responses())
+
+    def _empty_hydc(cmd: str) -> Any:
+        if "queryCompanyID" in cmd:
+            return {
+                "result": {
+                    "list": [
+                        {
+                            "company_code": "147085961",
+                            "credit_code": "91310000MA1FL00001",
+                            "company_name": "示例科技股份有限公司",
+                        }
+                    ]
+                }
+            }
+        return "未找到 CompanyCode=147085961 的资产负债表数据"
+
+    hydc = FakeHydcClient(_empty_hydc)
+    result = marketing_collection.run_collection(
+        work_dir=work_dir,
+        params={"company_name": "示例科技股份有限公司"},
+        check_cancel=lambda: None,
+        dispatcher=disp,
+        hydc_client=hydc,
+    )
+    # Only 2 HYDC calls: queryCompanyID + latest balance sheet probe
+    assert len(hydc.commands) == 2
+    assert result["scope"]["hydc_status"] == "no_statements"
+    assert result["scope"]["has_full_public_statements"] is False
+    assert result["scope"]["public_statement_source"] == "mcp_summary_only"
+
+    ed_in = json.loads((work_dir / "editorial_input.json").read_text(encoding="utf-8"))
+    assert ed_in["company"]["rating_cap"] == "B"
+
+
+

@@ -70,12 +70,19 @@ def _merge_editorial(base_fields: dict[str, Any], editorial: dict[str, Any] | No
 
     ed = _strip_md(editorial)
     data_mode = str(merged.get("dataMode") or "")
+    has_full_statements = bool(
+        merged.get("hasFullStatements")
+        if "hasFullStatements" in merged
+        else data_mode not in ("public_only", "limited_no_financials")
+    )
 
-    # 1. Rating (enforce cap on public_only / limited_no_financials)
+    # 1. Rating (enforce cap when full 3-statements are missing)
     rating = ed.get("rating")
     if rating in ("A", "B", "C", "D"):
-        if data_mode in ("public_only", "limited_no_financials") and rating == "A":
-            rating = "B" if data_mode == "public_only" else "D"
+        if data_mode == "limited_no_financials" and rating == "A":
+            rating = "D"
+        elif not has_full_statements and rating == "A":
+            rating = "B"
         merged["rating"] = rating
 
     # 2. Decision reason
@@ -226,10 +233,16 @@ def render_all(
 
         # Refine DATA_SCOPE wording cleanly when in public_only / limited_no_financials mode
         if fields.get("dataMode") in ("public_only", "limited_no_financials"):
+            has_full_statements = bool(fields.get("hasFullStatements"))
+            scope_p = (
+                "基于行业洞察（含 HYDC 公开合并三表）与工商风险数据整理，按公开披露实际期间与人民币口径；缺失科目不补零。"
+                if has_full_statements
+                else "基于行业洞察公开财务与工商风险数据整理，按公开披露实际期间与人民币口径；未上传企业三表，缺失科目不补零。"
+            )
             rendered_content = json.loads(content_out_path.read_text(encoding="utf-8"))
             rendered_content["DATA_SCOPE"] = (
                 '<div class="report-notes">'
-                "<section><h3>数据与口径</h3><p>基于行业洞察公开财务与工商风险数据整理，按公开披露实际期间与人民币口径；未上传企业三表，缺失科目不补零。</p></section>"
+                f"<section><h3>数据与口径</h3><p>{scope_p}</p></section>"
                 "<section><h3>用途</h3><p>仅用于营销前筛选客户、寻找沟通切口、识别待核问题及安排补件。</p></section>"
                 "<section><h3>边界</h3><p>不构成授信或造假结论；交易、融资需求、担保、诉讼及表外义务须另行核实。</p></section>"
                 "<section><h3>分级</h3><p>A优先：可首访并推进立项；B观察：可首访，暂不立项；C暂缓：先补资料；D信息不足：补充资料后判断。仅为营销优先级，不是信用评级。</p></section>"

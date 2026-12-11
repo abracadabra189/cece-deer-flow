@@ -16,7 +16,7 @@ import threading
 from typing import Any, Callable
 
 from marketing_brief import build_materials
-from marketing_client import UpstreamDispatcher
+from marketing_client import HydcClient, UpstreamDispatcher
 
 RECORDS_FILE = "取数记录.json"
 
@@ -31,11 +31,14 @@ LINE_ITEM_MAP: dict[str, str] = {
     "预付款项": "prepayments",
     "预付账款": "prepayments",
     "其他应收款": "other_receivables",
+    "其他应收款(含利息和股利)": "other_receivables",
     "存货": "inventory",
     "流动资产合计": "current_assets",
     "流动资产": "current_assets",
     "固定资产": "fixed_assets",
+    "固定资产合计": "fixed_assets",
     "在建工程": "construction_in_progress",
+    "在建工程合计": "construction_in_progress",
     "商誉": "goodwill",
     "资产总计": "total_assets",
     "总资产": "total_assets",
@@ -45,6 +48,7 @@ LINE_ITEM_MAP: dict[str, str] = {
     "合同负债": "contract_liabilities",
     "预收款项": "advances_from_customers",
     "其他应付款": "other_payables",
+    "其他应付款(含利息和股利)": "other_payables",
     "一年内到期的非流动负债": "current_portion_long_term_debt",
     "一年内到期非流动负债": "current_portion_long_term_debt",
     "流动负债合计": "current_liabilities",
@@ -55,15 +59,18 @@ LINE_ITEM_MAP: dict[str, str] = {
     "负债合计": "total_liabilities",
     "总负债": "total_liabilities",
     "所有者权益合计": "total_equity",
+    "所有者权益(或股东权益)合计": "total_equity",
     "股东权益合计": "total_equity",
     "净资产": "total_equity",
     "归属于母公司所有者权益合计": "total_equity",
+    "归属母公司股东权益合计": "total_equity",
     "资本公积": "capital_reserve",
     # Income statement (duration)
     "营业总收入": "revenue",
     "营业收入": "revenue",
     "营业成本": "operating_cost",
     "税金及附加": "taxes_surcharges",
+    "营业税金及附加": "taxes_surcharges",
     "销售费用": "selling_expense",
     "管理费用": "admin_expense",
     "研发费用": "rd_expense",
@@ -72,7 +79,10 @@ LINE_ITEM_MAP: dict[str, str] = {
     "利息收入": "interest_income",
     "其他收益": "other_income_government_grant_mainly",
     "投资收益": "investment_income",
+    "投资净收益": "investment_income",
     "公允价值变动收益": "fair_value_change",
+    "公允价值变动净收益": "fair_value_change",
+    "以摊余成本计量的金融资产终止确认收益": "financial_asset_derecognition_income",
     "信用减值损失": "credit_impairment_loss",
     "资产减值损失": "asset_impairment_loss",
     "资产处置收益": "asset_disposal_income",
@@ -84,31 +94,46 @@ LINE_ITEM_MAP: dict[str, str] = {
     "净利润": "net_profit",
     "归属于母公司所有者的净利润": "parent_net_profit",
     "归母净利润": "parent_net_profit",
+    "少数股东损益": "minority_interest_profit",
     "扣非净利润": "non_recurring_net_gains",
     # Cash flow statement (duration)
     "销售商品、提供劳务收到的现金": "cash_received_from_sales",
     "销售商品提供劳务收到的现金": "cash_received_from_sales",
+    "收到的税费返还": "tax_refunds_received",
+    "收到其他与经营活动有关的现金": "other_operating_cash_received",
     "经营活动现金流入小计": "operating_cash_inflow",
     "购买商品、接受劳务支付的现金": "cash_paid_for_goods",
     "购买商品接受劳务支付的现金": "cash_paid_for_goods",
     "支付给职工以及为职工支付的现金": "employee_cash_paid",
     "支付的各项税费": "taxes_cash_paid",
+    "支付其他与经营活动有关的现金": "other_operating_cash_paid",
     "经营活动现金流出小计": "operating_cash_outflow",
     "经营活动产生的现金流量净额": "operating_cash_flow",
     "经营现金流净额": "operating_cash_flow",
+    "收回投资收到的现金": "investment_recovered",
+    "取得投资收益收到的现金": "investment_income_received",
+    "处置固定资产、无形资产和其他长期资产收回的现金净额": "asset_disposal_cash_received",
+    "处置子公司及其他营业单位收到的现金净额": "subsidiary_disposal_cash_received",
+    "收到其他与投资活动有关的现金": "other_investing_cash_received",
     "购建固定资产、无形资产和其他长期资产支付的现金": "capital_expenditure",
     "资本开支": "capital_expenditure",
+    "投资支付的现金": "investment_cash_paid",
+    "取得子公司及其他营业单位支付的现金净额": "subsidiary_acquisition_cash_paid",
+    "支付其他与投资活动有关的现金": "other_investing_cash_paid",
     "投资活动现金流入小计": "investing_cash_inflow",
     "投资活动现金流出小计": "investing_cash_outflow",
     "投资活动产生的现金流量净额": "investing_cash_flow",
     "取得借款收到的现金": "borrowings_received",
     "发行债券收到的现金": "bonds_issued",
     "吸收投资收到的现金": "equity_investment_received",
+    "收到其他与筹资活动有关的现金": "other_financing_cash_received",
     "筹资活动现金流入小计": "financing_cash_inflow",
     "偿还债务支付的现金": "debt_repaid",
     "分配股利、利润或偿付利息支付的现金": "dividends_interest_paid",
+    "支付其他与筹资活动有关的现金": "other_financing_cash_paid",
     "筹资活动现金流出小计": "financing_cash_outflow",
     "筹资活动产生的现金流量净额": "financing_cash_flow",
+    "汇率变动对现金及现金等价物的影响": "exchange_rate_effect",
     "现金及现金等价物净增加额": "net_cash_increase",
     "期末现金及现金等价物余额": "ending_cash_equivalents",
     "期初现金及现金等价物余额": "beginning_cash_equivalents",
@@ -682,6 +707,400 @@ def convert_public_finance_report(finance_data: dict[str, Any]) -> list[dict[str
     return records
 
 
+_HYDC_STATEMENT_META: dict[str, tuple[str, str, bool]] = {
+    "balance_sheet": ("queryBalanceSheet", "资产负债表", True),
+    "income_statement": ("queryIncomeStatement", "利润表", False),
+    "cash_flow_statement": ("queryCashFlowStatement", "现金流量表", False),
+}
+
+# Exact label precedence within a single HYDC statement when multiple rows map to the same canonical field
+_HYDC_LABEL_PRIORITY: dict[tuple[str, str], int] = {
+    ("total_equity", "所有者权益(或股东权益)合计"): 10,
+    ("total_equity", "所有者权益合计"): 10,
+    ("total_equity", "股东权益合计"): 10,
+    ("total_equity", "归属母公司股东权益合计"): 3,
+    ("total_equity", "归属于母公司所有者权益合计"): 3,
+    ("revenue", "营业收入"): 10,
+    ("revenue", "营业总收入"): 8,
+    ("other_receivables", "其他应收款"): 10,
+    ("other_receivables", "其他应收款(含利息和股利)"): 6,
+    ("other_payables", "其他应付款"): 10,
+    ("other_payables", "其他应付款(含利息和股利)"): 6,
+    ("fixed_assets", "固定资产"): 10,
+    ("fixed_assets", "固定资产合计"): 8,
+    ("construction_in_progress", "在建工程"): 10,
+    ("construction_in_progress", "在建工程合计"): 8,
+}
+
+_HYDC_NOTES_SPLIT_RE = re.compile(
+    r"(?:^|\n)(?:---\s*(?:\n|$)|###\s+[^\n]*附注|\*\*📋\s*五、\s*附注)",
+    re.MULTILINE,
+)
+
+
+def _extract_hydc_markdown(raw_payload: Any) -> str:
+    """Extract Markdown statement text from HYDC query response (plain text or JSON {'table': ...})."""
+    if raw_payload is None:
+        return ""
+    if isinstance(raw_payload, dict):
+        for key in ("table", "markdown", "text"):
+            val = raw_payload.get(key)
+            if isinstance(val, str):
+                return val
+        return ""
+    text = str(raw_payload).strip()
+    if text.startswith("{"):
+        try:
+            obj = json.loads(text)
+            if isinstance(obj, dict):
+                return _extract_hydc_markdown(obj)
+        except json.JSONDecodeError:
+            pass
+    return text
+
+
+def _parse_hydc_amount(raw: str) -> tuple[float, str] | None:
+    """Parse HYDC cell amount such as '3335.13 亿', '7732.70 万', '-2000.00' into (value, unit)."""
+    s = str(raw or "").strip().replace(",", "").replace("，", "")
+    if not s or s in ("-", "—", "--", "N/A", "无", "空"):
+        return None
+    unit = "元"
+    if s.endswith("亿元"):
+        unit = "亿元"
+        s = s[:-2].strip()
+    elif s.endswith("亿"):
+        unit = "亿元"
+        s = s[:-1].strip()
+    elif s.endswith("万元"):
+        unit = "万元"
+        s = s[:-2].strip()
+    elif s.endswith("万"):
+        unit = "万元"
+        s = s[:-1].strip()
+    elif s.endswith("元"):
+        unit = "元"
+        s = s[:-1].strip()
+    num = _parse_numeric_cell(s)
+    if num is None:
+        return None
+    return num, unit
+
+
+def _hydc_period_from_date(yr: int, mo: int, dy: int, *, is_instant: bool) -> tuple[str, str]:
+    if is_instant:
+        return f"{yr:04d}-{mo:02d}-{dy:02d}", "instant"
+    if mo == 12:
+        return f"{yr:04d}", "annual"
+    if mo == 3:
+        return f"{yr:04d}Q1", "single_quarter"
+    if mo == 6:
+        return f"{yr:04d}Q1-Q2", "cumulative"
+    if mo == 9:
+        return f"{yr:04d}Q1-Q3", "cumulative"
+    return f"{yr:04d}-{mo:02d}-{dy:02d}", "cumulative"
+
+
+def parse_hydc_statement(
+    raw_payload: Any,
+    statement_kind: str,
+    *,
+    company_code: str,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Parse a HYDC Markdown financial statement into normalized input records + metadata."""
+    if statement_kind not in _HYDC_STATEMENT_META:
+        raise ValueError(f"unsupported HYDC statement_kind: {statement_kind}")
+    _, statement_cn, is_instant = _HYDC_STATEMENT_META[statement_kind]
+    md = _extract_hydc_markdown(raw_payload)
+    if not md or "未找到" in md[:120]:
+        return [], {"status": "empty"}
+
+    # Parse cutoff date from header: **截止日期**: 2025年12月31日
+    m_date = re.search(r"截止日期[^0-9]*(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日", md)
+    if not m_date:
+        m_date = re.search(r"截止日期[^0-9]*(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})", md)
+    if not m_date:
+        return [], {"status": "unparseable_header"}
+    yr, mo, dy = int(m_date.group(1)), int(m_date.group(2)), int(m_date.group(3))
+    period_str, period_type = _hydc_period_from_date(yr, mo, dy, is_instant=is_instant)
+
+    scope_val = "parent" if re.search(r"报表类型[^|\n]*母公司", md) else "consolidated"
+    adj_val = "as_reported" if re.search(r"调整[^|\n]*未调整", md) else "adjusted"
+
+    # Isolate main statement body from notes sections
+    main_body = _HYDC_NOTES_SPLIT_RE.split(md, maxsplit=1)[0]
+
+    best_by_field: dict[str, tuple[int, dict[str, Any]]] = {}
+    for line in main_body.splitlines():
+        s = line.strip()
+        if not s.startswith("|") or not s.endswith("|"):
+            continue
+        cells = [c.strip() for c in s.strip("|").split("|")]
+        if len(cells) < 2:
+            continue
+        raw_label, raw_amt = cells[0], cells[1]
+        if not raw_label or raw_label == "项目" or re.fullmatch(r"[:\-\s]+", raw_label):
+            continue
+        if raw_label.startswith("##") or "##" in raw_label:
+            continue
+
+        # Try exact trimmed label first, then cleaned label
+        trimmed_label = re.sub(r"^[一二三四五六七八九十\d]+[、.．)）\s]+", "", raw_label).strip()
+        trimmed_label = re.sub(r"^(?:其中|减|加)[：:\s]*", "", trimmed_label).strip()
+        std_field = LINE_ITEM_MAP.get(trimmed_label)
+        matched_label = trimmed_label
+        if not std_field:
+            cleaned = _clean_line_label(raw_label)
+            std_field = LINE_ITEM_MAP.get(cleaned)
+            matched_label = cleaned
+        if not std_field:
+            continue
+
+        # Keep balance-sheet fields only from balance_sheet, duration fields only from income/cash_flow
+        field_is_instant = std_field in INSTANT_FIELD_SET
+        if field_is_instant != is_instant:
+            continue
+
+        parsed_amt = _parse_hydc_amount(raw_amt)
+        if parsed_amt is None:
+            continue
+        val, unit = parsed_amt
+
+        prio = _HYDC_LABEL_PRIORITY.get((std_field, matched_label), 5)
+        rec = {
+            "field": std_field,
+            "original_label": raw_label,
+            "period": period_str,
+            "period_type": period_type,
+            "value": val,
+            "original_value": val,
+            "unit": unit,
+            "original_unit": unit,
+            "currency": "CNY",
+            "scope": scope_val,
+            "adjustment_status": adj_val,
+            "source_type": "public_annual_report",
+            "document_id": f"hydc-{company_code}",
+            "source_location": f"行业洞察·HYDC({statement_cn}/{period_str})",
+            "value_origin": "original",
+        }
+        prev = best_by_field.get(std_field)
+        if prev is None or prio > prev[0]:
+            best_by_field[std_field] = (prio, rec)
+
+    records = [pair[1] for pair in best_by_field.values()]
+    meta = {
+        "status": "ok" if records else "empty",
+        "year": yr,
+        "month": mo,
+        "day": dy,
+        "period": period_str,
+        "period_type": period_type,
+        "scope": scope_val,
+        "adjustment_status": adj_val,
+        "record_count": len(records),
+    }
+    return records, meta
+
+
+def _resolve_hydc_company_code(
+    runner: "QueryRunner",
+    hydc_client: Any,
+    company_name: str,
+    credit_code: str | None,
+) -> tuple[str | None, dict[str, Any]]:
+    """Resolve HYDC company_code with strict credit_code or exact company_name matching."""
+    kw = (company_name or "").strip()
+    if not kw:
+        return None, {"status": "skipped_empty_name"}
+    cmd = f"economicData queryCompanyID --keyword {kw}"
+    raw, err = runner.call_hydc(hydc_client, "hydc_queryCompanyID", cmd)
+    if err or raw is None:
+        return None, {"status": "error", "error": err or "empty response"}
+    obj = raw
+    if isinstance(raw, str):
+        try:
+            obj = json.loads(raw)
+        except json.JSONDecodeError:
+            return None, {"status": "parse_error"}
+    candidates: list[dict[str, Any]] = []
+    if isinstance(obj, dict):
+        res = obj.get("result")
+        if isinstance(res, dict) and isinstance(res.get("list"), list):
+            candidates = [c for c in res["list"] if isinstance(c, dict)]
+        elif isinstance(obj.get("list"), list):
+            candidates = [c for c in obj["list"] if isinstance(c, dict)]
+    if not candidates:
+        return None, {"status": "not_found"}
+
+    cc_target = (credit_code or "").strip().upper()
+    matched: dict[str, Any] | None = None
+    if cc_target:
+        for item in candidates:
+            item_cc = str(item.get("credit_code") or "").strip().upper()
+            item_code = str(item.get("company_code") or "").strip()
+            if item_cc == cc_target and item_code:
+                matched = item
+                break
+    if matched is None:
+        for item in candidates:
+            item_name = str(item.get("company_name") or "").strip()
+            item_code = str(item.get("company_code") or "").strip()
+            if item_name == kw and item_code:
+                if cc_target:
+                    item_cc = str(item.get("credit_code") or "").strip().upper()
+                    if item_cc and item_cc != cc_target:
+                        continue
+                matched = item
+                break
+
+    if matched is None:
+        return None, {"status": "no_company_code"}
+    code = str(matched.get("company_code") or "").strip()
+    if not code:
+        return None, {"status": "no_company_code"}
+    return code, {
+        "status": "matched",
+        "company_code": code,
+        "secu_list": matched.get("secu_list") or [],
+        "market_list": matched.get("market_list") or [],
+    }
+
+
+def _quarter_token(year: int, month: int) -> str | None:
+    q_map = {3: 1, 6: 2, 9: 3, 12: 4}
+    q = q_map.get(month)
+    if not q:
+        return None
+    return f"{year % 100:02d}Q{q}"
+
+
+def collect_hydc_financials(
+    scope: dict[str, Any],
+    runner: "QueryRunner",
+    hydc_client: Any,
+    check_cancel: Callable[[], None],
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Collect latest period + latest 3 annual consolidated 3-statements from HYDC."""
+    if hydc_client is None or not getattr(hydc_client, "available", False):
+        return [], {"status": "skipped_no_key", "has_full_statements": False}
+
+    check_cancel()
+    company_code, match_meta = _resolve_hydc_company_code(
+        runner,
+        hydc_client,
+        str(scope.get("company_name") or ""),
+        scope.get("credit_code"),
+    )
+    if not company_code:
+        return [], {**match_meta, "has_full_statements": False}
+
+    # Probe latest consolidated balance sheet first (2 calls total if company has no public filings)
+    bs_latest_cmd = f"economicData queryBalanceSheet --companycode {company_code} --merged 1"
+    bs_raw, bs_err = runner.call_hydc(hydc_client, "hydc_queryBalanceSheet_latest", bs_latest_cmd)
+    if bs_err:
+        return [], {"status": "error", "company_code": company_code, "error": bs_err, "has_full_statements": False}
+    bs_records, bs_meta = parse_hydc_statement(bs_raw, "balance_sheet", company_code=company_code)
+    if not bs_records or bs_meta.get("status") != "ok":
+        return [], {"status": "no_statements", "company_code": company_code, "has_full_statements": False}
+
+    latest_yr = int(bs_meta["year"])
+    latest_mo = int(bs_meta["month"])
+    latest_qtok = _quarter_token(latest_yr, latest_mo)
+
+    # Plan: latest period (if non-annual) + latest 3 full annual reports (Q4)
+    tasks: list[tuple[str, str | None]] = []
+    if latest_mo != 12:
+        tasks.append(("income_statement", latest_qtok))
+        tasks.append(("cash_flow_statement", latest_qtok))
+        annual_years = [latest_yr - 1, latest_yr - 2, latest_yr - 3]
+        for yr in annual_years:
+            qtok = f"{yr % 100:02d}Q4"
+            tasks.append(("balance_sheet", qtok))
+            tasks.append(("income_statement", qtok))
+            tasks.append(("cash_flow_statement", qtok))
+    else:
+        # Latest balance sheet IS latest_yr Q4; fetch its IS/CF + previous 2 annuals
+        q_latest_ann = f"{latest_yr % 100:02d}Q4"
+        tasks.append(("income_statement", q_latest_ann))
+        tasks.append(("cash_flow_statement", q_latest_ann))
+        for yr in (latest_yr - 1, latest_yr - 2):
+            qtok = f"{yr % 100:02d}Q4"
+            tasks.append(("balance_sheet", qtok))
+            tasks.append(("income_statement", qtok))
+            tasks.append(("cash_flow_statement", qtok))
+
+    all_records: list[dict[str, Any]] = list(bs_records)
+    statement_kinds_seen: set[str] = {"balance_sheet"}
+    periods_seen: set[str] = {str(bs_meta["period"])}
+    errors: dict[str, str] = {}
+
+    def _fetch_one(kind: str, qtok: str | None) -> tuple[str, str | None, list[dict[str, Any]], dict[str, Any], str | None]:
+        fn_name = _HYDC_STATEMENT_META[kind][0]
+        cmd = f"economicData {fn_name} --companycode {company_code} --merged 1"
+        if qtok:
+            cmd += f" --quarter {qtok}"
+        alias = f"hydc_{fn_name}_{qtok or 'latest'}"
+        raw, err = runner.call_hydc(hydc_client, alias, cmd)
+        if err or raw is None:
+            return kind, qtok, [], {"status": "failed"}, err or "empty"
+        recs, meta = parse_hydc_statement(raw, kind, company_code=company_code)
+        return kind, qtok, recs, meta, None
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futs = [pool.submit(_fetch_one, kind, qtok) for kind, qtok in tasks]
+        for fut in as_completed(futs):
+            check_cancel()
+            kind, qtok, recs, meta, err = fut.result()
+            if err:
+                errors[f"{kind}:{qtok or 'latest'}"] = err
+                continue
+            if recs:
+                all_records.extend(recs)
+                statement_kinds_seen.add(kind)
+                if meta.get("period"):
+                    periods_seen.add(str(meta["period"]))
+
+    # Deduplicate by (field, period, period_type) preserving first occurrence
+    deduped: list[dict[str, Any]] = []
+    seen_keys: set[tuple[str, str, str]] = set()
+    for rec in all_records:
+        key = (str(rec["field"]), str(rec["period"]), str(rec["period_type"]))
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        deduped.append(rec)
+
+    has_full = statement_kinds_seen == {"balance_sheet", "income_statement", "cash_flow_statement"}
+    return deduped, {
+        "status": "ok",
+        "company_code": company_code,
+        "secu_list": match_meta.get("secu_list") or [],
+        "market_list": match_meta.get("market_list") or [],
+        "statement_kinds": sorted(statement_kinds_seen),
+        "periods": sorted(periods_seen),
+        "record_count": len(deduped),
+        "has_full_statements": has_full,
+        **({"errors": errors} if errors else {}),
+    }
+
+
+def merge_public_records(
+    hydc_records: list[dict[str, Any]],
+    mcp_records: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Merge HYDC full 3-statements (primary) with MCP summary records (fallback for uncovered periods)."""
+    if not hydc_records:
+        return list(mcp_records)
+    merged = list(hydc_records)
+    covered = {(str(r["field"]), str(r["period"]), str(r["period_type"])) for r in hydc_records}
+    for rec in mcp_records:
+        key = (str(rec["field"]), str(rec["period"]), str(rec["period_type"]))
+        if key not in covered:
+            merged.append(rec)
+            covered.add(key)
+    return merged
+
+
 class QueryRunner:
     """Thread-safe durable query runner with on-disk evidence archival."""
 
@@ -738,6 +1157,44 @@ class QueryRunner:
                 write_json(self.records_path, self.journal)
             return None, str(exc)
 
+    def call_hydc(self, hydc_client: Any, alias: str, command: str) -> tuple[Any | None, str | None]:
+        self.check_cancel()
+        arguments = {"command": command}
+        qid = query_hash(alias, arguments)
+        with self._lock:
+            existing = self._by_id.get(qid)
+            if existing and existing.get("snapshot") and (self.work_dir / existing["snapshot"]).is_file():
+                cached = read_json(self.work_dir / existing["snapshot"])
+                return cached.get("data"), None
+
+        record: dict[str, Any] = {
+            "id": qid,
+            "tool": alias,
+            "source": "cece-hydc-data",
+            "arguments": arguments,
+            "collected_at": datetime.now(timezone.utc).isoformat(),
+        }
+        try:
+            data = hydc_client.query(command)
+            snap_rel = f"evidence/{qid}.raw.json"
+            write_json(self.work_dir / snap_rel, {"command": command, "data": data})
+            record["snapshot"] = snap_rel
+            is_empty = isinstance(data, str) and "未找到" in data[:120]
+            record["status"] = "empty" if is_empty else "ok"
+            with self._lock:
+                self._by_id[qid] = record
+                self.journal["queries"] = list(self._by_id.values())
+                write_json(self.records_path, self.journal)
+            return data, None
+        except Exception as exc:  # noqa: BLE001
+            record["status"] = "failed"
+            record["issue"] = str(exc)
+            with self._lock:
+                self._by_id[qid] = record
+                self.journal["queries"] = list(self._by_id.values())
+                write_json(self.records_path, self.journal)
+            return None, str(exc)
+
 
 def run_collection(
     work_dir: Path,
@@ -745,11 +1202,14 @@ def run_collection(
     check_cancel: Callable[[], None],
     *,
     dispatcher: Any | None = None,
+    hydc_client: Any | None = None,
     workspace_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Execute full dual-source collection (14 MCP tools + uploaded/pasted 3-statement parsing)."""
+    """Execute full dual-source collection (14 MCP tools + HYDC 3-statements + uploaded/pasted parser)."""
     check_cancel()
     disp = dispatcher or UpstreamDispatcher()
+    # Only instantiate live HydcClient automatically in production (when dispatcher is not mocked)
+    hydc = hydc_client if hydc_client is not None else (HydcClient() if dispatcher is None else None)
     as_of = params.get("as_of") or date.today().isoformat()
     raw_name = (params.get("company_name") or "").strip()
     credit_code = (params.get("credit_code") or "").strip()
@@ -846,7 +1306,24 @@ def run_collection(
         scope["entity_verified"] = True
 
     finance_report_data = data_of("finance_report")
-    public_records = convert_public_finance_report(finance_report_data)
+    mcp_public_records = convert_public_finance_report(finance_report_data)
+
+    hydc_records: list[dict[str, Any]] = []
+    hydc_meta: dict[str, Any] = {"status": "skipped_no_key", "has_full_statements": False}
+    if raw_name and hydc is not None:
+        hydc_records, hydc_meta = collect_hydc_financials(scope, runner, hydc, check_cancel)
+
+    public_records = merge_public_records(hydc_records, mcp_public_records)
+    has_full_public_statements = bool(hydc_meta.get("has_full_statements"))
+    scope["has_full_public_statements"] = has_full_public_statements
+    scope["public_statement_source"] = (
+        "hydc_full_statements"
+        if has_full_public_statements
+        else ("mcp_summary_only" if public_records else "none")
+    )
+    scope["hydc_status"] = str(hydc_meta.get("status") or "skipped_no_key")
+    if hydc_meta.get("company_code"):
+        scope["hydc_company_code"] = str(hydc_meta["company_code"])
 
     if user_records:
         scope["data_mode"] = "dual_source" if (public_records or scope["entity_verified"]) else "upload_only"
@@ -859,6 +1336,8 @@ def run_collection(
         "scope": scope,
         "user_records": user_records,
         "public_records": public_records,
+        "hydc_records": hydc_records,
+        "hydc_meta": hydc_meta,
         "upload_inventory": upload_inventory,
         "mcp_errors": mcp_errors,
         "mcp_status": {
@@ -893,6 +1372,10 @@ def run_collection(
             "company_name": scope["company_name"],
             "credit_code": scope.get("credit_code"),
             "data_mode": scope["data_mode"],
+            "has_full_public_statements": has_full_public_statements,
+            "public_statement_source": scope["public_statement_source"],
+            "hydc_status": scope["hydc_status"],
+            "hydc_record_count": len(hydc_records),
             "user_record_count": len(user_records),
             "public_record_count": len(public_records),
             "mcp_ok_count": sum(1 for v in bundle["mcp_status"].values() if v == "ok"),

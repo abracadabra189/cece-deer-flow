@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from pathlib import Path
@@ -12,6 +13,9 @@ from typing import Any
 from urllib.parse import urlsplit
 
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+HYDC_ENDPOINT = "https://xhcj-h5-zg.cnfin.com/xhcj-bun-cli/d/hydc/run-cli"
+HYDC_TIMEOUT_S = 30.0
+_AUTH_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._~+/-]*\s+\S")
 
 # Strict 14-tool allowlist verified against dev172 MCP servers
 ALLOWED: dict[str, tuple[str, str]] = {
@@ -204,3 +208,92 @@ class UpstreamDispatcher:
                 if attempt + 1 < retries:
                     sleep(0.6 * (2**attempt))
         raise OSError(f"upstream MCP call failed after {retries} attempts ({alias}): {last_error}")
+
+
+def _normalize_hydc_authorization(raw: str | None) -> str:
+    value = str(raw or "").strip()
+    if not value:
+        return ""
+    return value if _AUTH_SCHEME_RE.match(value) else f"Bearer {value}"
+
+
+class HydcClient:
+    """Fixed-endpoint Python client for CECE HYDC supplementary financial statements.
+
+    Mirrors cece-hydc-data/scripts/hydc.mjs transport semantics without requiring Node.js
+    in the Gateway worker environment. Credentials come exclusively from HYDC_API_KEY.
+    """
+
+    def __init__(
+        self,
+        *,
+        api_key: str | None = None,
+        endpoint: str = HYDC_ENDPOINT,
+        timeout: float = HYDC_TIMEOUT_S,
+    ) -> None:
+        raw_key = api_key if api_key is not None else os.environ.get("HYDC_API_KEY")
+        self._authorization = _normalize_hydc_authorization(raw_key)
+        self._url = urlsplit(endpoint)
+        if self._url.scheme not in ("http", "https") or not self._url.hostname:
+            raise ValueError(f"invalid HYDC endpoint: {endpoint}")
+        self._timeout = timeout
+
+    @property
+    def available(self) -> bool:
+        return bool(self._authorization)
+
+    def _unwrap(self, payload: Any) -> Any:
+        if not isinstance(payload, dict):
+            raise ValueError("HYDC returned an unrecognized non-object response")
+        if payload.get("success") is False:
+            raise ValueError(f"HYDC request failed: {payload.get('error') or 'unknown error'}")
+        data = payload.get("data")
+        if isinstance(data, dict) and data.get("success") is False:
+            raise ValueError(f"HYDC request failed: {data.get('error') or 'unknown error'}")
+        return data if data is not None else payload
+
+    def query(self, command: str, *, retries: int = 2) -> Any:
+        if not self.available:
+            raise RuntimeError("HYDC_API_KEY is not configured")
+        cmd = str(command or "").strip()
+        if not cmd:
+            raise ValueError("HYDC command must not be empty")
+        body_bytes = json.dumps({"command": cmd}, ensure_ascii=False).encode("utf-8")
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "Authorization": self._authorization,
+        }
+        factory = HTTPSConnection if self._url.scheme == "https" else HTTPConnection
+        path = self._url.path or "/"
+        if self._url.query:
+            path = f"{path}?{self._url.query}"
+
+        last_error: Exception | None = None
+        for attempt in range(retries):
+            conn = factory(self._url.hostname, self._url.port, timeout=self._timeout)
+            try:
+                conn.request("POST", path, body_bytes, headers=headers)
+                with conn.getresponse() as response:
+                    raw = response.read(MAX_RESPONSE_BYTES + 1)
+                    if len(raw) > MAX_RESPONSE_BYTES:
+                        raise ValueError("HYDC response exceeds size limit")
+                    if 500 <= response.status <= 599 or response.status == 429:
+                        raise OSError(f"HYDC HTTP {response.status}")
+                    text = raw.decode("utf-8", errors="replace")
+                    if response.status < 200 or response.status >= 300:
+                        snippet = re.sub(r"\s+", " ", text).strip()[:300]
+                        raise ValueError(f"HYDC HTTP {response.status}: {snippet}")
+                    try:
+                        payload = json.loads(text)
+                    except json.JSONDecodeError as exc:
+                        snippet = re.sub(r"\s+", " ", text).strip()[:300]
+                        raise ValueError(f"HYDC returned non-JSON content: {snippet}") from exc
+                    return self._unwrap(payload)
+            except (OSError, HTTPException, TimeoutError) as exc:
+                last_error = exc
+                if attempt + 1 < retries:
+                    sleep(0.5 * (2**attempt))
+            finally:
+                conn.close()
+        raise OSError(f"HYDC call failed after {retries} attempts: {last_error}")

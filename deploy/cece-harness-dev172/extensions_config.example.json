@@ -146,7 +146,8 @@
       ],
       "env": {
         "MARKETING_MCP_CONFIG": "/app/backend/extensions_config.json",
-        "MARKETING_TASK_ROOT": "/app/backend/.deer-flow/marketing-tasks"
+        "MARKETING_TASK_ROOT": "/app/backend/.deer-flow/marketing-tasks",
+        "HYDC_API_KEY": "$HYDC_API_KEY"
       },
       "tool_name_prefix": true,
       "tool_call_timeout": 60,

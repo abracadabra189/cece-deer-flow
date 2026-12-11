@@ -78,10 +78,15 @@ def run_checks(
     except Exception as exc:
         errors.append(f"全量材料目录校验失败: {exc}")
 
-    # 2. Rating cap: public_only or limited_no_financials MUST NOT be rated A
+    # 2. Rating cap: missing full 3-statements MUST NOT be rated A
     data_mode = str(fields.get("dataMode") or "")
+    has_full_statements = bool(
+        fields.get("hasFullStatements")
+        if "hasFullStatements" in fields
+        else data_mode not in ("public_only", "limited_no_financials")
+    )
     rating = str(fields.get("rating") or "")
-    if data_mode in ("public_only", "limited_no_financials") and rating == "A":
+    if (data_mode == "limited_no_financials" or not has_full_statements) and rating == "A":
         errors.append(f"资料模式为 {data_mode}（缺少完整企业三表），营销分级不得评为 A")
 
     # 3. HTML structural & placeholder checks

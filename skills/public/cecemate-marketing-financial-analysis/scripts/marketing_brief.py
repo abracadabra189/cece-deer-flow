@@ -589,6 +589,7 @@ def _build_financial_analysis(
     source_desc: str,
     *,
     is_fin_inst: bool = False,
+    has_full_public_statements: bool = False,
 ) -> list[dict[str, Any]]:
     """Build strict 4-dimension financialAnalysis array matching render_marketing_template.py."""
     cr = _collect_metric_series(metrics, "current_ratio")
@@ -861,7 +862,15 @@ def _build_financial_analysis(
         else "当前缺少现金流量表及银行流水，利润现金转化与第一还款来源暂无法判断，不推定现金流恶化。"
     )
 
-    mode_note = "用户上传报表＋行业洞察交叉核验" if data_mode == "dual_source" else ("用户上传报表口径" if data_mode == "upload_only" else "行业洞察公开年度指标口径")
+    mode_note = (
+        "用户上传报表＋行业洞察交叉核验"
+        if data_mode == "dual_source"
+        else (
+            "用户上传报表口径"
+            if data_mode == "upload_only"
+            else ("行业洞察公开完整三表口径" if has_full_public_statements else "行业洞察公开年度指标口径")
+        )
+    )
     return [
         {
             "id": "solvency",
@@ -948,7 +957,7 @@ def _build_eight_dim_risks(
                 "summary": True,
             }
         )
-    elif data_mode in ("public_only", "limited_no_financials"):
+    elif data_mode == "limited_no_financials" or (data_mode == "public_only" and not scope.get("has_full_public_statements")):
         risks.append(
             {
                 "id": "data-missing-three-statements",
@@ -1677,6 +1686,7 @@ def _build_material_catalog(
     has_cl = mcp_status.get("credit_line") == "ok" and bool(cl)
     has_risk = mcp_status.get("risk") == "ok"
     has_upload = data_mode in ("dual_source", "upload_only")
+    has_full_public = bool(scope.get("has_full_public_statements"))
 
     catalog: list[dict[str, Any]] = [
         {
@@ -1720,21 +1730,41 @@ def _build_material_catalog(
             "category": "财务与税务",
             "material": "近三年审计报告（含附注）及最新一期完整三表",
             "materialType": "核心财务报表",
-            "priority": "high",
-            "priorityReason": "存在跨源口径差异或缺少完整三表及附注，属于核心缺失项，决定营销评级上限。",
+            "priority": "high" if (conflicts or not (has_upload or has_full_public)) else "medium",
+            "priorityReason": (
+                "存在跨源口径差异或缺少完整三表及附注，属于核心缺失项，决定营销评级上限。"
+                if (conflicts or not (has_upload or has_full_public))
+                else "已取得完整财务三表主表，首访需核验审计报告签章页与关键科目附注。"
+            ),
             "purpose": "夯实四维财务分析口径，完成三表勾稽与核心指标重算。",
             "owner": "企业财务总监／主办会计",
             "timing": "首访优先要",
             "lookFor": "审计意见类型、合并范围、扣非利润及关键科目附注",
             "stage": "当场要",
-            "coverage": "partial" if has_upload else "missing",
-            "acquisitionChannel": "user_upload" if has_upload else "customer",
-            "sourceLabel": f"用户上传·{upload_names}" if has_upload else "客户提供·审计报告与完整三表",
-            "evidence": f"已解析用户上传文件（{upload_names}），但审计签章页与完整科目附注仍待补齐。" if has_upload else "",
+            "coverage": "partial" if (has_upload or has_full_public) else "missing",
+            "acquisitionChannel": "user_upload" if has_upload else ("hybrid" if has_full_public else "customer"),
+            "sourceLabel": (
+                f"用户上传·{upload_names}"
+                if has_upload
+                else ("行业洞察·HYDC公开三表＋客户提供" if has_full_public else "客户提供·审计报告与完整三表")
+            ),
+            "evidence": (
+                f"已解析用户上传文件（{upload_names}），但审计签章页与完整科目附注仍待补齐。"
+                if has_upload
+                else ("已通过行业洞察（HYDC）取得近三年及最新一期公开合并三表，但审计签章页与完整附注明细仍待核验。" if has_full_public else "")
+            ),
             "remainingGap": (
                 f"需核实与公开财报的 {len(conflicts)} 项口径差异并补充审计报告附注及近一年纳税申报表。"
                 if conflicts
-                else ("需补充审计报告正文、科目附注及近一年增值税/所得税纳税申报表。" if has_upload else "需补充近三年审计报告（含资产负债表、利润表、现金流量表及附注）及最新一期未审三表。")
+                else (
+                    "需补充审计报告正文、科目附注及近一年增值税/所得税纳税申报表。"
+                    if has_upload
+                    else (
+                        "公开三表主表已覆盖，首访仅需核对审计报告签章页、关键科目附注及近一年纳税申报表。"
+                        if has_full_public
+                        else "需补充近三年审计报告（含资产负债表、利润表、现金流量表及附注）及最新一期未审三表。"
+                    )
+                )
             ),
         },
         {
@@ -1954,6 +1984,9 @@ def build_materials(work_dir: Path, bundle: dict[str, Any]) -> dict[str, Any]:
     source_inventory: list[dict[str, Any]] = []
     for u in bundle.get("upload_inventory") or []:
         source_inventory.append({"type": "user_upload", "name": u.get("name"), "status": u.get("status"), "records": u.get("record_count", 0)})
+    hydc_records = bundle.get("hydc_records") or []
+    if hydc_records:
+        source_inventory.append({"type": "industry_insight", "name": "行业洞察·HYDC公开三表", "status": "ok", "records": len(hydc_records)})
     if public_records:
         source_inventory.append({"type": "industry_insight", "name": "行业洞察·get_enterprise_finance_report", "status": "ok", "records": len(public_records)})
 
@@ -1964,17 +1997,48 @@ def build_materials(work_dir: Path, bundle: dict[str, Any]) -> dict[str, Any]:
     chart_series, metric_catalog = _build_chart_series(normalized, metrics, public_ratios)
     statement_tables = _build_statement_tables(normalized)
 
+    has_full_public = bool(scope.get("has_full_public_statements"))
+    has_full_statements = data_mode in ("dual_source", "upload_only") or has_full_public
+    public_statement_source = str(scope.get("public_statement_source") or ("hydc_full_statements" if has_full_public else ("mcp_summary_only" if public_records else "none")))
+
     periods_all = [row["period"] for row in chart_series]
     data_period = f"{periods_all[0]}—{periods_all[-1]}" if len(periods_all) >= 2 else (periods_all[0] if periods_all else "未取得财报期间")
     scope_label = "合并口径（公开财报／上传报表）" if data_mode != "limited_no_financials" else "公开工商外围口径"
-    audit_status = "公开披露年度摘要（未见完整审计报告附注）" if data_mode == "public_only" else ("用户提供报表（审计意见待核）" if data_mode in ("dual_source", "upload_only") else "未取得财务报表")
+    if data_mode == "public_only":
+        audit_status = (
+            "公开披露完整三表（审计签章页与完整附注待核）"
+            if has_full_public
+            else "公开披露年度摘要（未见完整审计报告附注）"
+        )
+    elif data_mode in ("dual_source", "upload_only"):
+        audit_status = "用户提供报表（审计意见待核）"
+    else:
+        audit_status = "未取得财务报表"
     upload_files_str = "、".join(u.get("name", "") for u in (bundle.get("upload_inventory") or []) if u.get("status") == "parsed")
-    source_file = upload_files_str if upload_files_str else "行业洞察公开数据（未上传企业三表）"
-    source_desc = f"用户上传（{upload_files_str}）＋行业洞察交叉核验" if (upload_files_str and public_records) else (f"用户上传（{upload_files_str}）" if upload_files_str else "行业洞察·get_enterprise_finance_report 等公开接口")
+    source_file = (
+        upload_files_str
+        if upload_files_str
+        else ("行业洞察公开完整三表（HYDC）" if has_full_public else "行业洞察公开数据（未上传企业三表）")
+    )
+    source_desc = (
+        f"用户上传（{upload_files_str}）＋行业洞察交叉核验"
+        if (upload_files_str and public_records)
+        else (
+            f"用户上传（{upload_files_str}）"
+            if upload_files_str
+            else ("行业洞察·HYDC公开三表＋企业MCP接口" if has_full_public else "行业洞察·get_enterprise_finance_report 等公开接口")
+        )
+    )
 
     is_fin_inst = _is_financial_institution(company_name, bundle.get("basic"))
     financial_analysis = _build_financial_analysis(
-        normalized, metrics, public_ratios, data_mode, source_desc, is_fin_inst=is_fin_inst
+        normalized,
+        metrics,
+        public_ratios,
+        data_mode,
+        source_desc,
+        is_fin_inst=is_fin_inst,
+        has_full_public_statements=has_full_public,
     )
     risks = _build_eight_dim_risks(bundle, normalized, metrics, public_ratios, conflicts)
     fraud_scans = _build_fraud_scans(bundle, normalized, metrics, public_ratios)
@@ -2002,6 +2066,8 @@ def build_materials(work_dir: Path, bundle: dict[str, Any]) -> dict[str, Any]:
         "enterprise": company_name,
         "creditCode": scope.get("credit_code") or "",
         "dataMode": data_mode,
+        "hasFullStatements": has_full_statements,
+        "publicStatementSource": public_statement_source,
         "dataPeriod": data_period,
         "scope": scope_label,
         "auditStatus": audit_status,
@@ -2056,8 +2122,10 @@ def build_materials(work_dir: Path, bundle: dict[str, Any]) -> dict[str, Any]:
             "reg_capital": basic.get("注册资本") or "",
             "established": basic.get("成立日期") or "",
             "data_mode": data_mode,
+            "has_full_statements": has_full_statements,
+            "public_statement_source": public_statement_source,
             "data_period": data_period,
-            "rating_cap": "B" if data_mode == "public_only" else ("D" if data_mode == "limited_no_financials" else "A"),
+            "rating_cap": "D" if data_mode == "limited_no_financials" else ("A" if has_full_statements else "B"),
         },
         "financial_series": chart_series[-5:],
         "main_business_breakdown": _extract_main_business_breakdown(finance_report),
@@ -2096,7 +2164,7 @@ def build_materials(work_dir: Path, bundle: dict[str, Any]) -> dict[str, Any]:
             ],
         },
         "rules": {
-            "forbid_rating_A_when_public_only": True,
+            "forbid_rating_A_when_missing_full_statements": not has_full_statements,
             "no_credit_commitment_or_pricing": True,
             "no_markdown_bold": True,
         },
