@@ -145,13 +145,11 @@ export function SettingsDialog(props: SettingsDialogProps) {
         id: "notification",
         label: t.settings.sections.notification,
         icon: BellIcon,
-        enabled: false,
       },
       {
         id: "channels",
         label: t.settings.sections.channels,
         icon: CableIcon,
-        enabled: false,
       },
       {
         id: "memory",
@@ -162,7 +160,6 @@ export function SettingsDialog(props: SettingsDialogProps) {
         id: "subagents",
         label: t.settings.sections.subagents,
         icon: UsersRoundIcon,
-        enabled: false,
       },
       {
         id: "about",

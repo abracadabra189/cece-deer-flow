@@ -32,6 +32,8 @@ Requires Docker Desktop / Docker Engine and **Docker Compose v2.24+**
 (`docker compose version`). Older Compose clients cannot parse the optional
 `env_file` syntax in `docker/docker-compose.yaml` and `docker/docker-compose-dev.yaml`.
 
+In the CECE workspace, open **Settings → Notifications** to manage browser or connected-channel notifications. **Settings → Channels** shows available [IM connections](im-channels.md) according to the Gateway configuration. **Settings → Subagents** shows available [subagents](subagents.md) and lets administrators manage shared definitions.
+
 **Development** (hot-reload, source mounts):
 
 ```bash
