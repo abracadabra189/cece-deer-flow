@@ -24,13 +24,13 @@ test("disables unavailable settings and more items", async () => {
     { button: 0, ctrlKey: false },
   );
 
-  for (const label of [enUS.common.settings, "Visit the CECE website"]) {
+  for (const label of [enUS.common.settings, enUS.workspace.officialWebsite]) {
     expect(screen.getByRole("menuitem", { name: label })).toBeDefined();
   }
   for (const label of [
     enUS.workspace.reportIssue,
     enUS.workspace.contactUs,
-    "About CECE",
+    enUS.workspace.about,
   ]) {
     const item = screen.getByRole("menuitem", { name: label });
     expect(item.getAttribute("data-disabled")).not.toBeNull();
@@ -47,7 +47,7 @@ test("disables unavailable settings and more items", async () => {
   expect(screen.queryByRole("menuitem", { name: /GitHub/i })).toBeNull();
   expect(
     screen
-      .getByRole("menuitem", { name: "Visit the CECE website" })
+      .getByRole("menuitem", { name: enUS.workspace.officialWebsite })
       .closest("a")
       ?.getAttribute("href"),
   ).toBe("https://sh.ceis.cn/");

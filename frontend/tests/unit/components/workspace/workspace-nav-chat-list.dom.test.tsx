@@ -12,6 +12,9 @@ rs.mock("next/navigation", () => ({
 rs.mock("@/core/agents", () => ({
   useAgentsApiEnabled: () => ({ enabled: false }),
 }));
+rs.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({ user: { permissions: ["runs:read"] } }),
+}));
 rs.mock("@/core/i18n/hooks", () => ({ useI18n: () => ({ t: enUS }) }));
 rs.mock("@/components/workspace/workspace-sidebar-trigger", () => ({
   WorkspaceSidebarTrigger: () => null,
@@ -19,26 +22,24 @@ rs.mock("@/components/workspace/workspace-sidebar-trigger", () => ({
 
 afterEach(cleanup);
 
-test("keeps CECE-disabled destinations unavailable but exposes token usage", () => {
+test("disables unavailable agents and exposes the other workspace links", () => {
   render(
     <SidebarProvider>
       <WorkspaceNavChatList />
     </SidebarProvider>,
   );
 
-  for (const label of [
-    enUS.sidebar.agents,
-    enUS.sidebar.scheduledTasks,
-    enUS.capabilities.title,
-  ]) {
-    const button = screen.getByRole("button", { name: label });
-    expect(button.getAttribute("aria-disabled")).toBe("true");
-    expect(button.querySelector("a")).toBeNull();
-  }
+  const agents = screen.getByRole("button", { name: enUS.sidebar.agents });
+  expect(agents.getAttribute("aria-disabled")).toBe("true");
+  expect(screen.queryByRole("link", { name: enUS.sidebar.agents })).toBeNull();
 
-  expect(
-    screen.getByRole("link", { name: enUS.usage.title }).getAttribute("href"),
-  ).toBe("/workspace/usage");
+  for (const [name, href] of [
+    [enUS.sidebar.scheduledTasks, "/workspace/scheduled-tasks"],
+    [enUS.capabilities.title, "/workspace/capabilities"],
+    [enUS.usage.title, "/workspace/usage"],
+  ]) {
+    expect(screen.getByRole("link", { name }).getAttribute("href")).toBe(href);
+  }
 });
 
 test("does not expose the upstream GitHub link in the workspace header", () => {

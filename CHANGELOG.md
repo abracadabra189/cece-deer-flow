@@ -799,6 +799,17 @@ This section accumulates work toward the **2.3.0** milestone
 
 ### Fixed
 
+- **agents:** A skipped or failed compaction no longer leaves a long thread
+  unable to call the model. Before a model request,
+  `ContextBudgetMiddleware` compares the request's approximate token count with
+  the model entry's declared `context_window` less room for the completion, and
+  trims only the outgoing request copy. It preserves system messages and the
+  current user turn, keeps tool-call/tool-result pairs together, shortens older
+  tool output before dropping old turns, and leaves checkpoints and displayed
+  history unchanged. If a provider still reports a context-overflow
+  400/413/422, `LLMErrorHandlingMiddleware` retries once against the provider's
+  stated limit (or a conservative fraction of the rejected request). ([#9099])
+
 - **knowledge:** A retrieval entry can no longer survive a budget cut without the evidence it
   cites. A provider can declare a hit's required evidence with `RetrievalHit.depends_on` (unique
   one-based positions of earlier hits), and the tool-output budget used to trim entries
@@ -2797,6 +2808,16 @@ This section accumulates work toward the **2.3.0** milestone
   phrase (`"重"*`) matching tokens that start with it. Existing index rows rebuild on the first
   search after the upgrade.
   ([#8022])
+
+- **memory:** `memory_search` no longer reports a broken retrieval index as
+  "no matching memories". The FTS5 index is a derived store whose file
+  persists across upgrades, so a locked, unreadable, or outdated one raised
+  `OperationalError` that the search swallowed into an empty list; callers
+  could not tell an index outage from a genuine miss. An index failure is now
+  logged once and falls back to canonical Markdown substring search, while a
+  schema that drifted away from the code reports the missing column so the
+  index can be rebuilt. Malformed FTS5 query syntax still degrades to the
+  tokenized retry. ([#8027])
 
 - **gateway:** Deleting a thread no longer reports success while its
   conversation stays readable. When the checkpoint store failed during
@@ -20413,6 +20434,7 @@ with **180 merged pull requests** since the first 2.0 milestone tag.
 [#8020]: https://github.com/bytedance/deer-flow/pull/8020
 [#8022]: https://github.com/bytedance/deer-flow/pull/8022
 [#8025]: https://github.com/bytedance/deer-flow/pull/8025
+[#8027]: https://github.com/bytedance/deer-flow/pull/8027
 [#8029]: https://github.com/bytedance/deer-flow/pull/8029
 [#8031]: https://github.com/bytedance/deer-flow/pull/8031
 [#8032]: https://github.com/bytedance/deer-flow/pull/8032
@@ -20750,3 +20772,4 @@ with **180 merged pull requests** since the first 2.0 milestone tag.
 [#8867]: https://github.com/bytedance/deer-flow/pull/8867
 [#8870]: https://github.com/bytedance/deer-flow/pull/8870
 [#8884]: https://github.com/bytedance/deer-flow/pull/8884
+[#9099]: https://github.com/bytedance/deer-flow/issues/9099

@@ -1693,6 +1693,14 @@ export const zhCN: Translations = {
 
   // Chats
   chats: {
+    runStatus: {
+      scheduled: "已设置定时任务",
+      queued: "排队中",
+      running: "运行中",
+      waiting: "等你回复",
+      completed: "已完成",
+      failed: "执行失败",
+    },
     deleteChat: "删除对话",
     deleteConfirm: (title) =>
       `确定删除“${title}”吗？这将删除对话及其文件，此操作不可撤销。`,
@@ -1782,7 +1790,19 @@ export const zhCN: Translations = {
     connect: "连接",
     modify: "修改",
     reconnect: "重新连接",
-    disconnect: "断开连接",
+    addConnection: "添加连接",
+    reconnectForNotifications: "重新绑定以接收通知",
+    unlinkMyAccount: "解绑我的账号",
+    accountUnlinked: "账号已解绑",
+    channelAdministration: "渠道管理",
+    disableChannel: "停用整个渠道",
+    disableTitle: (name: string) => `停用“${name}”渠道？`,
+    disableDescription: (name: string) =>
+      `这将停止“${name}”机器人，移除其运行配置，并解绑此服务器上连接到该机器人的所有账号。`,
+    adminSetupRequired: "请联系管理员配置此渠道。",
+    providerListUnavailable: "无法加载渠道列表。",
+    connectionListUnavailable: "无法加载已绑定的账号。",
+    runtimeSaved: "渠道设置已保存",
     connected: "已连接",
     notConnected: "未连接",
     pending: "待完成",
@@ -1865,6 +1885,7 @@ export const zhCN: Translations = {
         /^[A-Za-z0-9]/.test(provider)
           ? `正在等待 ${provider} 中的绑定消息…`
           : `正在等待${provider}中的绑定消息…`,
+      checkConnections: "发送命令后，可在设置中查看已绑定的账号。",
       connected: (provider: string) =>
         /^[A-Za-z0-9]/.test(provider)
           ? `${provider} 已连接`
@@ -1892,7 +1913,6 @@ export const zhCN: Translations = {
       wechat: "通过 DeerFlow Bot 接收微信 iLink 消息。",
       wecom: "通过 DeerFlow AI Bot 接收企业微信消息。",
     },
-    connectedAs: (name: string) => `已连接为 ${name}。`,
     scheduledUpdates: {
       supported: "定时任务通知：已支持，可在通知设置中管理",
       supportedAfterConnect: "定时任务通知：已支持，连接后可管理通知",

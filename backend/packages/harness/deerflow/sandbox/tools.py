@@ -8,7 +8,7 @@ import posixpath
 import re
 import shlex
 import string
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, MutableMapping
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from functools import lru_cache, partial
@@ -43,16 +43,21 @@ from deerflow.sandbox.exceptions import (
 from deerflow.sandbox.file_operation_lock import get_file_operation_lock
 from deerflow.sandbox.identity import sandbox_thread_id
 from deerflow.sandbox.lease import (
-    ensure_sandbox_lease_owner,
+    can_reuse_cached_sandbox,
+    can_reuse_cached_sandbox_async,
     get_sandbox_lease_manager,
+    graph_instance_lease_owner,
+    instance_lease_owner,
     run_sync_lifecycle_operation,
     sandbox_command_scope,
     sandbox_lease_owner,
+    sandbox_tool_owner,
 )
 from deerflow.sandbox.local.local_sandbox import LocalSandbox, escape_powershell_path
 from deerflow.sandbox.overwrite import unwrap_sandbox
 from deerflow.sandbox.path_patterns import PATH_START_BOUNDARY, build_output_mask_pattern, normalize_mask_tail, replace_output_path_matches
 from deerflow.sandbox.prewarm import claim_sandbox_prewarm
+from deerflow.sandbox.read_failure import ReadFailureText
 from deerflow.sandbox.read_file_contract import (
     READ_FILE_EMPTY,
     READ_FILE_INVALID_END_LINE,
@@ -137,6 +142,13 @@ _MAX_GLOB_MAX_RESULTS = 1000
 _DEFAULT_GREP_MAX_RESULTS = 100
 _MAX_GREP_MAX_RESULTS = 500
 _DEFAULT_WRITE_FILE_ERROR_MAX_CHARS = 2000
+
+# A provider that does not mark failed reads (an out-of-tree provider or a test
+# double) keeps the older check: a remote ``read_file`` result starting with
+# this text is treated as a failed read, reported as an error result and refused
+# instead of written back. Shipped providers that report failures as text wrap
+# them in ReadFailureText and set ``marks_read_failures``.
+_READ_ERROR_PREFIX = "Error:"
 
 # Maximum bytes accepted in a single non-append write_file call (issue #3189).
 # Oversized single-shot writes correlate with LLM streaming chunk-gap timeouts
@@ -2258,15 +2270,15 @@ def _deferred_skill_view(runtime: Runtime) -> DeferredSkillView | None:
 def _publish_runtime_instance(runtime: Runtime, ref: SandboxInstanceRef, *, borrowed: bool) -> Sandbox:
     if not borrowed:
         runtime.state["sandbox"] = {"sandbox_id": ref.sandbox_id}
-    if runtime.context is not None:
+    if isinstance(runtime.context, MutableMapping):
         runtime.context["sandbox_id"] = ref.sandbox_id
     return ref.sandbox
 
 
-def _runtime_instance_request(runtime: Runtime, thread_id: str) -> tuple[str | None, str | None, bool]:
+def _runtime_instance_request(runtime: Runtime, thread_id: str, provider: SandboxProvider) -> tuple[str | None, str | None, bool]:
     state, borrowed = unwrap_sandbox(runtime.state.get("sandbox"))
     borrowed = borrowed and not isinstance(thread_id, SkillSandboxScope)
-    return ensure_sandbox_lease_owner(runtime.context), state.get("sandbox_id") if state else None, borrowed
+    return instance_lease_owner(runtime, provider), state.get("sandbox_id") if state else None, borrowed
 
 
 def _unowned_instance_lookup(provider: SandboxProvider, sandbox_id: str | None, *, thread_id: str, user_id: str, borrowed: bool) -> SandboxInstanceRef | None:
@@ -2278,37 +2290,43 @@ def _unowned_instance_lookup(provider: SandboxProvider, sandbox_id: str | None, 
 
 
 def _initialize_runtime_instance(runtime: Runtime, provider: SandboxProvider, thread_id: str) -> Sandbox:
-    owner, sandbox_id, borrowed = _runtime_instance_request(runtime, thread_id)
+    owner, sandbox_id, borrowed = _runtime_instance_request(runtime, thread_id, provider)
     user_id = resolve_runtime_user_id(runtime)
     if owner is None:
         ref = _unowned_instance_lookup(provider, sandbox_id, thread_id=thread_id, user_id=user_id, borrowed=borrowed)
-        if ref is None:
+        if ref is None or not can_reuse_cached_sandbox(provider, ref):
             ref = provider.acquire_instance(thread_id, user_id=user_id)
     else:
         manager = get_sandbox_lease_manager(provider)
+        graph_owner = graph_instance_lease_owner(runtime, manager)
         if sandbox_id is None:
-            ref = manager.acquire_ref(owner, thread_id, user_id=user_id)
+            ref = manager.acquire_ref(graph_owner or owner, thread_id, user_id=user_id)
         else:
-            ref = manager.reuse_or_acquire_ref(owner, sandbox_id, thread_id=thread_id, user_id=user_id, release_on_last=not borrowed, allow_unscoped_borrow=borrowed)
+            ref = manager.reuse_or_acquire_ref(graph_owner or owner, sandbox_id, thread_id=thread_id, user_id=user_id, release_on_last=not borrowed, allow_unscoped_borrow=borrowed)
+        if graph_owner is not None:
+            manager.retain(owner, ref, thread_id=thread_id, user_id=user_id, release_on_last=False)
     return _publish_runtime_instance(runtime, ref, borrowed=borrowed)
 
 
 async def _initialize_runtime_instance_async(runtime: Runtime, provider: SandboxProvider, thread_id: str) -> Sandbox:
-    owner, sandbox_id, borrowed = _runtime_instance_request(runtime, thread_id)
+    owner, sandbox_id, borrowed = _runtime_instance_request(runtime, thread_id, provider)
     user_id = resolve_runtime_user_id(runtime)
     if owner is None:
         ref = _unowned_instance_lookup(provider, sandbox_id, thread_id=thread_id, user_id=user_id, borrowed=borrowed)
-        if ref is None:
+        if ref is None or not await can_reuse_cached_sandbox_async(provider, ref):
             ref = await provider.acquire_instance_async(thread_id, user_id=user_id)
     else:
         manager = get_sandbox_lease_manager(provider)
+        graph_owner = graph_instance_lease_owner(runtime, manager)
         if sandbox_id is None:
             # A prewarm may have finished just before its generation was marked
             # suspect. Re-enter the lease fast path to verify its captured client.
             await claim_sandbox_prewarm(runtime, provider=provider)
-            ref = await manager.acquire_ref_async(owner, thread_id, user_id=user_id)
+            ref = await manager.acquire_ref_async(graph_owner or owner, thread_id, user_id=user_id)
         else:
-            ref = await manager.reuse_or_acquire_ref_async(owner, sandbox_id, thread_id=thread_id, user_id=user_id, release_on_last=not borrowed, allow_unscoped_borrow=borrowed)
+            ref = await manager.reuse_or_acquire_ref_async(graph_owner or owner, sandbox_id, thread_id=thread_id, user_id=user_id, release_on_last=not borrowed, allow_unscoped_borrow=borrowed)
+        if graph_owner is not None:
+            await manager.retain_async(owner, ref, thread_id=thread_id, user_id=user_id, release_on_last=False)
     return _publish_runtime_instance(runtime, ref, borrowed=borrowed)
 
 
@@ -2563,7 +2581,7 @@ async def _run_sync_tool_after_async_sandbox_init(
                 text = "Error: Tool implementation not available"
                 return _error_result(text, None) if _error_result else text
 
-            owner = sandbox_lease_owner(runtime.context)
+            owner = sandbox_tool_owner(runtime)
             signal_cancel = None
             if func is bash_tool.func and owner and getattr(sandbox, "supports_command_cancellation", False):
                 signal_cancel = partial(sandbox.request_command_cancel, owner)
@@ -2597,7 +2615,7 @@ def _execute_bash_command(
     cwd: str | None = None,
 ) -> str:
     """Route subagent bash calls through their isolated shell-session scope."""
-    with command_owner(sandbox, sandbox_lease_owner(runtime.context)):
+    with command_owner(sandbox, sandbox_tool_owner(runtime, shell_client=sandbox)):
         if cwd is not None and isinstance(sandbox, LocalSandbox):
             return sandbox.execute_command(command, env=env, timeout=timeout, cwd=cwd)
         scope_id = sandbox_command_scope(runtime.context)
@@ -2753,7 +2771,18 @@ def _truncate_bash_output(output: str, max_chars: int) -> str:
 _READ_FILE_LINE_CUT_SLACK = 4096
 
 
-def _read_file_truncation_marker(*, line_offset: int, shown_lines: int, total_lines: int, kept: int, total: int, inside_line: int | None, continuation: str, ends_at_eof: bool = True) -> str:
+def _read_file_truncation_marker(
+    *,
+    line_offset: int,
+    shown_lines: int,
+    total_lines: int,
+    kept: int,
+    total: int,
+    inside_line: int | None,
+    continuation: str,
+    ends_at_eof: bool = True,
+    next_column: int | None = None,
+) -> str:
     """Marker appended to a truncated read_file result.
 
     Line numbers are file line numbers: ``line_offset`` is the number of file
@@ -2761,12 +2790,11 @@ def _read_file_truncation_marker(*, line_offset: int, shown_lines: int, total_li
     read), so a continuation named here can be passed straight back to
     ``read_file``. ``inside_line`` is None when the kept text ends on a line
     boundary; otherwise it is the 1-based line of ``output`` the cut fell in
-    and ``continuation`` says how to go on from there ("next", "whole_line" or
-    "bash"). ``ends_at_eof`` is False when ``output`` is a bounded slice that
+    and ``continuation`` says how to go on from there. An intra-line continuation
+    names the first unread code point as ``next_column``.
+    ``ends_at_eof`` is False when ``output`` is a bounded slice that
     may stop before the end of the file, so a line after its last line can
-    still be named. The continuation is stated in lines because that is what
-    ``start_line`` and ``end_line`` take; character counts are kept for
-    reference.
+    still be named after reading the rest of that line.
     """
     first = line_offset + 1
     span = f"of {total_lines}" if line_offset == 0 else f"of {first}-{line_offset + total_lines}"
@@ -2785,7 +2813,12 @@ def _read_file_truncation_marker(*, line_offset: int, shown_lines: int, total_li
         # answers that the line does not exist.
         after = f", then continue with start_line={line + 1}" if inside_line < total_lines or not ends_at_eof else ""
         return f"{head}. Read that line whole with start_line={line}, end_line={line}{after}] ..."
-    return f"{head}; that line is longer than a read can return. Use bash (for example cut -c) to read the rest of that line, or start_line/end_line for other lines] ..."
+    after = ""
+    if inside_line < total_lines:
+        after = f". After finishing this line, continue with start_line={line + 1}, keeping any original end_line"
+    elif not ends_at_eof:
+        after = f". To read beyond this range, use start_line={line + 1}"
+    return f"{head}. Continue with start_line={line}, end_line={line}, start_column={next_column}{after}] ..."
 
 
 # Digits assumed when estimating the marker a follow-up read will carry. The
@@ -2795,23 +2828,27 @@ def _read_file_truncation_marker(*, line_offset: int, shown_lines: int, total_li
 _READ_FILE_PESSIMISTIC_COUNT = 999_999_999
 
 
-def _read_file_marker_reserve(*, line_offset: int, total_lines: int, total: int) -> int:
+def _read_file_marker_reserve(*, line_offset: int, total_lines: int, total: int, start_column: int = 1, ends_at_eof: bool = True) -> int:
     """Longest marker any form can produce for these bounds (every field at its maximum)."""
+    column_form = dict(shown_lines=0, continuation="column", next_column=start_column + total)
     forms = [
         dict(shown_lines=total_lines, inside_line=None, continuation="next"),
         dict(shown_lines=0, inside_line=total_lines, continuation="next"),
         dict(shown_lines=0, inside_line=total_lines, continuation="whole_line"),
-        dict(shown_lines=0, inside_line=total_lines, continuation="bash"),
+        dict(column_form, inside_line=total_lines),
     ]
-    return max(len(_read_file_truncation_marker(line_offset=line_offset, total_lines=total_lines, kept=total, total=total, **form)) for form in forms)
+    if total_lines > 1:
+        # The penultimate line includes the instruction for the next line.
+        forms.append(dict(column_form, inside_line=total_lines - 1))
+    return max(len(_read_file_truncation_marker(line_offset=line_offset, total_lines=total_lines, kept=total, total=total, ends_at_eof=ends_at_eof, **form)) for form in forms)
 
 
-# Emitted when the budget cannot even hold a marker: the model must still
-# learn the output was cut and how to read it in pieces.
-_READ_FILE_TINY_BUDGET_MARKER = READ_FILE_TRUNCATION_PREFIX + " {total} chars exceed the {max_chars}-char read limit; use start_line/end_line to read a smaller range] ..."
+# Report the cut even when the budget cannot hold text and a continuation.
+_READ_FILE_TINY_BUDGET_MARKER = READ_FILE_TRUNCATION_PREFIX + " {total} chars exceed the {max_chars}-char read limit] ..."
+_READ_FILE_RANGE_BUDGET_MARKER = READ_FILE_TRUNCATION_PREFIX + " {total} chars exceed the {max_chars}-char read limit. Use start_line/end_line to read a smaller range] ..."
 
 
-def _truncate_read_file_output(output: str, max_chars: int, *, line_offset: int = 0, joined_lines: bool = False, ends_at_eof: bool = True) -> str:
+def _truncate_read_file_output(output: str, max_chars: int, *, line_offset: int = 0, joined_lines: bool = False, ends_at_eof: bool = True, start_column: int = 1) -> str:
     """Head-truncate read_file output, preserving the beginning of the file.
 
     Source code and documents are read top-to-bottom; the head contains the
@@ -2830,8 +2867,9 @@ def _truncate_read_file_output(output: str, max_chars: int, *, line_offset: int 
     the cut stay at the character limit; the marker then names the line it
     fell inside and a continuation that is guaranteed to make progress: a
     read from that line when the whole line fits such a read, a single-line
-    read when only the line alone fits, and bash when even that cannot return
-    it.
+    read when only the line alone fits, and a column continuation when the
+    line takes more than one page. ``start_column`` is the first column of
+    ``output`` for a page within a single line.
 
     The returned string (including the truncation marker) is guaranteed to be
     no longer than max_chars characters. Pass max_chars=0 to disable truncation
@@ -2845,31 +2883,74 @@ def _truncate_read_file_output(output: str, max_chars: int, *, line_offset: int 
     total_lines = output.count("\n") + (1 if joined_lines or not output.endswith("\n") else 0)
     # Reserve the longest marker plus one character, so a newline sitting
     # exactly at the budget can still be kept as a complete line.
-    kept = max(0, max_chars - _read_file_marker_reserve(line_offset=line_offset, total_lines=total_lines, total=total) - 1)
-    if kept == 0:
-        # Too small a budget for any text plus a marker: say so instead of
-        # returning a bare prefix that reads as the whole file.
-        return _READ_FILE_TINY_BUDGET_MARKER.format(total=total, max_chars=max_chars)[:max_chars]
+    reserve = _read_file_marker_reserve(line_offset=line_offset, total_lines=total_lines, total=total, start_column=start_column, ends_at_eof=ends_at_eof)
+    # Test a one-character cut when the conservative reserve uses up the budget.
+    kept = max(1, max_chars - reserve - 1)
     boundary = output.rfind("\n", 0, kept + 1)
+    continuation = "next"
     if boundary != -1 and kept - (boundary + 1) <= _READ_FILE_LINE_CUT_SLACK:
         kept = boundary + 1
-        marker = _read_file_truncation_marker(line_offset=line_offset, shown_lines=output[:kept].count("\n"), total_lines=total_lines, kept=kept, total=total, inside_line=None, continuation="next")
-        return f"{output[:kept]}{marker}"
-    line_start = boundary + 1
-    line_end = output.find("\n", kept)
-    line_len = (total if line_end == -1 else line_end) - line_start
-    inside_line = output[:kept].count("\n") + 1
-    # What a read starting at this line could keep, estimated pessimistically:
-    # its marker may carry larger counts than this read's.
-    next_kept = max_chars - _read_file_marker_reserve(line_offset=line_offset + inside_line - 1, total_lines=_READ_FILE_PESSIMISTIC_COUNT, total=_READ_FILE_PESSIMISTIC_COUNT) - 1
-    if line_len <= next_kept:
-        continuation = "next"
-    elif line_len <= max_chars:
-        continuation = "whole_line"
+        shown_lines = output.count("\n", 0, kept)
+        marker = _read_file_truncation_marker(line_offset=line_offset, shown_lines=shown_lines, total_lines=total_lines, kept=kept, total=total, inside_line=None, continuation="next")
     else:
-        continuation = "bash"
-    marker = _read_file_truncation_marker(line_offset=line_offset, shown_lines=0, total_lines=total_lines, kept=kept, total=total, inside_line=inside_line, continuation=continuation, ends_at_eof=ends_at_eof)
-    return f"{output[:kept]}{marker}"
+        line_start = boundary + 1
+        line_end = output.find("\n", kept)
+        if line_end == -1:
+            line_end = total
+        if not joined_lines:
+            # Match ranged reads without copying a potentially oversized line.
+            while output.endswith("\r", line_start, line_end):
+                chunk_start = max(line_start, line_end - 4096)
+                line_end = chunk_start + len(output[chunk_start:line_end].rstrip("\r"))
+        line_len = line_end - line_start
+        inside_line = output.count("\n", 0, kept) + 1
+        # A later read from this line may need a marker with larger counts.
+        next_kept = max_chars - _read_file_marker_reserve(line_offset=line_offset + inside_line - 1, total_lines=_READ_FILE_PESSIMISTIC_COUNT, total=_READ_FILE_PESSIMISTIC_COUNT) - 1
+        next_column = None
+        if line_len <= next_kept:
+            continuation = "next"
+        elif line_len <= max_chars:
+            continuation = "whole_line"
+        else:
+            continuation = "column"
+            next_column = start_column + kept - line_start
+        marker = _read_file_truncation_marker(
+            line_offset=line_offset,
+            shown_lines=0,
+            total_lines=total_lines,
+            kept=kept,
+            total=total,
+            inside_line=inside_line,
+            continuation=continuation,
+            ends_at_eof=ends_at_eof,
+            next_column=next_column,
+        )
+        if continuation == "column" and (kept == 1 or kept + len(marker) > max_chars):
+            line = line_offset + inside_line
+            prefix = f"\n{READ_FILE_TRUNCATION_PREFIX} Use start_line={line}, end_line={line}, start_column="
+            after = ""
+            if inside_line < total_lines:
+                after = f". After the line, use start_line={line + 1} and any original end_line"
+            elif not ends_at_eof:
+                after = f". To read beyond this range, use start_line={line + 1}"
+            suffix = "] ..."
+            # Every page must have room for the column even when it gains a digit.
+            column_width = len(str(start_column + line_len - 1))
+            compact_kept = max_chars - len(prefix) - len(after) - len(suffix) - column_width
+            if inside_line == total_lines and compact_kept <= line_start:
+                # The column takes priority over a hint outside the requested range.
+                compact_kept += len(after)
+                after = ""
+            if compact_kept > line_start:
+                next_column = start_column + compact_kept - line_start
+                return f"{output[:compact_kept]}{prefix}{next_column}{after}{suffix}"
+    if kept + len(marker) <= max_chars:
+        return f"{output[:kept]}{marker}"
+    if continuation != "column":
+        range_hint = _READ_FILE_RANGE_BUDGET_MARKER.format(total=total, max_chars=max_chars)
+        if len(range_hint) <= max_chars:
+            return range_hint
+    return _READ_FILE_TINY_BUDGET_MARKER.format(total=total, max_chars=max_chars)[:max_chars]
 
 
 def _truncate_ls_output(output: str, max_chars: int) -> str:
@@ -3417,6 +3498,50 @@ def read_current_file_content(runtime: Runtime | None, path: str) -> str:
     return _read_file_from_sandbox(runtime, path)
 
 
+def _lookup_runtime_sandbox(runtime: Runtime | None) -> Sandbox | None:
+    """Return the runtime's sandbox without acquiring one, or None.
+
+    The read-before-write gate already ran a read through the sandbox, so the
+    instance is registered; the lookup performs no I/O. A runtime without a
+    concrete sandbox id, or an older provider without the class, yields None
+    and the caller keeps the conservative prefix check.
+    """
+    if runtime is None or runtime.state is None:
+        return None
+    sandbox_state, _ = unwrap_sandbox(runtime.state.get("sandbox"))
+    if not isinstance(sandbox_state, dict):
+        return None
+    sandbox_id = sandbox_state.get("sandbox_id")
+    if not isinstance(sandbox_id, str):
+        return None
+    try:
+        return get_sandbox_provider().get(sandbox_id)
+    except Exception:
+        return None
+
+
+def read_result_reports_failure(runtime: Runtime | None, content: str, *, sandbox: Sandbox | None = None) -> bool:
+    """Whether a ``read_file`` result reports a failed read instead of file content.
+
+    A provider that declares ``marks_read_failures`` wraps failures in
+    ``ReadFailureText``, so a genuine file whose content starts with ``Error:``
+    is content. A provider that does not declare it — an out-of-tree provider
+    or a test double — keeps the older conservative prefix check, so its error
+    strings are still reported as failures.
+    """
+    if isinstance(content, ReadFailureText):
+        return True
+    if getattr(runtime, "state", None) is None:
+        # No sandbox state to classify: keep the conservative prefix check.
+        return content.startswith(_READ_ERROR_PREFIX)
+    if is_local_sandbox(runtime):
+        return False
+    if not content.startswith(_READ_ERROR_PREFIX):
+        return False
+    target = sandbox if sandbox is not None else _lookup_runtime_sandbox(runtime)
+    return target is None or not getattr(target, "marks_read_failures", False)
+
+
 def _ranged_read_hits_a_line(runtime: Runtime | None, path: str, line: int) -> bool:
     """Whether ``line`` exists, given that a ranged read of it came back empty.
 
@@ -3449,6 +3574,15 @@ def _read_file_result(runtime: Runtime, content: str, *, status: str = "success"
     )
 
 
+def _binary_file_error(requested_path: str) -> str:
+    """Actionable hint shared by read_file and str_replace for non-UTF-8 files."""
+    return (
+        f"Error: cannot read '{requested_path}' as text — it appears to be a binary file "
+        "(e.g. .xlsx, .pdf, or an image). read_file only supports UTF-8 text. Use bash with a "
+        "suitable library instead (pandas/openpyxl for spreadsheets), or view_image for images."
+    )
+
+
 def _read_file_failure(runtime: Runtime, content: str, exc: BaseException | None = None) -> str | ToolMessage:
     category = "unknown"
     if isinstance(exc, (FileNotFoundError, SandboxFileNotFoundError)):
@@ -3467,6 +3601,7 @@ def read_file_tool(
     description: str = "",
     start_line: int | None = None,
     end_line: int | None = None,
+    start_column: int | None = None,
 ) -> str | ToolMessage:
     """Read the contents of a text file. Use this to examine source code, configuration files, logs, or any text-based file.
 
@@ -3478,6 +3613,8 @@ def read_file_tool(
         description: Optional short explanation of this read shown in the UI.
         start_line: Optional starting line number (1-indexed, inclusive). Omit to start at the first line.
         end_line: Optional ending line number (1-indexed, inclusive). Omit to read through the last line.
+        start_column: Optional starting Unicode code-point position (1-indexed). Requires explicit, equal start_line and end_line.
+            Use the column in the truncation notice to continue a long line. Positions after 1 return text without a line label.
     """
     requested_path = path
     try:
@@ -3492,6 +3629,12 @@ def read_file_tool(
             return _read_file_failure(runtime, READ_FILE_INVALID_END_LINE)
         if end_line is not None and effective_start > end_line:
             return _read_file_failure(runtime, READ_FILE_INVALID_RANGE)
+        if start_column is not None:
+            if start_column < 1:
+                return _read_file_failure(runtime, "(start_column must be >= 1)")
+            if start_line is None or start_line != end_line:
+                return _read_file_failure(runtime, "(start_column requires explicit and equal start_line and end_line)")
+        column = start_column or 1
 
         requested_path = path
         use_line_range = start_line is not None or end_line is not None
@@ -3499,14 +3642,19 @@ def read_file_tool(
             content = _read_file_from_sandbox(runtime, path, start_line=start_line, end_line=end_line)
         else:
             content = read_current_file_content(runtime, path)
+        # A blank line and a line past the end both read back as "".
+        if not content and start_line is not None and start_line > 1 and not _ranged_read_hits_a_line(runtime, path, start_line):
+            return _read_file_failure(runtime, READ_FILE_START_LINE_EXCEEDS)
+        if content and read_result_reports_failure(runtime, content):
+            # The provider reported a failed read as text. Returning it as a
+            # success would let the read-before-write mark be stamped from a
+            # follow-up read the model never saw.
+            return _read_file_failure(runtime, content)
+        if column > 1:
+            if column > len(content):
+                return _read_file_failure(runtime, "(start_column exceeds line length)")
+            content = content[column - 1 :]
         if not content:
-            if start_line is not None and start_line > 1:
-                # A blank line and a line past the end both read back as "";
-                # tell them apart so a continuation named by a truncation
-                # marker is not reported as beyond the file.
-                if _ranged_read_hits_a_line(runtime, path, start_line):
-                    return _read_file_result(runtime, READ_FILE_EMPTY)
-                return _read_file_failure(runtime, READ_FILE_START_LINE_EXCEEDS)
             return _read_file_result(runtime, READ_FILE_EMPTY)
         try:
             from deerflow.config.app_config import get_app_config
@@ -3516,16 +3664,16 @@ def read_file_tool(
         except Exception:
             max_chars = 50000
         # Line numbers in the marker are file line numbers, so a ranged read passes its offset along.
-        output = _truncate_read_file_output(content, max_chars, line_offset=effective_start - 1, joined_lines=use_line_range, ends_at_eof=end_line is None)
+        output = _truncate_read_file_output(content, max_chars, line_offset=effective_start - 1, joined_lines=use_line_range, ends_at_eof=end_line is None, start_column=column)
         call_id = getattr(runtime, "tool_call_id", None)
         # Leave in-band provider failures and range markers recognizable to consumers.
         if (
             use_line_range
+            and column == 1
             and isinstance(call_id, str)
             and call_id
             and requested_path.startswith((f"{VIRTUAL_PATH_PREFIX}/uploads/", f"{VIRTUAL_PATH_PREFIX}/workspace/"))
             and output == content
-            and not content.startswith("Error:")
             and content.strip() not in READ_FILE_NO_CONTENT_RESULTS
         ):
             # A provider's ranged result joins source lines, including a trailing empty line.
@@ -3549,12 +3697,7 @@ def read_file_tool(
     except IsADirectoryError as e:
         return _read_file_failure(runtime, f"Error: Path is a directory, not a file: {requested_path}", e)
     except UnicodeDecodeError as e:
-        text = (
-            f"Error: cannot read '{requested_path}' as text — it appears to be a binary file "
-            "(e.g. .xlsx, .pdf, or an image). read_file only supports UTF-8 text. Use bash with a "
-            "suitable library instead (pandas/openpyxl for spreadsheets), or view_image for images."
-        )
-        return _read_file_failure(runtime, text, e)
+        return _read_file_failure(runtime, _binary_file_error(requested_path), e)
     except Exception as e:
         return _read_file_failure(runtime, f"Error: Unexpected error reading file: {_sanitize_error(e, runtime)}", e)
 
@@ -3565,8 +3708,9 @@ async def _read_file_tool_async(
     description: str = "",
     start_line: int | None = None,
     end_line: int | None = None,
+    start_column: int | None = None,
 ) -> str | ToolMessage:
-    return await _run_sync_tool_after_async_sandbox_init(read_file_tool.func, runtime, path, description, start_line, end_line, _error_result=partial(_read_file_failure, runtime))
+    return await _run_sync_tool_after_async_sandbox_init(read_file_tool.func, runtime, path, description, start_line, end_line, start_column, _error_result=partial(_read_file_failure, runtime))
 
 
 read_file_tool.coroutine = _read_file_tool_async
@@ -3959,7 +4103,8 @@ def str_replace_tool(
         _reject_readonly_virtual_write_path(path)
         sandbox = ensure_sandbox_initialized(runtime)
         ensure_thread_directories_exist(runtime)
-        if is_local_sandbox(runtime):
+        is_local = is_local_sandbox(runtime)
+        if is_local:
             thread_data = get_thread_data(runtime)
             validate_local_tool_path(path, thread_data)
             if not _is_custom_mount_path(path):
@@ -3967,6 +4112,13 @@ def str_replace_tool(
             # Custom mount paths are resolved by LocalSandbox._resolve_path()
         with get_file_operation_lock(sandbox, path):
             content = sandbox.read_file(path)
+            if read_result_reports_failure(runtime, content, sandbox=sandbox):
+                # read_file reported a failed read as text. Writing it back
+                # would replace text inside the message and either create the
+                # file or overwrite the file it describes. A provider that
+                # does not mark its failures is judged by the older prefix
+                # check, so an unmarked error string cannot be written back.
+                return content
             if not old_str:
                 # A no-op edit. str.replace("", new_str) would insert new_str at
                 # every character boundary, so this cannot fall through.
@@ -3987,6 +4139,10 @@ def str_replace_tool(
         return f"Error: File not found: {requested_path}"
     except PermissionError:
         return f"Error: Permission denied accessing file: {requested_path}"
+    except UnicodeDecodeError:
+        # The read-before-write gate could not obtain text; writing anything
+        # would overwrite the original bytes with mojibake.
+        return _binary_file_error(requested_path)
     except Exception as e:
         return f"Error: Unexpected error replacing string: {_sanitize_error(e, runtime)}"
 

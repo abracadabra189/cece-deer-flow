@@ -845,6 +845,41 @@ async def worker_gateway(runtime, tmp_path):
         await engine.dispose()
 
 
+@pytest.mark.asyncio
+async def test_managed_worker_task_list_requires_owner_read_access(worker_gateway, host):
+    client, _, state, _, owner = worker_gateway
+    repo = state.coordination_workers.repo
+    settings = {"recursion_limit": 400, "thinking_enabled": False}
+    task = await repo.create(owner, request_id="list", objective="Review", project_id="project", run_settings=settings)
+    legacy = await repo.create(owner, request_id="elsewhere", objective="Unassigned")
+    await repo.create("another-user", request_id="list", objective="Private work", project_id="project")
+
+    _, request, _ = host
+    request.state.auth = AuthContext(request.state.user, ["runs:read"])
+    url = "/api/coordination/tasks"
+    response = await client.get(url, params={"status": "queued", "project_id": "project", "limit": 1})
+    assert response.status_code == 200
+    (summary,) = response.json()
+    assert summary == {
+        "id": task["id"],
+        "objective": "Review",
+        "project_id": "project",
+        "status": "queued",
+        "run_settings": settings,
+        "created_at": summary["created_at"],
+        "updated_at": summary["updated_at"],
+    }
+    assert summary["run_settings"]["thinking_enabled"] is False
+    all_tasks = (await client.get(url)).raise_for_status().json()
+    assert {row["id"]: row["run_settings"] for row in all_tasks} == {task["id"]: settings, legacy["id"]: None}
+    assert (await client.get(url, params={"status": "pending"})).status_code == 422
+    assert (await client.get(url, params={"limit": 101})).status_code == 422
+    assert (await client.get(url, params={"offset": -1})).status_code == 422
+
+    request.state.auth = AuthContext(request.state.user, ["runs:create"])
+    assert (await client.get(url)).status_code == 403
+
+
 async def _wait_for_worker(client, task_id, section, field, value):
     import asyncio
 
@@ -2183,3 +2218,210 @@ async def test_feishu_private_task_receipt_and_proactive_delivery(worker_gateway
     finally:
         state.release_worker.set()
         await channels.manager.stop()
+
+
+@pytest.mark.asyncio
+async def test_managed_worker_completes_after_live_grant_rotation(worker_gateway):
+    import asyncio
+
+    client, _, state, entered, _ = worker_gateway
+    url = "/api/coordination/tasks"
+    first = (await client.post(url, json={"request_id": "live-rotate", "objective": "wait"})).raise_for_status().json()
+    task_id = first["task"]["id"]
+    await asyncio.wait_for(entered.wait(), 10)
+    try:
+        rotated = (await client.put(f"{url}/{task_id}/authorization")).raise_for_status().json()
+        assert rotated["authorization_required"] is False
+        (await client.post(f"{url}/{task_id}/inputs", json={"request_id": "after-rotate", "content": "continue"})).raise_for_status()
+    finally:
+        state.release_worker.set()
+    finished = await _wait_for_worker(client, task_id, "task", "status", "succeeded")
+    assert finished["execution"]["turn"] == 2
+    assert finished["authorization_required"] is False
+
+
+@pytest.mark.asyncio
+async def test_managed_worker_revoked_before_artifact_capture_waits_for_reauthorization(worker_gateway, monkeypatch):
+    import asyncio
+
+    client, runs, state, entered, owner = worker_gateway
+    url = "/api/coordination/tasks"
+    first = (await client.post(url, json={"request_id": "revoke-artifacts", "objective": "wait"})).raise_for_status().json()
+    task_id = first["task"]["id"]
+    driver = state.coordination_workers._drivers[(owner, task_id)]
+    await asyncio.wait_for(entered.wait(), 10)
+
+    original_artifacts = type(runs).coordination_artifacts
+    revoked_once = False
+
+    async def revoke_before_artifacts(self, *, thread_id, run_id):
+        nonlocal revoked_once
+        if not revoked_once:
+            revoked_once = True
+            await state.coordination_workers.repo.set_grant(owner, task_id, None)
+        return await original_artifacts(self, thread_id=thread_id, run_id=run_id)
+
+    monkeypatch.setattr(type(runs), "coordination_artifacts", revoke_before_artifacts)
+    state.release_worker.set()
+
+    with pytest.raises(AgentRunError) as exc:
+        await asyncio.wait_for(driver, 10)
+    assert exc.value.status_code == 403
+
+    paused = (await client.get(f"{url}/{task_id}")).raise_for_status().json()
+    assert paused["task"]["status"] == "running"
+    assert paused["execution"]["status"] == "running"
+    assert paused["authorization_required"] is True
+
+    state.coordination_workers.start_recovery()
+    await asyncio.sleep(0.05)
+    assert (await client.put(f"{url}/{task_id}/authorization")).raise_for_status().json()["authorization_required"] is False
+    finished = await asyncio.wait_for(_wait_for_worker(client, task_id, "task", "status", "succeeded"), 3.0)
+    assert finished["authorization_required"] is False
+
+
+@pytest.mark.asyncio
+async def test_managed_worker_background_cancellation_survives_grant_rotation(worker_gateway, monkeypatch):
+    import asyncio
+
+    client, runs, state, entered, owner = worker_gateway
+    url = "/api/coordination/tasks"
+    first = (await client.post(url, json={"request_id": "cancel-rotate", "objective": "wait"})).raise_for_status().json()
+    task_id = first["task"]["id"]
+    await asyncio.wait_for(entered.wait(), 10)
+
+    await state.coordination_workers.repo.request_cancel(owner, task_id, expected_revision=first["task"]["revision"])
+    await state.coordination_workers.close()
+
+    started, release = asyncio.Event(), asyncio.Event()
+    original_cancel = type(runs).cancel
+
+    async def paused_cancel(self, *, thread_id, run_id):
+        if not started.is_set():
+            started.set()
+            await release.wait()
+        return await original_cancel(self, thread_id=thread_id, run_id=run_id)
+
+    monkeypatch.setattr(type(runs), "cancel", paused_cancel)
+    await state.coordination_workers.recover_once()
+    await asyncio.wait_for(started.wait(), 10)
+    try:
+        assert (await client.put(f"{url}/{task_id}/authorization")).raise_for_status().json()["authorization_required"] is False
+    finally:
+        release.set()
+
+    finished = await _wait_for_worker(client, task_id, "task", "status", "cancelled")
+    assert finished["execution"]["status"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_managed_worker_prefers_authority_installed_during_refresh_lookup(worker_gateway, monkeypatch):
+    import asyncio
+
+    client, runs, state, entered, _ = worker_gateway
+    service = state.coordination_workers
+    refresh_started, release_refresh = asyncio.Event(), asyncio.Event()
+    original_refresh = service._refresh_rotated_authority
+    original_wait = type(runs).wait_coordination_worker
+    fail_once = True
+
+    async def fail_wait_once(self, *, thread_id, run_id, timeout=60):
+        nonlocal fail_once
+        if fail_once:
+            fail_once = False
+            raise AgentRunError(403, "Task authorization was revoked")
+        return await original_wait(self, thread_id=thread_id, run_id=run_id, timeout=timeout)
+
+    async def stale_none_refresh(owner, task_id, current_grant_id, *, cancelling=False):
+        if not refresh_started.is_set():
+            refresh_started.set()
+            await release_refresh.wait()
+            return None
+        return await original_refresh(owner, task_id, current_grant_id, cancelling=cancelling)
+
+    monkeypatch.setattr(type(runs), "wait_coordination_worker", fail_wait_once)
+    monkeypatch.setattr(service, "_refresh_rotated_authority", stale_none_refresh)
+
+    url = "/api/coordination/tasks"
+    first = (await client.post(url, json={"request_id": "refresh-race", "objective": "wait"})).raise_for_status().json()
+    task_id = first["task"]["id"]
+    await asyncio.wait_for(entered.wait(), 10)
+    await asyncio.wait_for(refresh_started.wait(), 10)
+    try:
+        assert (await client.put(f"{url}/{task_id}/authorization")).raise_for_status().json()["authorization_required"] is False
+    finally:
+        release_refresh.set()
+        state.release_worker.set()
+
+    finished = await _wait_for_worker(client, task_id, "task", "status", "succeeded")
+    assert finished["authorization_required"] is False
+
+
+@pytest.mark.asyncio
+async def test_managed_worker_retries_admission_409_after_grant_rotation(worker_gateway, monkeypatch):
+    import asyncio
+
+    from app.gateway import services as gateway_services
+
+    client, _, state, entered, _ = worker_gateway
+    url = "/api/coordination/tasks"
+    first = (await client.post(url, json={"request_id": "admit-409-rotate", "objective": "wait"})).raise_for_status().json()
+    task_id = first["task"]["id"]
+    await asyncio.wait_for(entered.wait(), 10)
+
+    original_start_run = gateway_services.start_run
+    rotated_before_sql_admit = False
+
+    async def rotate_before_second_start_run(body, thread_id, request, **kwargs):
+        nonlocal rotated_before_sql_admit
+        if not rotated_before_sql_admit:
+            rotated_before_sql_admit = True
+            assert (await client.put(f"{url}/{task_id}/authorization")).raise_for_status().json()["authorization_required"] is False
+        return await original_start_run(body, thread_id, request, **kwargs)
+
+    monkeypatch.setattr(gateway_services, "start_run", rotate_before_second_start_run)
+    (await client.post(f"{url}/{task_id}/inputs", json={"request_id": "turn-2", "content": "continue"})).raise_for_status()
+    state.release_worker.set()
+
+    finished = await _wait_for_worker(client, task_id, "task", "status", "succeeded")
+    assert rotated_before_sql_admit is True
+    assert finished["execution"]["turn"] == 2
+    assert finished["authorization_required"] is False
+
+
+@pytest.mark.asyncio
+async def test_coordinator_restarts_planning_after_grant_rotation_during_model_call(worker_gateway, monkeypatch):
+    import asyncio
+
+    from langchain_core.messages import AIMessage
+
+    client, _, state, _, _ = worker_gateway
+    planning_started, release_planning = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def plan_with_rotation(_messages):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            planning_started.set()
+            await release_planning.wait()
+        return AIMessage(content="", tool_calls=[{"name": "submit_task_decision", "id": f"decision-{calls}", "args": {"tasks": [{"key": "draft", "objective": "Write a draft"}]}}])
+
+    model = Mock()
+    model.bind_tools.return_value.ainvoke = AsyncMock(side_effect=plan_with_rotation)
+    monkeypatch.setattr("app.gateway.coordinator_agent.create_chat_model", lambda **_: model)
+    monkeypatch.setattr("app.gateway.coordination_workers.RECOVERY_INTERVAL", 0.1)
+    state.coordination_workers.start_recovery()
+
+    url = "/api/coordination/tasks"
+    root = (await client.post(url, json={"request_id": "planner-rotate", "coordinator": True, "objective": "Write a draft"})).raise_for_status().json()
+    task_id = root["task"]["id"]
+    await asyncio.wait_for(planning_started.wait(), 10)
+    try:
+        assert (await client.put(f"{url}/{task_id}/authorization")).raise_for_status().json()["authorization_required"] is False
+    finally:
+        release_planning.set()
+
+    finished = await _wait_for_worker(client, task_id, "task", "status", "succeeded")
+    assert calls == 2
+    assert [(child["objective"], child["status"]) for child in finished["children"]] == [("Write a draft", "succeeded")]
