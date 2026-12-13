@@ -192,7 +192,7 @@ def test_package_includes_regular_files_and_skips_symbolic_links(tmp_path):
     (skill / "SKILL.md").write_text(
         f"---\nname: {name}\ndescription: Example skill.\n---\n", encoding="utf-8"
     )
-    (assets / "example.txt").write_text("Example asset.\n", encoding="utf-8")
+    (assets / "example.txt").write_bytes(b"Example asset.\n")
     (assets / "cached.pyc").touch()
     (skill / "evals").mkdir()
     (skill / "evals" / "fixture.json").touch()
