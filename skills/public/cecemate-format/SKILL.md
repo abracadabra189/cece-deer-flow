@@ -50,6 +50,10 @@ PDF 全部由 `scripts/render.py` 从同一份 JSON 确定性渲染。不要手�
    ```
 
    输出文件名固定为 `<meta.title 或 meta.filename>.<ext>`，渲染器不会改写内容。
+   DOCX 和 PDF 默认从 Figma 通用版的八对封面封底中选一对。同一 `meta.report_id`
+   固定选中同一套，便于补导出和重试。没有报告编号时以结构化稿件为准。
+   可通过 `--cover-pair pair-01` 至 `--cover-pair pair-08` 指定款式，
+   或使用 `--cover-pair classic` 输出旧版封面。
 
 4. 交付前跑一次整体校验（`--formats` 要与渲染时一致）：
 
@@ -76,8 +80,8 @@ PDF 全部由 `scripts/render.py` 从同一份 JSON 确定性渲染。不要手�
 | --- | --- | --- |
 | `md` | `scripts/render_md.py` | 确定性 Markdown；标题、表格、图形链接、分页标记 |
 | `html` | `scripts/content_blocks.py` | 单文件网页；内联 CSS / Logo / SVG，响应式 |
-| `docx` | `scripts/render_docx.py` | Word 文档；封面、页眉、页码域、自动目录 |
-| `pdf` | `scripts/render_pdf.py` | WeasyPrint 打印版；同时产出 `<名称>.print.html` |
+| `docx` | `scripts/render_docx.py` | Word 文档；可编辑封面标题和日期、页眉、页码域、自动目录、独立封底 |
+| `pdf` | `scripts/render_pdf.py` | WeasyPrint 打印版；标题和日期可选中，带独立封底，同时产出 `<名称>.print.html` |
 
 `render.py` 会按请求顺序逐个调用渲染器，并自动运行对应 checker（`--skip-check` 可跳过）。
 Markdown 没有独立 checker。
@@ -96,10 +100,10 @@ Markdown 没有独立 checker。
 各 checker 的品牌与交付完整性要求：
 
 - 行业洞察 Logo：Web 页头/页脚各一次，支持内联 base64（单文件交付例外），
-  alt 非空、hash 一致、未隐藏/拉伸；DOCX 封面 1.10cm、页眉 0.55cm，字节与
-  `assets/logo.png` 一致、比例 5.27:1；PDF 封面/页眉同理；
-- 免责声明：Web 在 `<main>` 最后一节；DOCX 在正文最后一个非空段落；PDF 在
-  最后一页；全文仅一次，页脚不得重复，不得隐藏；
+  alt 非空、hash 一致、未隐藏/拉伸；DOCX / PDF 通用封面使用设计稿内嵌标志，
+  正文页眉继续使用 0.55cm Logo，DOCX 校验原始 Logo 字节。旧版封面校验 1.10cm Logo；
+- 免责声明：Web 在 `<main>` 最后一节；DOCX 在正文最后一个非空段落；PDF 在最后
+  一页正文（通用版的封底之前）；全文仅一次，页脚不得重复，不得隐藏；
 - DOCX 不得外链图片/对象；HTML 的视觉与工程约束见网页规范，人工复核；
 - DOCX 是有效 zip，PDF 非空且可打开；
 - DOCX 连续分页符之间没有内容（空白页的常见来源）。
@@ -109,7 +113,9 @@ Markdown 没有独立 checker。
 
 ## 文本要求（模型遵守，不由脚本强制）
 
-- 封面按团队要求不绘制 0.5pt 分隔线，只保留大 Logo；正文页眉文档名右侧；
+- 通用版封面的标题和日期优先显示 `meta.title` 和 `meta.period`，没有周期时日期使用
+  `meta.date`。封面固定署名「中国经济信息社上海总部」保留在底图中，封底保留
+  Figma 原稿的年份图形和二维码，封底无页码。正文页眉文档名右侧；
 - DOCX 封面独立成节，A4，上下 2.40cm、左右 1.91cm，页脚只有 PAGE 域；
 - 正文 10.5pt / 17.3pt 固定行距 / 首行缩进 2 字符；
 - 表格 `tblLayout=fixed`、`tblGrid` 列宽、表头跨页重复、行不跨页，数值右对齐；
@@ -139,6 +145,9 @@ Markdown 没有独立 checker。
   不要直接手改模板。
 - 模板与 `assets/logo.png` 在技能目录中是只读的；渲染输出必须写到
   `/mnt/user-data/outputs/`。
+- 通用封面封底素材位于 `assets/covers/`，来自
+  [Figma 通用版本](https://www.figma.com/design/PmX9Uvz9l6lwoFsAkyVSbs/cecemate?node-id=48-11708)。
+  配置记录原画框 ID 和标题日期位置。底图等比放置，版面比例保留原 826 × 1173 画布。
 
 ## 输出命名
 

@@ -912,5 +912,97 @@ def test_positive_cashflow_period_comparison_fin_inst_and_excel_header(tmp_path:
     assert "利润表（单季）" not in multi_a_col
 
 
+def test_hydc_quarterly_collection_single_quarter_derivation_and_fraud_spike(tmp_path: Path) -> None:
+    """Verify 3Y(12Q) + current-year YTD quarterly HYDC collection and all downstream consumers."""
+    # 1) Quarter planner: mid-year Q3 -> 15 quarters (26Q3..26Q1 + 25Q4..23Q1); annual Q4 -> 12 quarters
+    q_mid = marketing_collection._plan_hydc_quarters(2026, 9)
+    assert len(q_mid) == 15
+    assert q_mid[:3] == ["26Q3", "26Q2", "26Q1"]
+    assert q_mid[-4:] == ["23Q4", "23Q3", "23Q2", "23Q1"]
+    q_ann = marketing_collection._plan_hydc_quarters(2025, 12)
+    assert len(q_ann) == 12
+    assert q_ann[0] == "25Q4" and q_ann[-1] == "23Q1"
+
+    # 2) Full 15-quarter HYDC mock
+    work_dir = tmp_path / "work_quarterly"
+    work_dir.mkdir()
+    q_dates = {"1": "03月31日", "2": "06月30日", "3": "09月30日", "4": "12月31日"}
+    # Cumulative revenue ratios across Q1/Q2/Q3/Q4: 22%, 48%, 74%, 100% (balanced -> Q4=26% < 45%)
+    cum_share = {"1": 0.22, "2": 0.48, "3": 0.74, "4": 1.00}
+    yr_rev = {2023: 100.0, 2024: 120.0, 2025: 150.0, 2026: 160.0}
+
+    def _quarterly_hydc(cmd: str) -> Any:
+        if "queryCompanyID" in cmd:
+            return {
+                "result": {
+                    "list": [
+                        {
+                            "company_code": "235979",
+                            "credit_code": "91310000MA1FL00001",
+                            "company_name": "示例科技股份有限公司",
+                        }
+                    ]
+                }
+            }
+        import re as _re
+
+        m = _re.search(r"--quarter (\d{2})Q([1-4])", cmd)
+        yr = 2000 + int(m.group(1)) if m else 2026
+        q = m.group(2) if m else "3"
+        cutoff = f"{yr}年{q_dates[q]}"
+        r_val = round(yr_rev[yr] * cum_share[q], 2)
+        c_val = round(r_val * 0.68, 2)
+        np_val = round(r_val * 0.14, 2)
+        ocf_val = round(r_val * 0.16, 2)
+        if "queryBalanceSheet" in cmd:
+            return _sample_hydc_bs(cutoff, 20.0, 8.0, 100.0 + (yr - 2023) * 15.0, 50.0, 50.0 + (yr - 2023) * 15.0)
+        if "queryIncomeStatement" in cmd:
+            return _sample_hydc_is(cutoff, r_val, c_val, np_val)
+        if "queryCashFlowStatement" in cmd:
+            return _sample_hydc_cf(cutoff, round(r_val * 1.05, 2), ocf_val, 3.0)
+        return ""
+
+    marketing_collection.run_collection(
+        work_dir=work_dir,
+        params={"company_name": "示例科技股份有限公司", "credit_code": "91310000MA1FL00001"},
+        check_cancel=lambda: None,
+        dispatcher=FakeDispatcher(_sample_mcp_responses()),
+        hydc_client=FakeHydcClient(_quarterly_hydc),
+    )
+    base_fields = json.loads((work_dir / "base_fields.json").read_text(encoding="utf-8"))
+    ed_in = json.loads((work_dir / "editorial_input.json").read_text(encoding="utf-8"))
+
+    # A) Indicators tab: both report & single-quarter (Q1..Q4) populated with exact derived math
+    catalog_by_id = {m["id"]: m for m in base_fields["metric_catalog"]}
+    rev_ps = catalog_by_id["revenue"]["period_series"]
+    assert "quarter:2025Q1" in rev_ps and "quarter:2025Q2" in rev_ps
+    assert "quarter:2025Q3" in rev_ps and "quarter:2025Q4" in rev_ps
+    assert "quarter:2026Q1" in rev_ps and "quarter:2026Q2" in rev_ps and "quarter:2026Q3" in rev_ps
+    assert abs(rev_ps["quarter:2025Q1"]["value"] - 33.0) < 0.05  # 150 * 0.22
+    assert abs(rev_ps["quarter:2025Q2"]["value"] - 39.0) < 0.05  # 150 * (0.48 - 0.22)
+    assert abs(rev_ps["quarter:2025Q3"]["value"] - 39.0) < 0.05  # 150 * (0.74 - 0.48)
+    assert abs(rev_ps["quarter:2025Q4"]["value"] - 39.0) < 0.05  # 150 * (1.00 - 0.74)
+    # Stock metrics also have quarter-end entries for clustered quarter mode
+    assert "quarter:2025Q3" in catalog_by_id["debt_to_asset_ratio"]["period_series"]
+    assert "quarter:2026Q3" in catalog_by_id["total_assets"]["period_series"]
+
+    # B) Fraud scan R5 (fraud-rev-quarter-spike) is now evaluated instead of unknown
+    scans_by_id = {s["id"]: s for g in base_fields["fraudScans"].values() for s in g["scans"]}
+    assert scans_by_id["fraud-rev-quarter-spike"]["status"] == "clear"
+    assert "2025年" in scans_by_id["fraud-rev-quarter-spike"]["evidence"]
+    assert "Q4" in scans_by_id["fraud-rev-quarter-spike"]["evidence"]
+
+    # C) Sankey & statementTables retain all 15 quarterly periods, while summary & editorial_input stay compact
+    assert len(base_fields["statementTables"]["is"]["periods"]) >= 15
+    assert len(base_fields["flow_period_order"]) >= 15
+    ed_periods = [r["period"] for r in ed_in["financial_series"]]
+    assert len(ed_periods) <= 6
+    assert "2023" in ed_periods and "2025" in ed_periods and "2026Q1-Q3" in ed_periods and "2025Q1-Q3" in ed_periods
+    profit_dim = next(d for d in base_fields["financialAnalysis"] if d["id"] == "profitability")
+    rev_row = next(r for r in profit_dim["rows"] if r["name"] == "营业收入")
+    assert len(rev_row["values"]) <= 6
+
+
+
 
 

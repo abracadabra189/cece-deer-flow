@@ -187,9 +187,22 @@
     break-inside: avoid;
   }
   .page-break { break-before: page; }
+  @page artwork {
+    size: A4;
+    margin: 0;
+    @top-left { content: none; }
+    @top-right { content: none; }
+    @bottom-right { content: none; }
+  }
+  @page artwork:first { counter-reset: page 0; }
+  .artwork { position: relative; page: artwork; height: 296.9mm; }
+  .artwork-back { break-before: page; }
+  .artwork img, .artwork-text { position: absolute; }
+  .artwork-text { margin: 0; line-height: 1.15; text-indent: 0; white-space: nowrap; }
 </style>
 </head>
 <body>
+<!-- cover:start -->
 <section class="cover">
   <img class="cover-logo" src="{{LOGO_SRC}}" alt="行业洞察logo">
   <div class="cover-title">{{TITLE}}</div>
@@ -197,10 +210,12 @@
   <div class="cover-meta">{{META}}</div>
   <div class="cover-date"><span>{{DATE}}</span><span>{{VERSION}}</span></div>
 </section>
+<!-- cover:end -->
 <div class="runhead"><img src="{{LOGO_SRC}}" alt="行业洞察logo"></div>
 <section class="body-start">
 {{CONTENT}}
 <div class="disclaimer">{{DISCLAIMER}}</div>
 </section>
+{{BACK_COVER}}
 </body>
 </html>

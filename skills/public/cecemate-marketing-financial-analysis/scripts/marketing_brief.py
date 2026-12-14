@@ -544,6 +544,87 @@ def _find_comparable_period_pair(series: dict[str, float]) -> tuple[str, float, 
     return None
 
 
+def _derive_single_quarter_series(series: dict[str, float]) -> dict[str, tuple[float, str]]:
+    """Derive single-quarter flow values (YYYYQ1..YYYYQ4) from cumulative HYDC/upload series.
+
+    Returns { 'YYYYQ1': (val, 'original'), 'YYYYQ2': (val, 'derived'), ... }.
+    """
+    out: dict[str, tuple[float, str]] = {}
+    by_year: dict[str, dict[str, float]] = {}
+    for p, val in series.items():
+        if re.fullmatch(r"\d{4}", p):
+            by_year.setdefault(p, {})["FY"] = val
+        elif m_cum := re.fullmatch(r"(\d{4})Q1-Q([2-4])", p):
+            yr, q = m_cum.group(1), m_cum.group(2)
+            by_year.setdefault(yr, {})[f"C{q}"] = val
+            if q == "4":
+                by_year[yr]["FY"] = val
+        elif m_q := re.fullmatch(r"(\d{4})Q([1-4])", p):
+            yr, q = m_q.group(1), m_q.group(2)
+            by_year.setdefault(yr, {})[f"Q{q}"] = val
+            if q == "1":
+                by_year[yr]["C1"] = val
+
+    for yr in sorted(by_year):
+        bucket = by_year[yr]
+        if "Q1" in bucket:
+            out[f"{yr}Q1"] = (round(bucket["Q1"], 4), "original")
+        if "Q2" in bucket:
+            out[f"{yr}Q2"] = (round(bucket["Q2"], 4), "original")
+        elif "C2" in bucket and "C1" in bucket:
+            out[f"{yr}Q2"] = (round(bucket["C2"] - bucket["C1"], 4), "derived")
+        if "Q3" in bucket:
+            out[f"{yr}Q3"] = (round(bucket["Q3"], 4), "original")
+        elif "C3" in bucket and "C2" in bucket:
+            out[f"{yr}Q3"] = (round(bucket["C3"] - bucket["C2"], 4), "derived")
+        if "Q4" in bucket:
+            out[f"{yr}Q4"] = (round(bucket["Q4"], 4), "original")
+        elif "FY" in bucket and "C3" in bucket:
+            out[f"{yr}Q4"] = (round(bucket["FY"] - bucket["C3"], 4), "derived")
+    return dict(sorted(out.items(), key=lambda kv: _period_sort_key(kv[0])))
+
+
+def _compact_summary_periods(series: dict[str, float]) -> dict[str, float]:
+    """Keep <=6 key periods (annuals + latest interim + prior-year YoY interim) for summary tables."""
+    if len(series) <= 6:
+        return series
+    ordered = sorted(series.items(), key=lambda kv: _period_sort_key(kv[0]))
+    keys_set = {p for p, _ in ordered}
+    keep: set[str] = set()
+    annuals = [p for p, _ in ordered if re.fullmatch(r"\d{4}(?:-12-31)?", p)]
+    for p in annuals[-4:]:
+        keep.add(p)
+    latest_p = ordered[-1][0]
+    keep.add(latest_p)
+    # Include same-period prior-year YoY comparable for interim latest period
+    if m_cum := re.fullmatch(r"(\d{4})(Q1(?:-Q[2-4])?|Q[2-4])", latest_p):
+        prev_yoy = f"{int(m_cum.group(1)) - 1}{m_cum.group(2)}"
+        if prev_yoy in keys_set:
+            keep.add(prev_yoy)
+    elif m_iso := re.fullmatch(r"(\d{4})-(\d{2}-\d{2})", latest_p):
+        if m_iso.group(2) != "12-31":
+            prev_yoy = f"{int(m_iso.group(1)) - 1}-{m_iso.group(2)}"
+            if prev_yoy in keys_set:
+                keep.add(prev_yoy)
+    return {p: v for p, v in ordered if p in keep}
+
+
+def _select_editorial_financial_series(chart_series: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Select up to 6 key rows (latest 4 annuals + latest interim + YoY interim) for editorial_input."""
+    if len(chart_series) <= 6:
+        return list(chart_series)
+    by_p = {str(r["period"]): r for r in chart_series}
+    annuals = [str(r["period"]) for r in chart_series if re.fullmatch(r"\d{4}", str(r["period"]))]
+    keep: set[str] = set(annuals[-4:])
+    latest_p = str(chart_series[-1]["period"])
+    keep.add(latest_p)
+    if m_cum := re.fullmatch(r"(\d{4})(Q1(?:-Q[2-4])?|Q[2-4])", latest_p):
+        prev_yoy = f"{int(m_cum.group(1)) - 1}{m_cum.group(2)}"
+        if prev_yoy in by_p:
+            keep.add(prev_yoy)
+    return [r for r in chart_series if str(r["period"]) in keep]
+
+
 def _build_chart_series(
     normalized: dict[str, Any],
     metrics: dict[str, Any],
@@ -553,6 +634,7 @@ def _build_chart_series(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Build ANALYSIS_JSON chart_series & metric_catalog for interactive charts."""
     rev = _collect_field_series_yi(normalized, "revenue")
+    cost = _collect_field_series_yi(normalized, "operating_cost")
     np_ = _collect_field_series_yi(normalized, "net_profit")
     ocf = _collect_field_series_yi(normalized, "operating_cash_flow")
     ta = _collect_field_series_yi(normalized, "total_assets")
@@ -631,11 +713,36 @@ def _build_chart_series(
         ("total_assets", "总资产", "亿元", "亿元", "偿债", "original", "期末资产总规模变化趋势。"),
     ]
 
+    # Derive single-quarter flow metrics (Q1/Q2/Q3/Q4) from cumulative quarterly statements
+    q_rev = _derive_single_quarter_series(rev)
+    q_cost = _derive_single_quarter_series(cost)
+    q_np = _derive_single_quarter_series(np_)
+    q_ocf = _derive_single_quarter_series(ocf)
+    q_gm: dict[str, tuple[float, str]] = {}
+    q_nm: dict[str, tuple[float, str]] = {}
+    for qp, (rv, _) in q_rev.items():
+        if rv > 0:
+            if qp in q_cost:
+                q_gm[qp] = (round((rv - q_cost[qp][0]) / rv, 6), "derived")
+            if qp in q_np:
+                q_nm[qp] = (round(q_np[qp][0] / rv, 6), "derived")
+    flow_quarter_maps: dict[str, dict[str, tuple[float, str]]] = {
+        "revenue": q_rev,
+        "net_profit": q_np,
+        "operating_cash_flow": q_ocf,
+        "gross_margin": q_gm,
+        "net_margin": q_nm,
+    }
+    has_quarterly_data = bool(q_rev or q_np or q_ocf) or any(
+        not re.fullmatch(r"\d{4}", str(r["period"])) for r in chart_series
+    )
+
     metric_catalog: list[dict[str, Any]] = []
     for key, name, unit, display_unit, group, origin, scope_text in metric_specs:
         period_series: dict[str, dict[str, Any]] = {}
         values_list: list[dict[str, Any]] = []
         valid_points: list[tuple[str, float]] = []
+        is_flow_metric = key in flow_quarter_maps
         for row in chart_series:
             p = str(row["period"])
             val = row.get(key)
@@ -657,6 +764,34 @@ def _build_chart_series(
             values_list.append(pt)
             if isinstance(val, (int, float)):
                 valid_points.append((p, float(val)))
+            if has_quarterly_data and not is_flow_metric and val is not None:
+                qp = f"{yr}Q{q_num}"
+                period_series[f"quarter:{qp}"] = {
+                    "period": qp,
+                    "year": yr,
+                    "quarter": q_num,
+                    "mode": "quarter",
+                    "report_kind": f"第{q_num}季度",
+                    "basis": "季末时点",
+                    "value": val,
+                    "value_origin": origin,
+                }
+        if has_quarterly_data and is_flow_metric:
+            for qp, (qval, qorig) in flow_quarter_maps[key].items():
+                m_qp = re.fullmatch(r"(\d{4})Q([1-4])", qp)
+                if not m_qp:
+                    continue
+                yr, q_num = m_qp.group(1), int(m_qp.group(2))
+                period_series[f"quarter:{qp}"] = {
+                    "period": qp,
+                    "year": yr,
+                    "quarter": q_num,
+                    "mode": "quarter",
+                    "report_kind": f"第{q_num}季度",
+                    "basis": "单季度" if qorig == "original" else "单季度（累计拆分）",
+                    "value": qval,
+                    "value_origin": qorig,
+                }
         if valid_points:
             lp, lv = valid_points[-1]
             fmt_lv = f"{lv * 100:.2f}%" if unit == "ratio" else f"{lv:,.2f} {display_unit}"
@@ -1084,6 +1219,17 @@ def _build_financial_analysis(
             else ("行业洞察公开完整三表口径" if has_full_public_statements else "行业洞察公开年度指标口径")
         )
     )
+    def _compact_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            if isinstance(row.get("values"), dict) and len(row["values"]) > 6:
+                copied = dict(row)
+                copied["values"] = _compact_summary_periods(row["values"])
+                out.append(copied)
+            else:
+                out.append(row)
+        return out
+
     return [
         {
             "id": "solvency",
@@ -1091,8 +1237,8 @@ def _build_financial_analysis(
             "scope": f"按{mode_note}评估短期流动性安全垫与长期财务杠杆结构。",
             "judgment": solvency_judge,
             "sections": [
-                {"id": "short_term", "title": "短期偿债能力", "judgment": short_judge, "rows": short_rows},
-                {"id": "long_term", "title": "长期偿债能力", "judgment": long_judge, "rows": long_rows},
+                {"id": "short_term", "title": "短期偿债能力", "judgment": short_judge, "rows": _compact_rows(short_rows)},
+                {"id": "long_term", "title": "长期偿债能力", "judgment": long_judge, "rows": _compact_rows(long_rows)},
             ],
             "verify": "核实受限货币资金、短期/长期有息借款到期日分布、银行授信实际提用及表外对外担保。",
             "source": source_desc,
@@ -1102,7 +1248,7 @@ def _build_financial_analysis(
             "title": "盈利能力",
             "scope": f"按{mode_note}评估营收增长、利润规模与盈利可持续性。",
             "judgment": profit_judge,
-            "rows": profit_rows,
+            "rows": _compact_rows(profit_rows),
             "verify": "核实分业务毛利率、扣非净利润、政府补助与非经常性损益占比，以及纳税申报表口径一致性。",
             "source": source_desc,
         },
@@ -1111,7 +1257,7 @@ def _build_financial_analysis(
             "title": "营运能力",
             "scope": f"按{mode_note}评估资产周转效率、上下游账期与营运资金占用。",
             "judgment": ops_judge,
-            "rows": ops_rows,
+            "rows": _compact_rows(ops_rows),
             "verify": "核实应收账款前五大欠款方与账龄、存货库龄与在手订单覆盖率、主要供应商应付账期。",
             "source": source_desc,
         },
@@ -1120,7 +1266,7 @@ def _build_financial_analysis(
             "title": "现金流状况",
             "scope": f"按{mode_note}评估利润现金转化、资本开支与第一还款来源。",
             "judgment": cf_judge,
-            "rows": cf_rows,
+            "rows": _compact_rows(cf_rows),
             "verify": "核实近三年及最新一期完整现金流量表、近12个月主要银行对公账户流水及票据贴现情况。",
             "source": source_desc,
         },
@@ -1701,16 +1847,49 @@ def _build_fraud_scans(
         )
     )
     # R5: 季度分布与期末突击确认
-    rev_scans.append(
-        make_unknown(
-            "fraud-rev-quarter-spike",
-            "单季收入分布与期末突击确认",
-            "排查四季度或期末单月收入异常冲高及次年期初大额退货冲回线索。",
-            "缺少分季度／分月收入明细及期后退货记录",
-            "行业存在显著年底集中验收或季节性旺季特征",
-            "近两年分季度/分月收入明细、验收单及次年1-2月退货冲回记录",
-        )
+    q_rev_map = _derive_single_quarter_series(rev)
+    full_q_years = sorted(
+        {
+            p[:4]
+            for p in q_rev_map
+            if all(f"{p[:4]}Q{q}" in q_rev_map for q in (1, 2, 3, 4))
+            and rev.get(p[:4], 0) > 0
+        }
     )
+    if full_q_years:
+        q_yr = full_q_years[-1]
+        ann_rev = rev[q_yr]
+        q_vals = [q_rev_map[f"{q_yr}Q{q}"][0] for q in (1, 2, 3, 4)]
+        q4_share = q_vals[3] / ann_rev
+        is_q4_spike = q4_share >= 0.45
+        dist_text = " / ".join(f"Q{i + 1} {v:,.2f}亿({v / ann_rev * 100:.1f}%)" for i, v in enumerate(q_vals))
+        rev_scans.append(
+            {
+                "id": "fraud-rev-quarter-spike",
+                "title": "单季收入分布与期末突击确认",
+                "scan": "排查四季度或期末单月收入异常冲高及次年期初大额退货冲回线索。",
+                "status": "attention" if is_q4_spike else "clear",
+                "conclusion": (
+                    f"{q_yr}年四季度单季收入占比达 {q4_share * 100:.1f}%，显著高于均衡水平，须核查期末集中确认收入及次年期初退货冲回情况。"
+                    if is_q4_spike
+                    else f"{q_yr}年四季度单季收入占比 {q4_share * 100:.1f}%，各季度分布相对平稳，未见明显期末突击冲高信号（仍建议首访抽查次年期初退货记录）。"
+                ),
+                "evidence": f"{q_yr}年拆分单季营收：{dist_text}。",
+                "alternative": "行业存在显著年底集中验收、工程结算或季节性旺季特征。",
+                "materials": "近两年分月收入明细、四季度大额验收单及次年1-2月退货冲回记录。",
+            }
+        )
+    else:
+        rev_scans.append(
+            make_unknown(
+                "fraud-rev-quarter-spike",
+                "单季收入分布与期末突击确认",
+                "排查四季度或期末单月收入异常冲高及次年期初大额退货冲回线索。",
+                "缺少分季度／分月收入明细及期后退货记录",
+                "行业存在显著年底集中验收或季节性旺季特征",
+                "近两年分季度/分月收入明细、验收单及次年1-2月退货冲回记录",
+            )
+        )
     # R6: 产能／物流／水电等非财务互证
     rev_scans.append(
         make_unknown(
@@ -2517,7 +2696,7 @@ def build_materials(work_dir: Path, bundle: dict[str, Any]) -> dict[str, Any]:
             "data_period": data_period,
             "rating_cap": "D" if data_mode == "limited_no_financials" else ("A" if has_full_statements else "B"),
         },
-        "financial_series": chart_series[-5:],
+        "financial_series": _select_editorial_financial_series(chart_series),
         **({"financial_notes_summary": notes_summary} if notes_summary else {}),
         "main_business_breakdown": _extract_main_business_breakdown(finance_report),
         "conflicts": conflicts[:5],

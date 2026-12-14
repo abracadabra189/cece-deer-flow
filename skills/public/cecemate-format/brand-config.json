@@ -20,6 +20,216 @@
       "sha256": "2254d17b40ecb76ea3d905488237a34da913f3757a311b014e89c66aa8c6142e"
     }
   },
+  "cover_pairs": {
+    "pair-01": {
+      "title": {
+        "x": 60,
+        "y": 320,
+        "width": 576,
+        "height": 154,
+        "size": 64,
+        "color": "FFFFFF",
+        "font": "Noto Sans CJK SC",
+        "bold": true
+      },
+      "date": {
+        "x": 82,
+        "y": 249,
+        "width": 174,
+        "height": 38,
+        "size": 32,
+        "color": "FFFFFF",
+        "font": "Noto Sans CJK SC",
+        "bold": false
+      },
+      "figma_nodes": {
+        "front": "48:13095",
+        "back": "48:13662"
+      }
+    },
+    "pair-02": {
+      "title": {
+        "x": 80,
+        "y": 270,
+        "width": 576,
+        "height": 154,
+        "size": 64,
+        "color": "FFFFFF",
+        "font": "Noto Sans CJK SC",
+        "bold": true
+      },
+      "date": {
+        "x": 102,
+        "y": 199,
+        "width": 174,
+        "height": 38,
+        "size": 32,
+        "color": "FFFFFF",
+        "font": "Noto Sans CJK SC",
+        "bold": false
+      },
+      "figma_nodes": {
+        "front": "48:13363",
+        "back": "48:13705"
+      }
+    },
+    "pair-03": {
+      "title": {
+        "x": 60,
+        "y": 254,
+        "width": 576,
+        "height": 154,
+        "size": 64,
+        "color": "073783",
+        "font": "Noto Sans CJK SC",
+        "bold": true
+      },
+      "date": {
+        "x": 82,
+        "y": 183,
+        "width": 174,
+        "height": 38,
+        "size": 32,
+        "color": "1567DF",
+        "font": "Noto Sans CJK SC",
+        "bold": false
+      },
+      "figma_nodes": {
+        "front": "48:11709",
+        "back": "48:13631"
+      }
+    },
+    "pair-04": {
+      "title": {
+        "x": 60,
+        "y": 332,
+        "width": 576,
+        "height": 154,
+        "size": 64,
+        "color": "282B2E",
+        "font": "Noto Sans CJK SC",
+        "bold": true
+      },
+      "date": {
+        "x": 82,
+        "y": 261,
+        "width": 174,
+        "height": 38,
+        "size": 32,
+        "color": "1567DF",
+        "font": "Noto Sans CJK SC",
+        "bold": false
+      },
+      "figma_nodes": {
+        "front": "48:11940",
+        "back": "48:13637"
+      }
+    },
+    "pair-05": {
+      "title": {
+        "x": 60,
+        "y": 332,
+        "width": 576,
+        "height": 154,
+        "size": 64,
+        "color": "282B2E",
+        "font": "Noto Sans CJK SC",
+        "bold": true
+      },
+      "date": {
+        "x": 82,
+        "y": 261,
+        "width": 174,
+        "height": 38,
+        "size": 32,
+        "color": "1567DF",
+        "font": "Noto Sans CJK SC",
+        "bold": false
+      },
+      "figma_nodes": {
+        "front": "48:12171",
+        "back": "48:13642"
+      }
+    },
+    "pair-06": {
+      "title": {
+        "x": 60,
+        "y": 332,
+        "width": 576,
+        "height": 154,
+        "size": 64,
+        "color": "282B2E",
+        "font": "Noto Sans CJK SC",
+        "bold": true
+      },
+      "date": {
+        "x": 82,
+        "y": 261,
+        "width": 174,
+        "height": 38,
+        "size": 32,
+        "color": "1567DF",
+        "font": "Noto Sans CJK SC",
+        "bold": false
+      },
+      "figma_nodes": {
+        "front": "48:12402",
+        "back": "48:13647"
+      }
+    },
+    "pair-07": {
+      "title": {
+        "x": 60,
+        "y": 332,
+        "width": 576,
+        "height": 154,
+        "size": 64,
+        "color": "282B2E",
+        "font": "Noto Sans CJK SC",
+        "bold": true
+      },
+      "date": {
+        "x": 82,
+        "y": 261,
+        "width": 174,
+        "height": 38,
+        "size": 32,
+        "color": "1567DF",
+        "font": "Noto Sans CJK SC",
+        "bold": false
+      },
+      "figma_nodes": {
+        "front": "48:12633",
+        "back": "48:13652"
+      }
+    },
+    "pair-08": {
+      "title": {
+        "x": 60,
+        "y": 332,
+        "width": 576,
+        "height": 154,
+        "size": 64,
+        "color": "282B2E",
+        "font": "Noto Sans CJK SC",
+        "bold": true
+      },
+      "date": {
+        "x": 82,
+        "y": 261,
+        "width": 174,
+        "height": 38,
+        "size": 32,
+        "color": "1567DF",
+        "font": "Noto Sans CJK SC",
+        "bold": false
+      },
+      "figma_nodes": {
+        "front": "48:12864",
+        "back": "48:13657"
+      }
+    }
+  },
   "web": {
     "page": {
       "max_width_px": 1200,

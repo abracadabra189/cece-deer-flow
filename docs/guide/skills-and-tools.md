@@ -9,6 +9,14 @@ amounts enter a single node group or the pending subtotal. Standard reports
 submit a single background collection task for financing events, ownership, financing history and peer evidence. The task persists successful responses for recovery and publishes its materials to the submitting thread. Gateway wakes the chat when collection finishes; the Agent reads the evidence summaries, writes its analysis, and renders the report. Request a quick
 overview for a statistics-only report. Both use the same branded HTML renderer.
 
+The CeCeMate dev172 deployment uses [CeCeMate Format](../../skills/public/cecemate-format/SKILL.md)
+for formal Markdown, HTML, DOCX, and PDF files. The six custom report skills
+listed in the deployment's `lead_prompt_overlay` retain their own renderers
+for their designated outputs. Other reports use the requested format and
+default to DOCX when the request leaves the format open. The agent validates
+each document before presenting it. Chat replies, raw spreadsheets, code,
+and standalone images keep their original formats.
+
 Operators can set `skills.tool_policies` by canonical skill name. An activated
 skill uses the exact names in `required_tools` and `allowed_tools`, within the
 agent's existing permissions. The runtime stops the turn when a required tool

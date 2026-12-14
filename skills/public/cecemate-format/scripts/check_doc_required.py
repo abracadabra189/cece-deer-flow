@@ -18,11 +18,14 @@ import argparse
 import hashlib
 import json
 import posixpath
+import re
 import sys
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
 from xml.etree import ElementTree as ET
+
+from covers import ART_HEIGHT, ART_WIDTH, ROOT
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
@@ -143,7 +146,7 @@ def _drawings(
 
 
 def _paragraph_text(paragraph: ET.Element) -> str:
-    return "".join(paragraph.itertext()).strip()
+    return "".join(node.text or "" for node in paragraph.iter(f"{W}t")).strip()
 
 
 def _has_page_break(paragraph: ET.Element) -> bool:
@@ -219,7 +222,32 @@ def validate(path: Path, config_path: Path, *, allow_placeholders: bool = False)
                     body_has_cover_logo = True
                     if abs(cx / cy - EXPECTED_RATIO) / EXPECTED_RATIO > RATIO_TOLERANCE:
                         issues.append("D-LOGO-ASPECT：封面 Logo 不得拉伸，必须保持 5.27:1。")
-            if not body_has_cover_logo:
+            artwork = [
+                (node.get("descr", ""), parent)
+                for parent in body.findall(f".//{WP}anchor")
+                for node in parent.findall(f"{WP}docPr")
+                if node.get("descr", "").startswith("cecemate-cover:")
+            ]
+            if artwork:
+                pair = re.fullmatch(r"cecemate-cover:([\w-]+):front", artwork[0][0])
+                if not pair or pair[1] not in config.get("cover_pairs", {}) or len(artwork) != 2 or artwork[-1][0] != f"cecemate-cover:{pair[1]}:back":
+                    issues.append("D-COVER-PAIR：封面和封底必须为同一套。")
+                else:
+                    for side, (_, anchor) in zip(("front", "back"), artwork, strict=True):
+                        extent = anchor.find(f"{WP}extent")
+                        blip = anchor.find(f".//{A}blip")
+                        relation = relationships.get(blip.get(f"{R}embed", "")) if blip is not None else None
+                        part = _part_path("word/document.xml", relation[1]) if relation and relation[0].endswith("/image") else None
+                        asset = ROOT / "assets" / "covers" / pair[1] / f"{side}.png"
+                        cx = extent.get("cx", "") if extent is not None else ""
+                        cy = extent.get("cy", "") if extent is not None else ""
+                        if not cx.isdecimal() or not cy.isdecimal() or part not in archive.namelist():
+                            issues.append("D-COVER-ART：封面或封底缺少全页内嵌素材。")
+                        elif abs(int(cy) - 10_692_000) > EMU_TOLERANCE or abs(int(cx) * ART_HEIGHT / ART_WIDTH - int(cy)) > EMU_TOLERANCE:
+                            issues.append("D-COVER-ART：封面或封底必须按原比例铺满页面。")
+                        elif not asset.is_file() or archive.read(part) != asset.read_bytes():
+                            issues.append(f"D-COVER-ART：{side} 素材与配对登记的原图不符。")
+            elif not body_has_cover_logo:
                 issues.append("D-LOGO-COVER：封面必须内嵌约 1.10cm 的 CeCeMate Logo。")
 
             header_has_logo = False

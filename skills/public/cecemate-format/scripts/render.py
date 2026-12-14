@@ -50,6 +50,7 @@ def main() -> int:
         help=f"逗号分隔：{', '.join(FORMATS)}；默认只生成 docx",
     )
     parser.add_argument("--skip-check", action="store_true")
+    parser.add_argument("--cover-pair", default="auto", help="auto, classic, or a configured cover pair ID")
     args = parser.parse_args()
 
     try:
@@ -61,6 +62,8 @@ def main() -> int:
     env = child_env()
     for fmt in formats:
         command = [sys.executable, str(SCRIPT_DIR / SCRIPTS[fmt]), str(args.content), "--out", str(args.out)]
+        if fmt in {"docx", "pdf"}:
+            command += ["--cover-pair", args.cover_pair]
         if args.skip_check:
             command.append("--skip-check")
         result = subprocess.run(

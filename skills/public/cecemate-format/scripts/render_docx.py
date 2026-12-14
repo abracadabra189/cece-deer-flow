@@ -24,6 +24,8 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, Twips
 from docx.section import Section
+from covers import select_pair
+from docx_covers import append_back, apply_front
 from naming import output_stem
 from numbering import plan_numbering
 from update_docx_fields import update_fields
@@ -565,7 +567,7 @@ class DocxRenderer:
         source_paragraph = self.doc.add_paragraph(source, style="Source")
         self._insert_before_anchor(source_paragraph._p)
 
-    def render(self, content: dict) -> Path:
+    def render(self, content: dict, cover_pair: str = "auto") -> Path:
         meta = content.get("meta") or {}
         if not meta.get("title"):
             raise ValueError("meta.title 必填")
@@ -578,6 +580,9 @@ class DocxRenderer:
         self._find_anchor()
         if self._include_toc:
             self._add_toc()
+        pair = select_pair(content, self.config, cover_pair)
+        if pair:
+            apply_front(self.doc, pair, meta)
         plan = plan_numbering(blocks, mode)
         title = str(meta["title"])
         _replace_placeholders(
@@ -649,6 +654,8 @@ class DocxRenderer:
             if kind not in {"page_break", "toc"}:
                 self._body_has_content = True
 
+        if pair:
+            append_back(self.doc, pair)
         if self._include_toc:
             with tempfile.TemporaryDirectory(prefix=".docx-layout-", dir=self.out_dir) as directory:
                 staged = Path(directory) / self.docx_path.name
@@ -666,6 +673,7 @@ def main() -> int:
     parser.add_argument("--out", type=Path, required=True, help="输出目录")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--template", type=Path, default=DEFAULT_TEMPLATE)
+    parser.add_argument("--cover-pair", default="auto")
     parser.add_argument("--skip-check", action="store_true")
     args = parser.parse_args()
 
@@ -674,14 +682,14 @@ def main() -> int:
         config = json.loads(args.config.read_text(encoding="utf-8"))
         stem = output_stem(content.get("meta") or {})
         renderer = DocxRenderer(args.content, args.out, config, args.template, stem)
-        document = renderer.render(content)
+        document = renderer.render(content, args.cover_pair)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         print(f"DOCX 渲染失败：{exc}", file=sys.stderr)
         return 1
 
     if not args.skip_check:
         result = subprocess.run(
-            [sys.executable, str(SCRIPT_DIR / "check_doc_required.py"), str(document)],
+            [sys.executable, str(SCRIPT_DIR / "check_doc_required.py"), str(document), "--config", str(args.config)],
             text=True,
             capture_output=True,
             encoding="utf-8",

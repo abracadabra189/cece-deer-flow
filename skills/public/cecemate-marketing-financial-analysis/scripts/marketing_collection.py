@@ -1078,13 +1078,35 @@ def _quarter_token(year: int, month: int) -> str | None:
     return f"{year % 100:02d}Q{q}"
 
 
+def _plan_hydc_quarters(latest_yr: int, latest_mo: int) -> list[str]:
+    """Plan HYDC quarter tokens: last 3 full calendar years (12 quarters) + available quarters of current year.
+
+    - If latest filing is interim (Q1/Q2/Q3 of latest_yr): returns Q1..latest_q of latest_yr
+      plus Q1..Q4 of (latest_yr-1, latest_yr-2, latest_yr-3) -> 13..15 quarters.
+    - If latest filing is annual (Q4 of latest_yr): returns Q1..Q4 of (latest_yr, latest_yr-1, latest_yr-2)
+      -> 12 quarters.
+    """
+    latest_q = {3: 1, 6: 2, 9: 3, 12: 4}.get(latest_mo, 4)
+    tokens: list[str] = []
+    if latest_mo != 12:
+        for q in range(latest_q, 0, -1):
+            tokens.append(f"{latest_yr % 100:02d}Q{q}")
+        full_years = (latest_yr - 1, latest_yr - 2, latest_yr - 3)
+    else:
+        full_years = (latest_yr, latest_yr - 1, latest_yr - 2)
+    for yr in full_years:
+        for q in (4, 3, 2, 1):
+            tokens.append(f"{yr % 100:02d}Q{q}")
+    return tokens
+
+
 def collect_hydc_financials(
     scope: dict[str, Any],
     runner: "QueryRunner",
     hydc_client: Any,
     check_cancel: Callable[[], None],
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Collect latest period + latest 3 annual consolidated 3-statements from HYDC."""
+    """Collect last 3 full years (12 quarters) + current-year available quarters of 3-statements from HYDC."""
     if hydc_client is None or not getattr(hydc_client, "available", False):
         return [], {"status": "skipped_no_key", "has_full_statements": False}
 
@@ -1111,27 +1133,14 @@ def collect_hydc_financials(
     latest_mo = int(bs_meta["month"])
     latest_qtok = _quarter_token(latest_yr, latest_mo)
 
-    # Plan: latest period (if non-annual) + latest 3 full annual reports (Q4)
+    # Plan: last 3 full calendar years (12 quarters) + available quarters of current year (BS/IS/CF)
+    planned_qtoks = _plan_hydc_quarters(latest_yr, latest_mo)
     tasks: list[tuple[str, str | None]] = []
-    if latest_mo != 12:
-        tasks.append(("income_statement", latest_qtok))
-        tasks.append(("cash_flow_statement", latest_qtok))
-        annual_years = [latest_yr - 1, latest_yr - 2, latest_yr - 3]
-        for yr in annual_years:
-            qtok = f"{yr % 100:02d}Q4"
+    for qtok in planned_qtoks:
+        if qtok != latest_qtok:
             tasks.append(("balance_sheet", qtok))
-            tasks.append(("income_statement", qtok))
-            tasks.append(("cash_flow_statement", qtok))
-    else:
-        # Latest balance sheet IS latest_yr Q4; fetch its IS/CF + previous 2 annuals
-        q_latest_ann = f"{latest_yr % 100:02d}Q4"
-        tasks.append(("income_statement", q_latest_ann))
-        tasks.append(("cash_flow_statement", q_latest_ann))
-        for yr in (latest_yr - 1, latest_yr - 2):
-            qtok = f"{yr % 100:02d}Q4"
-            tasks.append(("balance_sheet", qtok))
-            tasks.append(("income_statement", qtok))
-            tasks.append(("cash_flow_statement", qtok))
+        tasks.append(("income_statement", qtok))
+        tasks.append(("cash_flow_statement", qtok))
 
     all_records: list[dict[str, Any]] = list(bs_records)
     statement_kinds_seen: set[str] = {"balance_sheet"}
@@ -1156,7 +1165,7 @@ def collect_hydc_financials(
         notes = parse_hydc_notes(raw, kind)
         return kind, qtok, recs, meta, notes, None
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=6) as pool:
         futs = [pool.submit(_fetch_one, kind, qtok) for kind, qtok in tasks]
         for fut in as_completed(futs):
             check_cancel()

@@ -57,6 +57,12 @@ def test_brand_config_and_logo_hash_match() -> None:
     assert config["assets"]["logo"]["sha256"] == hashlib.sha256(LOGO.read_bytes()).hexdigest()
     assert config["assets"]["logo"]["width"] == 2529
     assert config["assets"]["logo"]["height"] == 480
+    assert set(config["cover_pairs"]) == {f"pair-{i:02d}" for i in range(1, 9)}
+    for name in config["cover_pairs"]:
+        for side in ("front", "back"):
+            data = (SKILL / "assets" / "covers" / name / f"{side}.png").read_bytes()
+            assert data.startswith(b"\x89PNG\r\n\x1a\n")
+            assert tuple(int.from_bytes(data[i:i + 4], "big") for i in (16, 20)) == (2478, 3519)
 
 
 def test_skill_entrypoint_is_discoverable() -> None:
@@ -220,6 +226,7 @@ def _content_payload() -> dict:
 def test_output_names_follow_title(tmp_path: Path) -> None:
     payload = _content_payload()
     payload["meta"]["title"] = "我的报告"
+    del payload["meta"]["period"]
     content = tmp_path / "content.json"
     content.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     out = tmp_path / "out"
@@ -227,7 +234,9 @@ def test_output_names_follow_title(tmp_path: Path) -> None:
     pytest.importorskip("docx")
     docx = _run(SKILL / "scripts" / "render_docx.py", content, "--out", out)
     assert docx.returncode == 0, docx.stderr
-    assert (out / "我的报告.docx").is_file()
+    from docx import Document
+
+    assert any(paragraph.text == "2026年11月18日" for paragraph in Document(out / "我的报告.docx").paragraphs)
 
 
 def test_render_defaults_to_docx_only(tmp_path: Path) -> None:
@@ -239,7 +248,14 @@ def test_render_defaults_to_docx_only(tmp_path: Path) -> None:
 
     result = _run(SKILL / "scripts" / "render.py", content, "--out", out)
     assert result.returncode == 0, result.stderr
-    assert (out / "行业洞察人工智能企业风险研究报告.docx").is_file()
+    path = out / "行业洞察人工智能企业风险研究报告.docx"
+    from docx import Document
+
+    doc = Document(path)
+    text = "\n".join(paragraph.text for paragraph in doc.paragraphs)
+    assert "行业洞察人工智能企业风险研究报告" in text.replace("\n", "")
+    assert "2026.10.20–11.12" in text
+    assert "中国经济信息社上海总部" not in text
     assert not (out / "行业洞察人工智能企业风险研究报告.html").exists()
     assert not (out / "行业洞察人工智能企业风险研究报告.pdf").exists()
 
@@ -515,10 +531,12 @@ def test_docx_summary_is_unnumbered_and_body_chapters_flow(tmp_path: Path) -> No
     document = Document(out / "分页测试.docx")
     page_breaks = sum(1 for paragraph in document.paragraphs if any(br.attrib.get(qn("w:type")) == "page" for br in paragraph._p.findall(f".//{qn('w:br')}")))
     assert page_breaks == 0
-    assert len(document.sections) == 3
+    assert len(document.sections) == 4
     assert not document.sections[1].footer.paragraphs[0].text
     assert document.sections[1]._sectPr.find(qn("w:pgNumType")) is None
     assert document.sections[2]._sectPr.find(qn("w:pgNumType")).get(qn("w:start")) == "1"
+    assert document.sections[-1]._sectPr.find(qn("w:pgNumType")) is None
+    assert not document.sections[-1].footer.paragraphs[0].text
     assert next(p for p in document.paragraphs if p.text == "摘要").style.name == "TOC Heading"
 
 
@@ -623,6 +641,18 @@ def test_pdf_renderer_round_trip(tmp_path: Path) -> None:
 
     check = _run(SKILL / "scripts" / "check_pdf_required.py", pdf)
     assert check.returncode == 0, check.stderr
+    import fitz
+
+    with fitz.open(pdf) as document:
+        assert document.metadata["keywords"].startswith("cecemate-cover:pair-")
+        assert "内容由 AI 生成，请核实重要信息" in document[-2].get_text()
+        assert not document[-1].get_text().strip()
+
+    assert _run(SCRIPTS / "render_docx.py", content, "--out", out).returncode == 0
+    result = _run(SCRIPTS / "check_artifact.py", content, "--out", out, "--formats", "docx,pdf")
+    assert result.returncode == 0, result.stderr
+    artifacts = json.loads((out / "artifact_check.json").read_text(encoding="utf-8"))["artifacts"]
+    assert artifacts["docx"]["cover_pair"] == artifacts["pdf"]["cover_pair"]
 
 
 def _numbered_payload(with_toc: bool = False) -> dict:
