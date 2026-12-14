@@ -211,11 +211,38 @@ def test_pricing_peak_idle_cache_and_unpriced() -> None:
     assert round(cached.total, 6) == 0.04
 
     unpriced = estimate_run_cost(
-        row(10, {"qwen3.8-flash": {"input_tokens": 1_000_000, "output_tokens": 0}}),
+        row(10, {"qwen4-max": {"input_tokens": 1_000_000, "output_tokens": 0}}),
         tz,
     )
     assert unpriced.complete is False
     assert fmt_cost(unpriced) == "—"
+
+
+def test_pricing_qwen_flat_and_cache_creation() -> None:
+    tz = ZoneInfo("Asia/Shanghai")
+
+    def row(hour: int, usage: dict) -> dict:
+        return {"created_at": datetime(2026, 1, 1, hour, 0, tzinfo=tz), "token_usage_by_model": {"qwen3.8-flash": usage}}
+
+    assert round(estimate_run_cost(row(10, {"input_tokens": 1_000_000}), tz).total, 6) == 0.8
+    assert round(estimate_run_cost(row(23, {"input_tokens": 1_000_000}), tz).total, 6) == 0.8
+    assert round(estimate_run_cost(row(10, {"output_tokens": 1_000_000}), tz).total, 6) == 2.7
+    assert (
+        round(
+            estimate_run_cost(
+                row(10, {"input_tokens": 1_000_000, "cache_read_tokens": 1_000_000}),
+                tz,
+            ).total,
+            6,
+        )
+        == 0.1
+    )
+    created = estimate_run_cost(
+        row(10, {"input_tokens": 1_000_000, "cache_creation_tokens": 1_000_000}),
+        tz,
+    )
+    assert round(created.total, 6) == 1.25
+    assert created.complete is True
 
 
 def test_skill_labels_and_frontmatter(tmp_path) -> None:
@@ -234,12 +261,16 @@ def test_routes_registered() -> None:
     paths = {route.path for route in app.routes}
     expected = {
         "/",
+        "/runs",
         "/users",
+        "/abnormal",
         "/errors",
         "/outliers",
         "/trends",
         "/skills",
+        "/usage",
         "/org",
+        "/api/companies",
         "/skills/{name}",
         "/runs/{run_id}",
         "/threads/{thread_id}",

@@ -205,32 +205,43 @@ DeepSeek-V4.1-Flash prices are CNY per million tokens, evaluated in
 
 | Window | Input | Output | Cache-hit input |
 | --- | ---: | ---: | ---: |
-| Idle 22:00–08:00 | 1 | 4 | 0.02 |
-| Peak 08:00–22:00 | 2 | 8 | 0.04 |
+| DeepSeek idle 22:00–08:00 | 1 | 4 | 0.02 |
+| DeepSeek peak 08:00–22:00 | 2 | 8 | 0.04 |
+| Qwen3.8-Flash (flat) | 0.8 | 2.7 | 0.1 |
+
+Qwen3.8-Flash also has a 5-minute explicit cache-creation rate of 1.25 per
+million tokens. It is applied when a usage bucket carries
+`cache_creation_tokens`; stored run usage currently records only
+`cache_read_tokens`, so existing runs price cache creation at zero.
 
 - The run's **start time** decides the window; a run crossing the boundary is
   not split.
 - `cache_read_tokens` is part of `input_tokens`; that share is priced at the
   cache rate, not the full input rate.
-- A run with an unpriced model (currently `qwen3.8-flash`) shows `≥` because
+- A run with an unpriced model (for example `qwen4-max`) shows `≥` because
   the total is a lower bound. Hover the value, or open the run, for the
   breakdown and the unpriced model names.
 - Rules live in [`pricing.py`](pricing.py); add another model prefix there.
-- Cost appears in the run list, run detail, trends, errors and outliers.
+- Cost appears in the run list, run detail, the home dashboard, the abnormal page
+  and the usage page.
 
 ## Pages
 
-- `/` — recent runs (default 7 days), with user/status/origin/model/keyword
+- `/` — the trends dashboard (default 14 days): eight charts for daily runs,
+  failure rate, active users, cost, latency, models, duration distribution and
+  origin; the detailed tables are below the charts.
+- `/runs` — recent runs (default 7 days), with user/status/origin/company/keyword
   filters, tool summary, error type, duration, token split and trace.
 - `/users` — every user, ranked by runs in the window, with tokens and failures.
-- `/errors` — failure rate, error types (from `run.error` / `llm.error`),
-  daily failures and the most recent failed runs.
-- `/outliers` — largest runs by tokens, duration and model calls, plus stale
-  `pending`/`running` runs and terminal runs longer than 6 hours.
-- `/trends` — daily runs (success/failure), tokens, active users, p50/p95
-  duration, by model and origin.
+- `/abnormal` — merged diagnosis page: `view=failures` has failure rate, error
+  types, daily failures and recent failures; `view=performance` has the largest
+  runs by tokens, duration and model calls plus stale runs. `/errors` and
+  `/outliers` redirect here.
 - `/skills` — skills actually loaded per run (`skill_usages`), plus explicit
   `@` references and middleware activations; `/skills/{name}` shows one skill.
+- `/usage` — global token usage (all users, or the selected scope): daily
+  input/output/cache, per-model and per-user breakdown, cache-hit rate and
+  estimated cost.
 - A scope switcher in the nav (`全部用户` / company label) applies every page;
   `/org` redirects to `/?org=1`.
 - `/runs/{run_id}` — one run's error, token split, loaded skills and event
@@ -238,11 +249,12 @@ DeepSeek-V4.1-Flash prices are CNY per million tokens, evaluated in
 - `/threads/{thread_id}` — the message timeline: user input, assistant answers,
   and collapsed tool results.
 
-`/trends` also draws four charts from the same rows: daily runs (success /
-failed), daily estimated cost, duration p50/p95, and model usage. They are
-inline SVG with no JavaScript and no external requests, so the page works on an
-isolated network; hover a bar or point for the exact value. The tables below
-the charts remain the source of truth.
+The home page draws eight charts from the same rows: daily runs (success /
+failed), failure rate, active users, estimated cost, duration p50/p95, model
+usage, successful-run duration distribution, and origin mix. They are inline SVG
+with no JavaScript and no external requests, so the page works on an isolated
+network; hover a bar or point for the exact value. The tables below the charts
+remain the source of truth. `/trends` redirects to `/`.
 
 ## Monitoring scope
 
@@ -295,11 +307,13 @@ catalog discovery, not usage.
 
 - Day presets (`今天 / 7天 / 30天`) and `重置` keep the other filters.
 - The run list has a multi-select company filter (`st_mgr_user.company`). The
-  dropdown lists every company in the table with its member count, is scrollable
-  and searchable, and intersects with the name and scope filters. Picking a
-  company whose accounts have never logged in shows an explicit empty state.
-- The model filter was removed; the model column and the `/trends` model table
-  remain.
+  dropdown renders the top 15 companies by member count; typing searches the
+  whole catalog through `GET /api/companies` (50 results per query) and keeps
+  selected companies pinned. It intersects with the name and scope filters;
+  picking a company whose accounts have never logged in shows an explicit empty
+  state.
+- The model filter was removed; the model column and the home dashboard model
+  table remain.
 - Tool details are hidden by default; `工具 加载` or `?details=1` fetches them.
 - The run list is paginated (`OPS_PAGE_LIMIT`, default 200 per page); every
   filter and the scope survive paging. Conversation pages show 100 messages per
