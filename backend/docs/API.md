@@ -331,6 +331,15 @@ and one `files` part per file. Set `mode` to `queue`. The text may be empty
 when the message includes files. Upload limits and thread write permission
 apply.
 
+On an ordinary Web thread, if the current turn or a queued follow-up asks the user a question, remaining
+queued inputs stay available as `not_applied`. Answer the question, then retry
+or remove those inputs. Their text and staged attachments are retained.
+
+Managed worker threads use a task inbox for queued text. While the worker is
+waiting for clarification, those entries remain pending. Answer in the worker
+chat; the answer runs in its own turn before the inbox continues. A queued
+task update does not answer the question. Managed workers accept text only.
+
 The input receipt and `GET /api/threads/{thread_id}/inputs` show attachment
 names and sizes. Files become readable by the Agent when the queued message's
 run starts. An available filename is preserved. If a name is taken, the
@@ -404,9 +413,12 @@ with no `Retry-After`. The same shape on `/runs/wait` returns 200
 state. Retrying a finished run through `/runs/wait` also returns that durable
 status payload rather than the latest thread checkpoint: a later run on the
 same thread may have advanced the head, and `/wait` does not claim that head
-as this run's result. That status is the durable row after completion, not
-the hydrated record from admission time. The original creating `/wait` still
-returns this run's checkpoint even if a retry overlaps while it is waiting. Retrying a finished run whose SSE log is gone emits a `gap` frame
+as this run's result. Even if the event stream expires before the retry reads
+its first event, `/wait` returns the durable status after completion, not the
+status at admission time. The original creating `/wait` still
+reads the checkpoint identified by its worker, even if a later run finishes first.
+If that checkpoint is unavailable, it returns the run status and error.
+Retrying a finished run whose SSE log is gone emits a `gap` frame
 (`stream_replay_gap`, `recovery: reload_durable_state`) on the creating
 `/runs/stream` endpoint and closes without an `end` frame; reload durable
 thread/run state instead of treating the stream as empty. Observer joins of
@@ -422,10 +434,10 @@ admitted once the cancellation completes. The run can read `interrupted` while
 it is still finalizing, so a retry may briefly get 409; back off and retry.
 `continue` keeps the run going; read
 its result from the run record and thread state. A run that ends first is never
-cancelled. Observer joins never cancel. Neither does a `/runs/wait` retry with
-the same `Idempotency-Key`, whether the run is on this worker or another, nor a
-wait on a managed coordination worker's thread, whose run the task driver
-started.
+cancelled. Observer joins never cancel. Neither does a `/runs/stream` or
+`/runs/wait` retry with the same `Idempotency-Key`, whether the run is on this
+worker or another, nor a stream or wait on a managed coordination worker's
+thread, whose run the task driver started.
 
 **Request Body:**
 ```json
@@ -466,6 +478,7 @@ started.
 - `config.configurable` and `config.context` must be objects or `null`; any other value returns `422` (`invalid_run_config_section`)
 - An `assistant_id` that does not normalize to letters, digits and hyphens returns `422`, as does a non-string `agent_name` in `config.configurable`, `config.context` or `context`
 - A message in `input.messages` that cannot be parsed returns `400` naming its index
+- A bootstrap run (`is_bootstrap`) with no `agent_name` in its run context (`context` or `config.context`) returns `403` unless the caller is an admin. Its `setup_agent` call would replace the default agent's `SOUL.md`, which every user's default agent reads; a name only in `config.configurable` does not reach that tool. A personal access token never counts as an admin here, and an internal caller such as an IM channel is judged by the owner it acts for
 - These checks run before a run is created
 
 When outputs changed during the run, `run.delivery` events retain the Slice 1
@@ -1926,6 +1939,10 @@ GET /api/threads/{thread_id}/artifacts/{path}
 Owner-scoped task management for `/workspace/scheduled-tasks`. Reads need
 `threads:read`; mutations need `threads:write`, and create, update, resume and
 trigger also need `runs:create`.
+
+Schedule edits, changes to either limit (`end_at` or `max_runs`), and resumes
+can return `409 task_changed` if another writer changes the schedule, status,
+next occurrence or either limit after validation. Reload the task and retry.
 
 ```http
 GET    /api/scheduled-tasks

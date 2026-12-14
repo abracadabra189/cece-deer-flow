@@ -1,7 +1,6 @@
 import Image from "next/image";
 
 import type { Model } from "@/core/models/types";
-
 import { cn } from "@/lib/utils";
 
 export const CECE_COMPOSER_ASSET_ROOT = "/images/cecemate-home";

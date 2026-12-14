@@ -1,4 +1,6 @@
-import type { Message } from "@langchain/langgraph-sdk";
+import type { AIMessage, Message, ToolMessage } from "@langchain/langgraph-sdk";
+
+import { getToolCallIds, getToolCalls } from "@/core/messages/tool-calls";
 
 import { getBackendBaseURL } from "../config";
 import { indexToolResults } from "../messages/tool-result";
@@ -10,6 +12,7 @@ import { isStaticWebsiteOnly } from "../static-mode";
 import type { AgentThreadState } from "../threads";
 
 const EMPTY_ARTIFACT_PATHS: readonly string[] = [];
+const SHARED_ARTIFACT_TOOL = "present_shared_artifact";
 
 export function areStringArraysEqual(
   previous: readonly string[],
@@ -108,6 +111,86 @@ export function extractArtifactsFromThread(thread: {
   return thread.values.artifacts ?? EMPTY_ARTIFACT_PATHS;
 }
 
+function normalizeSharedArtifactPath(path: string) {
+  if (
+    path.includes("\\") ||
+    [...path].some((char) => char.charCodeAt(0) < 32)
+  ) {
+    return;
+  }
+
+  // Match the handoff's POSIX path normalization. / 与交接工具的 POSIX 路径规范化一致。
+  const segments: string[] = [];
+  for (const segment of path.split("/")) {
+    if (!segment || segment === ".") continue;
+    if (segment === "..") {
+      if (segments.pop() === undefined) return;
+    } else {
+      segments.push(segment);
+    }
+  }
+
+  const normalized = `/${segments.join("/")}`;
+  return normalized.startsWith("/mnt/user-data/outputs/")
+    ? normalized
+    : undefined;
+}
+
+function extractSharedArtifactPaths(
+  message: AIMessage,
+  results: readonly ToolMessage[],
+) {
+  const paths: string[] = [];
+  const idCounts = new Map<string, number>();
+  for (const id of getToolCallIds(message.tool_calls)) {
+    idCounts.set(id, (idCounts.get(id) ?? 0) + 1);
+  }
+  for (const { id, name, args } of getToolCalls(message)) {
+    if (name !== SHARED_ARTIFACT_TOOL || !id || idCounts.get(id) !== 1) {
+      continue;
+    }
+    const { path, origin_thread_id, sha256 } = args ?? {};
+    if (
+      typeof path !== "string" ||
+      typeof origin_thread_id !== "string" ||
+      !origin_thread_id ||
+      typeof sha256 !== "string" ||
+      sha256.length !== 64 ||
+      /[^0-9a-f]/.test(sha256)
+    ) {
+      continue;
+    }
+
+    // Match backend/packages/harness/deerflow/tools/artifact_handoff.py and
+    // backend/tests/test_shared_artifact_handoff.py exactly.
+    // Failures can also have a success status. / 失败回执也可能标为 success。
+    const receipt = `Successfully presented shared artifact; origin_thread_id=${origin_thread_id}; sha256=${sha256}`;
+    const matching = results.filter((result) => result.tool_call_id === id);
+    if (
+      matching.length === 0 ||
+      matching.some((result) => {
+        const metadata = result.additional_kwargs?.deerflow_tool_meta;
+        return (
+          (result.status !== undefined && result.status !== "success") ||
+          (metadata !== undefined &&
+            (typeof metadata !== "object" ||
+              metadata === null ||
+              !("status" in metadata) ||
+              metadata.status !== "success")) ||
+          (result.name != null && result.name !== SHARED_ARTIFACT_TOOL) ||
+          result.content !== receipt
+        );
+      })
+    ) {
+      continue;
+    }
+
+    const normalized = normalizeSharedArtifactPath(path);
+    if (normalized) paths.push(normalized);
+  }
+  return paths;
+}
+
 /**
  * Adds the `/mnt/` paths passed to `present_files` in `messages` to the
  * thread's artifact list. A reopened thread rebuilds its values from the
@@ -124,11 +207,28 @@ export function collectThreadArtifactPaths(
   const resultsAt = (index: number) =>
     (toolResults ??= indexToolResults(messages)).get(index);
   const presented = messages
-    .flatMap((message, index) =>
-      hasPresentFiles(message)
+    .flatMap((message, index) => {
+      const paths = hasPresentFiles(message)
         ? extractPresentFilesFromMessage(message, resultsAt(index) ?? [])
-        : [],
-    )
+        : [];
+      if (
+        message.type !== "ai" ||
+        !getToolCalls(message).some(
+          (call) => call.name === SHARED_ARTIFACT_TOOL,
+        )
+      ) {
+        return paths;
+      }
+      const results = resultsAt(index);
+      if (!results) return paths;
+      return [
+        ...paths,
+        ...extractSharedArtifactPaths(
+          message,
+          results.filter((result) => result.type === "tool"),
+        ),
+      ];
+    })
     .filter(
       (path): path is string =>
         typeof path === "string" && path.startsWith("/mnt/"),
@@ -290,5 +390,5 @@ function staticDemoArtifactURL({
   download?: boolean;
 }) {
   const demoPath = encodeArtifactPath(filepath.replace(/^\/mnt\//, "/"));
-  return `${getBackendBaseURL()}/demo/threads/${encodeURIComponent(threadId)}${demoPath}${download ? "?download=true" : ""}`;
+  return `/demo/threads/${encodeURIComponent(threadId)}${demoPath}${download ? "?download=true" : ""}`;
 }

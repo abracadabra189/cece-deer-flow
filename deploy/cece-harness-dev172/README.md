@@ -60,7 +60,7 @@ The rest of the session-durability checklist — cookie persistence over HTTP, t
 
 ## Automatic skill synthesis (`auto_skill`)
 
-The template enables post-run skill synthesis. After a completed run that made at least one successful tool call, the Gateway distils the run's data-fetch path (tools, arguments), reasoning logic, and answer format into a reusable `SKILL.md`. It is a pure side effect: extraction is in-memory, synthesis and writes happen on a background thread after a debounce window, and any failure is logged and dropped without touching the delivered answer.
+The template keeps post-run skill synthesis disabled. When enabled, synthesis is a background operation. After a completed run that made at least one successful tool call, the Gateway distils the run's data-fetch path (tools, arguments), reasoning logic, and answer format into a reusable `SKILL.md`. It is a pure side effect: extraction is in-memory, synthesis and writes happen on a background thread after a debounce window, and any failure is logged and dropped without touching the delivered answer.
 
 Generated skills are published globally so every user sees the same version. Paths below use the host-side `DEER_FLOW_HOME` from `.env`; inside the Gateway container the same tree is `/app/backend/.deer-flow`:
 
@@ -105,4 +105,4 @@ To roll back, set `auto_skill.enabled: false` (effective next run) and delete `{
 
 ## Recursion limit
 
-The template sets `recursion_limit: 1000` (equal to the default `max_recursion_limit`). The middleware chain consumes several LangGraph super-steps per logical turn, and HYDC research often needs `help` plus several `query` calls; the previous default could exhaust the step budget before a final answer was produced, and a truncated run has no learnable answer for auto-skill. Cost remains bounded by `token_budget.max_tokens`.
+The template sets `recursion_limit: 1000` (equal to the default `max_recursion_limit`). The middleware chain consumes several LangGraph super-steps per logical turn, and HYDC research often needs `help` plus several `query` calls; the previous default could exhaust the step budget before a final answer was produced. Cost remains bounded by `token_budget.max_tokens`.

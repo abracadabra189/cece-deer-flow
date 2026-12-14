@@ -36,6 +36,7 @@ import {
   resolveArtifactURL,
 } from "@/core/artifacts/utils";
 import { useI18n } from "@/core/i18n/hooks";
+import { getToolCalls } from "@/core/messages/tool-calls";
 import { isErrorToolMessage } from "@/core/messages/tool-error";
 import { indexToolResults } from "@/core/messages/tool-result";
 import { formatTokenCount } from "@/core/messages/usage";
@@ -1347,6 +1348,7 @@ function convertToSteps(
         };
         steps.push(step);
       }
+      const toolCalls = getToolCalls(message);
       const content = extractContentFromMessage(message);
       if (content) {
         steps.push({
@@ -1354,12 +1356,12 @@ function convertToSteps(
           messageId: message.id,
           type: "assistantText",
           content,
-          isClarificationContext: message.tool_calls?.some(
+          isClarificationContext: toolCalls.some(
             (toolCall) => toolCall.name === "ask_clarification",
           ),
         });
       }
-      for (const tool_call of message.tool_calls ?? []) {
+      for (const tool_call of toolCalls) {
         if (tool_call.name === "task") {
           continue;
         }
@@ -1372,9 +1374,7 @@ function convertToSteps(
           messageId: message.id,
           type: "toolCall",
           name: tool_call.name,
-          // Persisted or mid-stream tool calls can omit args (or send null);
-          // every ToolCall branch reads them, so normalize once here.
-          args: tool_call.args ?? {},
+          args: tool_call.args,
         };
         const toolCallId = tool_call.id;
         if (toolCallId) {

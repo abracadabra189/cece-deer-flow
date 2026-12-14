@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import {
   CheckIcon,
   FileIcon,
@@ -10,6 +9,7 @@ import {
   UploadIcon,
   XIcon,
 } from "lucide-react";
+import Image from "next/image";
 import {
   useEffect,
   useImperativeHandle,
