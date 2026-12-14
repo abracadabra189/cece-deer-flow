@@ -364,6 +364,9 @@ stream_bridge:
   stream_ttl_seconds: 86400
   max_connections: 320
 
+agents_api:
+  enabled: true
+
 # Enable only after setting EXTERNAL_USER_API_KEY in .env.
 auth:
   external_user:
