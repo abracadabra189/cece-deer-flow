@@ -284,6 +284,59 @@ function holdAnimationFrames() {
 }
 
 describe("mention selection focus", () => {
+  it("places the caret on the clicked line when pressing its blank right side", () => {
+    const token = referenceToken("skill", "research", "research");
+    saveDraft("line-end-caret", `${token} first\nsecond`);
+    const { container } = renderComposer("line-end-caret");
+    const editor = container.querySelector<HTMLElement>(
+      '[contenteditable="true"]',
+    )!;
+    const wrapper = editor.parentElement!;
+    rs.spyOn(wrapper, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 400, 60),
+    );
+    const hit = rs.fn(() => ({ offsetNode: editor.lastChild, offset: 6 }));
+    const original = Object.getOwnPropertyDescriptor(
+      document,
+      "caretPositionFromPoint",
+    );
+    Object.defineProperty(document, "caretPositionFromPoint", {
+      configurable: true,
+      value: hit,
+    });
+    try {
+      fireEvent.mouseDown(wrapper, { clientX: 350, clientY: 15 });
+      expect(hit).toHaveBeenCalledWith(350, 15);
+      expect(document.activeElement).toBe(editor);
+      expect(referenceCaret(editor)).toBe(token.length + 6);
+
+      fireEvent.mouseDown(editor, { clientX: 100, clientY: 15 });
+      expect(hit).toHaveBeenCalledTimes(1);
+    } finally {
+      if (original)
+        Object.defineProperty(document, "caretPositionFromPoint", original);
+      else Reflect.deleteProperty(document, "caretPositionFromPoint");
+    }
+  });
+
+  it("focuses after a trailing chip when clicking below the text", () => {
+    const token = referenceToken("skill", "research", "research");
+    saveDraft("below-chip-caret", token);
+    const { container } = renderComposer("below-chip-caret");
+    const editor = container.querySelector<HTMLElement>(
+      '[contenteditable="true"]',
+    )!;
+    act(() => focusReferenceAt(editor, 0));
+    fireEvent.mouseDown(editor.closest('[data-slot="input-group"]')!, {
+      clientX: 80,
+      clientY: 50,
+    });
+    expect(document.activeElement).toBe(editor);
+    expect(referenceCaret(editor)).toBe(token.length);
+    const anchor = window.getSelection()?.anchorNode?.parentElement;
+    expect(anchor?.dataset.referenceCaretBoundary).toBe("after");
+  });
+
   it("provides a clickable caret boundary before a leading skill chip", () => {
     const token = referenceToken("skill", "research", "research");
     saveDraft("leading-reference-caret", token);
