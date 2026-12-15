@@ -28,7 +28,8 @@ Markdown / HTML / DOCX / PDF 渲染器只接受这一份结构化输入，四种
 或 `none`；`article` 用于合同类“第一条”编号。
 
 DOCX 和 PDF 通用封面用 `meta.period` 作为可编辑或可选中的日期文字，缺省使用
-`meta.date`。月度 `YYYY-MM` 显示为「YYYY年M月」，ISO 日期范围压缩为易读格式。
+`meta.date`。月度 `YYYY-MM` 和覆盖完整自然月的 ISO 日期范围都显示为「YYYY年M月」，
+其他 ISO 日期范围保留起止日。
 同一份报告应保留 `meta.report_id`，使补导出和重试选到同一套封面封底。
 
 `meta.chapter_page_break` 默认 `false`，正文各章连续排版。显式设为 `true` 可恢复每章分页。

@@ -62,7 +62,92 @@ def test_brand_config_and_logo_hash_match() -> None:
         for side in ("front", "back"):
             data = (SKILL / "assets" / "covers" / name / f"{side}.png").read_bytes()
             assert data.startswith(b"\x89PNG\r\n\x1a\n")
-            assert tuple(int.from_bytes(data[i:i + 4], "big") for i in (16, 20)) == (2478, 3519)
+            assert tuple(int.from_bytes(data[i:i + 4], "big") for i in (16, 20)) == (2488, 3519)
+
+
+@pytest.mark.parametrize(
+    ("period", "expected"),
+    [
+        ("2026-11-01 至 2026-11-30", "2026年11月"),
+        ("2028-02-01–2028-02-29", "2028年2月"),
+        ("2026-11-23–2026-11-29", "2026.11.23–11.29"),
+        ("2026-12-28 至 2027-01-03", "2026.12.28–2027.01.03"),
+        ("", "2026年11月18日"),
+    ],
+)
+def test_cover_date_uses_monthly_period_for_a_full_calendar_month(monkeypatch, period, expected):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    from covers import cover_date
+
+    assert cover_date({"period": period, "date": "2026-11-18"}) == expected
+
+
+def test_all_cover_pairs_keep_figma_type_and_wrap_report_titles(monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    from covers import ART_SCALE, fit_text, select_pair
+
+    config = json.loads(CONFIG.read_text(encoding="utf-8"))
+    reference = "徐汇区重点行业企业\n动态监测分析月报"
+    title = "上海市类脑智能产业企业月度风险监测报告"
+    for key in config["cover_pairs"]:
+        pair = select_pair({}, config, key)
+        assert pair.title.font == "Alimama ShuHeiTi"
+        assert pair.date.font == "Roboto Medium"
+        lines, size = fit_text(reference, pair.title, 3)
+        assert lines == reference.splitlines()
+        assert size == 64 * ART_SCALE
+        lines, size = fit_text("2026年11月", pair.date, 1)
+        assert lines == ["2026年11月"]
+        assert size == 32 * ART_SCALE
+        lines, _ = fit_text(title, pair.title, 3)
+        assert "".join(lines) == title
+        assert any("企业" in line for line in lines)
+
+
+@pytest.mark.parametrize("installed", ["Alimama ShuHeiTi\n", ""])
+def test_word_cover_uses_a_known_font_when_design_font_is_absent(monkeypatch, installed):
+    pytest.importorskip("docx")
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    import docx_covers
+
+    monkeypatch.setattr(docx_covers, "check_output", lambda *args, **kwargs: installed)
+    assert docx_covers._cover_font.__wrapped__("Alimama ShuHeiTi") == (
+        "Alimama ShuHeiTi" if installed else "Noto Sans CJK SC"
+    )
+
+
+def test_word_cover_font_probe_failure_keeps_the_configured_font(monkeypatch):
+    pytest.importorskip("docx")
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    import docx_covers
+
+    def fail(*args, **kwargs):
+        raise subprocess.CalledProcessError(1, "fc-list")
+
+    monkeypatch.setattr(docx_covers, "check_output", fail)
+    assert docx_covers._cover_font.__wrapped__("Alimama ShuHeiTi") == "Alimama ShuHeiTi"
+
+
+def test_word_cover_supports_templates_without_a_font_table(monkeypatch):
+    pytest.importorskip("docx")
+    from docx import Document
+    from docx.opc.constants import RELATIONSHIP_TYPE as RT
+
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    from covers import select_pair
+    from docx_covers import apply_front
+
+    doc = Document(TEMPLATE)
+    font_table = next(rel for rel in doc.part.rels.values() if rel.reltype == RT.FONT_TABLE)
+    doc.part.drop_rel(font_table.rId)
+    with pytest.raises(KeyError):
+        doc.part.part_related_by(RT.FONT_TABLE)
+
+    config = json.loads(CONFIG.read_text(encoding="utf-8"))
+    meta = {"title": "封面测试", "date": "2026-11-18"}
+    apply_front(doc, select_pair(meta, config, "pair-01"), meta)
+    assert doc.paragraphs[1].text == meta["title"]
+    assert doc.paragraphs[2].text == "2026年11月18日"
 
 
 def test_skill_entrypoint_is_discoverable() -> None:

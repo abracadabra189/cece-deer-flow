@@ -113,8 +113,9 @@ Markdown 没有独立 checker。
 
 ## 文本要求（模型遵守，不由脚本强制）
 
-- 通用版封面的标题和日期优先显示 `meta.title` 和 `meta.period`，没有周期时日期使用
-  `meta.date`。封面固定署名「中国经济信息社上海总部」保留在底图中，封底保留
+- 通用版封面的标题和日期优先显示 `meta.title` 和 `meta.period`。完整自然月显示为
+  「YYYY年M月」，部分月份或跨月显示日期范围，没有周期时使用 `meta.date`。
+  封面固定署名「中国经济信息社上海总部」保留在底图中，封底保留
   Figma 原稿的年份图形和二维码，封底无页码。正文页眉文档名右侧；
 - DOCX 封面独立成节，A4，上下 2.40cm、左右 1.91cm，页脚只有 PAGE 域；
 - 正文 10.5pt / 17.3pt 固定行距 / 首行缩进 2 字符；
@@ -147,7 +148,10 @@ Markdown 没有独立 checker。
   `/mnt/user-data/outputs/`。
 - 通用封面封底素材位于 `assets/covers/`，来自
   [Figma 通用版本](https://www.figma.com/design/PmX9Uvz9l6lwoFsAkyVSbs/cecemate?node-id=48-11708)。
-  配置记录原画框 ID 和标题日期位置。底图等比放置，版面比例保留原 826 × 1173 画布。
+  配置记录每套原画框 ID、标题和日期的字体及定位。标题使用阿里妈妈数黑体，
+  日期使用 Roboto Medium，中文日期由 CJK 字体补齐。生成环境缺少设计字体时，使用
+  Noto Sans CJK SC。按 Figma 字形验收时，生成环境与打开 Word 的设备均需安装设计字体。
+  底图保留原画布像素，只延展左右边缘以铺满 A4。
 
 ## 输出命名
 

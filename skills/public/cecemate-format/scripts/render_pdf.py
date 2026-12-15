@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from covers import ART_SCALE, ART_WIDTH, PAGE_HEIGHT_PT, PAGE_INSET_PT, cover_date, fit_text, select_pair
+from covers import PAGE_HEIGHT_PT, PAGE_WIDTH_PT, cover_date, fit_text, select_pair
 
 import content_blocks
 from naming import output_stem
@@ -57,21 +57,20 @@ def _meta_html(meta: dict) -> str:
 def _artwork(catalog, meta: dict, assets: Path, side: str) -> str:
     url = f"{catalog.name}-{side}.png"
     shutil.copyfile(catalog.asset(side, "png"), assets / url)
-    width = ART_WIDTH * ART_SCALE
     image = (
-        f'<img src="assets/{url}" alt="" style="left:{PAGE_INSET_PT}pt;top:0;'
-        f'width:{width}pt;height:{PAGE_HEIGHT_PT}pt">'
+        f'<img src="assets/{url}" alt="" style="left:0;top:0;'
+        f'width:{PAGE_WIDTH_PT}pt;height:{PAGE_HEIGHT_PT}pt">'
     )
     labels = []
     if side == "front":
         for text, slot, limit in ((meta["title"], catalog.title, 3), (cover_date(meta), catalog.date, 1)):
             x, y, width, _ = slot.page_box()
             lines, size = fit_text(str(text), slot, limit)
-            font = content_blocks._esc(_css_string(slot.font))
+            font = content_blocks._esc(_css_string("Roboto" if slot.font == "Roboto Medium" else slot.font))
             style = (
                 f"top:{y}pt;left:{x}pt;width:{width}pt;font-size:{size}pt;color:#{slot.color};"
                 f'font-family:&quot;{font}&quot;,&quot;Noto Sans CJK SC&quot;,sans-serif;'
-                f"font-weight:{700 if slot.bold else 400}"
+                f"font-weight:{slot.weight};line-height:{slot.leading}"
             )
             value = "<br>".join(content_blocks._esc(line) for line in lines)
             labels.append(f'<p class="artwork-text" style="{style}">{value}</p>')

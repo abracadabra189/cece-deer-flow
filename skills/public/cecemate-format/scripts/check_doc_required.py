@@ -25,7 +25,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from covers import ART_HEIGHT, ART_WIDTH, ROOT
+from covers import PAGE_HEIGHT_PT, PAGE_WIDTH_PT, ROOT
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
@@ -243,7 +243,7 @@ def validate(path: Path, config_path: Path, *, allow_placeholders: bool = False)
                         cy = extent.get("cy", "") if extent is not None else ""
                         if not cx.isdecimal() or not cy.isdecimal() or part not in archive.namelist():
                             issues.append("D-COVER-ART：封面或封底缺少全页内嵌素材。")
-                        elif abs(int(cy) - 10_692_000) > EMU_TOLERANCE or abs(int(cx) * ART_HEIGHT / ART_WIDTH - int(cy)) > EMU_TOLERANCE:
+                        elif abs(int(cy) - PAGE_HEIGHT_PT * 12700) > EMU_TOLERANCE or abs(int(cx) - PAGE_WIDTH_PT * 12700) > EMU_TOLERANCE:
                             issues.append("D-COVER-ART：封面或封底必须按原比例铺满页面。")
                         elif not asset.is_file() or archive.read(part) != asset.read_bytes():
                             issues.append(f"D-COVER-ART：{side} 素材与配对登记的原图不符。")

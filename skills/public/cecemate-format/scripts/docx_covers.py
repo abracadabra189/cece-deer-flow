@@ -1,12 +1,29 @@
 """Place Figma artwork behind editable Word cover text."""
 
+from functools import lru_cache
+from subprocess import DEVNULL, CalledProcessError, TimeoutExpired, check_output
+
 from docx.enum.section import WD_SECTION
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
-from docx.oxml import OxmlElement
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
+from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
+from lxml import etree
 
-from covers import ART_SCALE, ART_WIDTH, PAGE_HEIGHT_PT, PAGE_INSET_PT, cover_date, fit_text
+from covers import ART_SCALE, PAGE_HEIGHT_PT, PAGE_WIDTH_PT, cover_date, fit_text
+
+FALLBACK_FONT = "Noto Sans CJK SC"
+
+
+@lru_cache(maxsize=8)
+def _cover_font(family: str) -> str:
+    """Use a known fallback in the sandbox if the design font is unavailable."""
+    try:
+        installed = check_output(["fc-list", f":family={family}", "family"], text=True, stderr=DEVNULL, timeout=3)
+    except (OSError, CalledProcessError, TimeoutExpired):
+        return family
+    return family if installed.strip() else FALLBACK_FONT
 
 
 def _artwork(paragraph, path, label):
@@ -14,7 +31,7 @@ def _artwork(paragraph, path, label):
     paragraph.paragraph_format.space_before = Pt(0)
     paragraph.paragraph_format.space_after = Pt(0)
     run = paragraph.add_run()
-    inline = run.add_picture(str(path), width=Pt(ART_WIDTH * ART_SCALE), height=Pt(PAGE_HEIGHT_PT))._inline
+    inline = run.add_picture(str(path), width=Pt(PAGE_WIDTH_PT), height=Pt(PAGE_HEIGHT_PT))._inline
     inline.docPr.set("descr", label)
     anchor = OxmlElement("wp:anchor")
     for key, value in {
@@ -26,11 +43,11 @@ def _artwork(paragraph, path, label):
     point.set("x", "0")
     point.set("y", "0")
     anchor.append(point)
-    for axis, offset in (("H", PAGE_INSET_PT), ("V", 0)):
+    for axis in ("H", "V"):
         position = OxmlElement(f"wp:position{axis}")
         position.set("relativeFrom", "page")
         coordinate = OxmlElement("wp:posOffset")
-        coordinate.text = str(round(Pt(offset)))
+        coordinate.text = "0"
         position.append(coordinate)
         anchor.append(position)
     anchor.append(inline.extent)
@@ -43,6 +60,9 @@ def _artwork(paragraph, path, label):
 def _text(paragraph, text, slot, max_lines):
     x, y, width, height = slot.page_box()
     lines, size = fit_text(text, slot, max_lines)
+    if max_lines == 1:
+        # Keep the date frame from wrapping when Word substitutes a wider font.
+        width += 40 * ART_SCALE
     props = paragraph._p.get_or_add_pPr()
     frame = OxmlElement("w:framePr")
     for key, value in {
@@ -52,7 +72,7 @@ def _text(paragraph, text, slot, max_lines):
         frame.set(qn(f"w:{key}"), str(value))
     props.insert(1, frame)
     fmt = paragraph.paragraph_format
-    fmt.line_spacing = Pt(size * 1.15)
+    fmt.line_spacing = Pt(size * slot.leading)
     fmt.space_before = Pt(0)
     fmt.space_after = Pt(0)
     fmt.keep_with_next = False
@@ -61,9 +81,14 @@ def _text(paragraph, text, slot, max_lines):
     fmt.first_line_indent = Pt(0)
     fmt.left_indent = Pt(0)
     fmt.right_indent = Pt(0)
+    for name in ("autoSpaceDE", "autoSpaceDN"):
+        spacing = OxmlElement(f"w:{name}")
+        spacing.set(qn("w:val"), "0")
+        props.insert_element_before(spacing, "w:bidi", "w:snapToGrid", "w:spacing", "w:ind", "w:jc")
     run = paragraph.add_run()
-    run.font.name = slot.font
-    run._r.get_or_add_rPr().rFonts.set(qn("w:eastAsia"), slot.font)
+    run.font.name = _cover_font(slot.font)
+    east_asia = FALLBACK_FONT if slot.font == "Roboto Medium" else run.font.name
+    run._r.get_or_add_rPr().rFonts.set(qn("w:eastAsia"), east_asia)
     run.font.size = Pt(size)
     run.font.bold = slot.bold
     run.font.color.rgb = RGBColor.from_string(slot.color)
@@ -71,6 +96,30 @@ def _text(paragraph, text, slot, max_lines):
         if index:
             run.add_break(WD_BREAK.LINE)
         run.add_text(line)
+
+
+def _add_font_aliases(doc, families):
+    try:
+        fonts = doc.part.part_related_by(RT.FONT_TABLE)
+    except KeyError:
+        return
+    table = parse_xml(fonts.blob)
+    existing = {font.get(qn("w:name")): font for font in table}
+    for family in families:
+        font = existing.get(family)
+        if font is None:
+            font = OxmlElement("w:font")
+            font.set(qn("w:name"), family)
+            table.append(font)
+        if font.find(qn("w:altName")) is None:
+            alternate = OxmlElement("w:altName")
+            alternate.set(qn("w:val"), FALLBACK_FONT)
+            font.insert(0, alternate)
+        if font.find(qn("w:family")) is None:
+            family_type = OxmlElement("w:family")
+            family_type.set(qn("w:val"), "swiss")
+            font.append(family_type)
+    fonts._blob = etree.tostring(table, encoding="UTF-8", standalone=True)
 
 
 def apply_front(doc, pair, meta):
@@ -81,6 +130,7 @@ def apply_front(doc, pair, meta):
         cover.append(paragraph)
     if len(cover) < 3:
         raise ValueError("Word template has no independent cover section")
+    _add_font_aliases(doc, (pair.title.font, pair.date.font))
     artwork, title, date, *extra = cover
     for paragraph in (artwork, title, date):
         paragraph.clear()
