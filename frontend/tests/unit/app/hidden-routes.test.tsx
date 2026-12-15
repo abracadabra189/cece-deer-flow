@@ -4,10 +4,11 @@ import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 const notFound = rs.fn();
+const agentsFeature = { enabled: true, isLoading: false };
 
 rs.mock("next/navigation", () => ({ notFound }));
 rs.mock("@/core/agents", () => ({
-  useAgentsApiEnabled: () => ({ enabled: true, isLoading: false }),
+  useAgentsApiEnabled: () => agentsFeature,
 }));
 rs.mock("@/core/i18n/hooks", () => ({
   useI18n: () => ({ t: { common: { loading: "加载中" } } }),
@@ -28,14 +29,37 @@ async function expectNotFound(route: () => unknown | Promise<unknown>) {
   expect(notFound).toHaveBeenCalledTimes(1);
 }
 
-describe("hidden product routes", () => {
-  beforeEach(() => notFound.mockClear());
+describe("custom Agent routes", () => {
+  beforeEach(() => {
+    notFound.mockClear();
+    agentsFeature.enabled = true;
+  });
 
-  it("returns 404 for the custom Agent route tree", async () => {
+  it("renders the route when the Agents API is enabled", async () => {
     const { default: AgentsLayout } =
       await import("@/app/workspace/agents/layout");
-    await expectNotFound(AgentsLayout);
+    expect(AgentsLayout({ children: "Agent gallery" })).toMatchObject({
+      props: { children: "Agent gallery" },
+    });
+    expect(notFound).not.toHaveBeenCalled();
   });
+
+  it("displays the feature-disabled notice when the Agents API is off", async () => {
+    agentsFeature.enabled = false;
+    const { default: AgentsLayout } =
+      await import("@/app/workspace/agents/layout");
+    const { AgentsFeatureDisabled } =
+      await import("@/components/workspace/agents/agents-feature-disabled");
+
+    expect(AgentsLayout({ children: "Agent gallery" })).toMatchObject({
+      type: AgentsFeatureDisabled,
+    });
+    expect(notFound).not.toHaveBeenCalled();
+  });
+});
+
+describe("hidden product routes", () => {
+  beforeEach(() => notFound.mockClear());
 
   it("returns 404 for the capability center", async () => {
     const { default: CapabilitiesPage } =

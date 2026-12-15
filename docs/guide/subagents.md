@@ -152,6 +152,9 @@ historical text; encoded media and URL sources are preserved without decoding.
 For a manual, synthetic comparison of complete handoffs and snapshots, see the
 [context snapshot evaluation](../../backend/scripts/benchmark/context_snapshot/README.md).
 
+Open `/workspace/agents` to manage Custom Agents. When the deployment disables
+the Custom Agents API, the page displays a feature-disabled notice.
+
 Custom Agents support an optional Unicode display name, including Chinese and
 emoji. Open an agent's **Agent settings → Display name** to set it (up to 100
 Unicode code points), or leave it blank to show the existing identifier. Control

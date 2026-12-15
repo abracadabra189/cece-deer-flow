@@ -681,6 +681,29 @@ def test_p0_renderer_and_template_fixes(tmp_path: Path) -> None:
     assert "position:absolute;left:0.00cm;top:0.00cm" in doc.paragraphs[-1]._p.xml
     assert "back_cover.png" in doc.paragraphs[-1]._p.xml
 
+    # 5. TOC page-number parser maps LibreOffice PDF text cleanly back to bookmark -> page number
+    sample_pdf_pages = [
+        "封面",
+        "摘要\n内容",
+        "目录\n一、报告概述\n1\n1.1 监测说明\n1\n二、行业分析\n3\n2.1 生物医药\n3\n",
+        "一、报告概述\n正文",
+    ]
+    parsed_pages = rdr._parse_toc_page_numbers(
+        sample_pdf_pages,
+        [
+            (1, "一、报告概述", "_sec_h_11"),
+            (2, "1.1 监测说明", "_sec_h_12"),
+            (1, "二、行业分析", "_sec_h_13"),
+            (2, "2.1 生物医药", "_sec_h_14"),
+        ],
+    )
+    assert parsed_pages == {
+        "_sec_h_11": "1",
+        "_sec_h_12": "1",
+        "_sec_h_13": "3",
+        "_sec_h_14": "3",
+    }
+
 
 def test_web_news_extraction_auth_and_url_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("QWEN_ENHANCED_SEARCH_AUTHORIZATION", raising=False)

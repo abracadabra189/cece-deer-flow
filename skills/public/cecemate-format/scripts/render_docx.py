@@ -60,6 +60,138 @@ def _replace_placeholders(doc: Document, values: dict[str, str]) -> None:
             replace_in_paragraph(paragraph)
 
 
+def _layout_table(table):
+    """Use fixed widths because the browser renderer ignores Word tab stops."""
+    table.autofit = False
+    props = table._tbl.tblPr
+    margins = OxmlElement("w:tblCellMar")
+    for side in ("top", "left", "bottom", "right"):
+        margin = OxmlElement("w:" + side)
+        margin.set(qn("w:type"), "dxa")
+        margin.set(qn("w:w"), "0")
+        margins.append(margin)
+    props.append(margins)
+
+
+def _layout_headers(doc):
+    seen = set()
+    for section in doc.sections:
+        header = section.header
+        if header.part in seen:
+            continue
+        seen.add(header.part)
+        for paragraph in header.paragraphs:
+            if not paragraph._p.xpath(".//w:drawing") or not paragraph._p.xpath("./w:r/w:tab"):
+                continue
+            width = section.page_width - section.left_margin - section.right_margin
+            table = header.add_table(1, 2, width)
+            _layout_table(table)
+            row = table.rows[0]
+            for column, cell, size in zip(table.columns, row.cells, (Cm(3.2), width - Cm(3.2))):
+                column.width = cell.width = size
+                cell.vertical_alignment = WD_ALIGN_VERTICAL.BOTTOM
+                cell._tc.remove(cell.paragraphs[0]._p)
+            for index, cell in enumerate(row.cells):
+                part = deepcopy(paragraph._p)
+                for run in part.xpath("./w:r"):
+                    if bool(run.xpath("./w:drawing")) != (index == 0):
+                        part.remove(run)
+                for tab in part.xpath("./w:r/w:tab"):
+                    tab.getparent().remove(tab)
+                cell._tc.append(part)
+                cell.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT if index else WD_ALIGN_PARAGRAPH.LEFT
+            paragraph._p.addprevious(table._tbl)
+            paragraph.clear()
+            if paragraph._p.pPr is not None:
+                paragraph._p.remove(paragraph._p.pPr)
+            paragraph.style = "Normal"
+            paragraph.paragraph_format.line_spacing = Pt(1)
+            paragraph.paragraph_format.space_after = Pt(0)
+
+
+def _page_reference(paragraph, anchor, number):
+    for kind in ("begin", "separate", "end"):
+        field = OxmlElement("w:fldChar")
+        field.set(qn("w:fldCharType"), kind)
+        paragraph.add_run()._r.append(field)
+        if kind == "begin":
+            instruction = OxmlElement("w:instrText")
+            instruction.set(qn("xml:space"), "preserve")
+            instruction.text = f" PAGEREF {anchor} \\h "
+            paragraph.add_run()._r.append(instruction)
+        elif kind == "separate":
+            paragraph.add_run(number).font.size = Pt(10)
+
+
+def _layout_toc(doc):
+    """Reuse Writer's heading bookmarks and cached numbers, including body page resets."""
+    from covers import _advance
+
+    for content in doc._element.xpath("//w:sdtContent[w:p/w:r/w:instrText[contains(., 'TOC ')]]"):
+        # Writer leaves an empty TOCEntry after the index. Keep section boundaries.
+        container = content.getparent()
+        after = container.getnext()
+        if (after is not None and after.tag == qn("w:p")
+                and after.xpath("./w:pPr/w:pStyle/@w:val") == ["TOCEntry"]
+                and not after.xpath(".//w:t | .//w:sectPr | .//w:br | .//w:drawing")):
+            after.getparent().remove(after)
+        entries = []
+        for paragraph in content.findall(qn("w:p")):
+            links = paragraph.xpath("./w:hyperlink[@w:anchor]")
+            if not links:
+                raise ValueError("Missing TOC heading link")
+            link = links[0]
+            label, separator, number = "".join(
+                "\t" if node.tag == qn("w:tab") else node.text or ""
+                for node in link.xpath(".//w:t | .//w:tab")
+            ).rpartition("\t")
+            if not separator or not label or not number.isdecimal():
+                raise ValueError("Invalid TOC entry")
+            style = paragraph.xpath("./w:pPr/w:pStyle/@w:val")[0]
+            level = int(style[-1]) if style[-1].isdigit() else 1
+            entries.append((label, number, link.get(qn("w:anchor")), level))
+
+        for paragraph in content.findall(qn("w:p")):
+            content.remove(paragraph)
+        for label, number, anchor, level in entries:
+            table = doc.add_table(rows=1, cols=3)
+            _layout_table(table)
+            content.append(table._tbl)
+            row = table.rows[0]
+            row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+            indent = 14 * (level - 1)
+            size = 10.5 if level == 1 else 10
+            label_width = min(416, indent + _advance(label) * size + 10)
+            widths = (Pt(label_width), Twips(CONTENT_TWIPS) - Pt(label_width + 28), Pt(28))
+            for column, cell, width in zip(table.columns, row.cells, widths):
+                column.width = cell.width = width
+                cell.vertical_alignment = WD_ALIGN_VERTICAL.BOTTOM
+                fmt = cell.paragraphs[0].paragraph_format
+                fmt.space_before = fmt.space_after = Pt(0)
+                fmt.line_spacing = Pt(19)
+                fmt.first_line_indent = Pt(0)
+            title, leader, page = (cell.paragraphs[0] for cell in row.cells)
+            title.paragraph_format.left_indent = Pt(indent)
+            run = title.add_run(label)
+            run.bold = level == 1
+            run.font.size = Pt(size)
+            hyperlink = OxmlElement("w:hyperlink")
+            hyperlink.set(qn("w:anchor"), anchor)
+            hyperlink.append(run._r)
+            title._p.append(hyperlink)
+            borders = OxmlElement("w:pBdr")
+            bottom = OxmlElement("w:bottom")
+            for key, value in dict(val="dotted", sz="5", color="8494AA", space="0").items():
+                bottom.set(qn("w:" + key), value)
+            borders.append(bottom)
+            leader._p.get_or_add_pPr().insert(0, borders)
+            leader.paragraph_format.space_after = Pt(5)
+            leader.paragraph_format.line_spacing = Pt(10)
+            leader.add_run(" ").font.size = Pt(1)
+            page.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            _page_reference(page, anchor, number)
+
+
 def _cover_meta(meta: dict) -> str:
     lines = [
         f"报告主体：{meta.get('title') or '—'}",
@@ -661,12 +793,15 @@ class DocxRenderer:
                 staged = Path(directory) / self.docx_path.name
                 self.doc.save(staged)
                 update_fields(staged)
+                updated = Document(staged)
                 if pair:
-                    updated = Document(staged)
                     restore_covers(updated, pair, meta)
-                    updated.save(staged)
+                _layout_toc(updated)
+                _layout_headers(updated)
+                updated.save(staged)
                 staged.replace(self.docx_path)
         else:
+            _layout_headers(self.doc)
             self.doc.save(self.docx_path)
         return self.docx_path
 

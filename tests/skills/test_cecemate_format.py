@@ -174,7 +174,7 @@ def test_word_cover_supports_templates_without_a_font_table(monkeypatch):
 def test_skill_entrypoint_is_discoverable() -> None:
     content = (SKILL / "SKILL.md").read_text(encoding="utf-8")
     assert "name: cecemate-format" in content
-    assert "display_name: CeCeMate 格式交付" in content
+    assert "display_name: CeCeMate产物视觉规范" in content
     assert "references/content-schema.md" in content
 
 
@@ -717,6 +717,23 @@ def test_docx_toc_is_updated_before_delivery(tmp_path: Path) -> None:
     assert "TOC" in document
     assert "TOC " not in document.split("</w:sectPr>", 1)[0]
     assert "_Toc" in document
+    from docx import Document
+
+    rendered = Document(out / f"{payload['meta']['title']}.docx")
+    toc = rendered._element.xpath("//w:sdtContent/w:tbl")
+    assert len(toc) == 1
+    row = toc[0].tr_lst[0]
+    label, leader, page = row.tc_lst
+    anchor = label.xpath(".//w:hyperlink/@w:anchor")[0]
+    assert anchor in rendered._element.xpath("//w:bookmarkStart/@w:name")
+    assert leader.xpath(".//w:pBdr/w:bottom/@w:val") == ["dotted"]
+    assert page.xpath(".//w:jc/@w:val") == ["right"]
+    assert page.xpath(".//w:t/text()") == ["1"]
+    assert f"PAGEREF {anchor}" in page.xpath(".//w:instrText/text()")[0]
+    header = rendered.sections[1].header.tables[0]
+    assert header.cell(0, 0)._tc.xpath(".//w:drawing")
+    assert header.cell(0, 1).text == payload["meta"]["title"]
+    assert header.cell(0, 1)._tc.xpath(".//w:jc/@w:val") == ["right"]
     assert "右键更新目录" not in document
     assert "updateFields" in settings
 

@@ -133,7 +133,8 @@ PDF 全部由 `scripts/render.py` 从同一份 JSON 确定性渲染。不要手�
 - `meta.chapter_page_break` 默认 `false`，正文连续排版；设为 `true` 可恢复每章分页。
   摘要标题标记 `region: summary`，正文首标题标记 `region: body`，具体见内容结构规范。
   封面、目录、摘要不显示页码，正文从 1 开始，目录只收录正文标题。
-  目录交付前由 LibreOffice 更新，沙箱需有 LibreOffice 和 UNO Python（Linux 为 python3-uno）。
+  目录交付前由 LibreOffice 更新，生成脚本将目录排成无边框表格，保留标题链接与 PAGEREF 动态页码。
+  增删或改名章节后需重新生成目录。沙箱需有 LibreOffice 和 UNO Python（Linux 为 python3-uno）。
   可用 `CECE_UNO_PYTHON` 指定 UNO Python，依赖缺失时渲染明确报错，不会交付占位页码。
 - `check_web_required.py` 只检查 Logo 与免责声明；`check_doc_required.py`、
   `check_pdf_required.py` 保持各自现有的品牌与交付完整性检查。视觉验收按上述抽查范围；

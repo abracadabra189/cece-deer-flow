@@ -113,10 +113,10 @@ lead_prompt_overlay:
 
 models:
   - &cece_model_defaults
-    name: deepseek-v4.1-flash1021
+    name: deepseek-v4.1-flash-1214
     display_name: DeepSeek V4.1 Flash
     use: langchain_openai:ChatOpenAI
-    model: deepseek-v4.1-flash-1017
+    model: deepseek-v4.1-flash-1214
     supports_vision: true
     max_tokens: 65536
     context_window: 1000000
