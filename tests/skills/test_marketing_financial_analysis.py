@@ -868,7 +868,7 @@ def test_positive_cashflow_period_comparison_fin_inst_and_excel_header(tmp_path:
     # 1) Cashflow contradiction fixed in both eight-dim risks & fraud scans
     risk_ids = {r["id"] for r in base_fields["risks"]}
     assert "cashflow-statement-pending" not in risk_ids
-    assert "cashflow-bank-flow-pending" in risk_ids
+    assert "cashflow-operating-positive" in risk_ids
     scans_by_id = {s["id"]: s for g in base_fields["fraudScans"].values() for s in g["scans"]}
     assert scans_by_id["fraud-profit-ocf-gap"]["status"] == "clear"
     assert "净现比" in scans_by_id["fraud-profit-ocf-gap"]["evidence"]
@@ -1001,6 +1001,70 @@ def test_hydc_quarterly_collection_single_quarter_derivation_and_fraud_spike(tmp
     profit_dim = next(d for d in base_fields["financialAnalysis"] if d["id"] == "profitability")
     rev_row = next(r for r in profit_dim["rows"] if r["name"] == "营业收入")
     assert len(rev_row["values"]) <= 6
+
+    # D) 4 upgraded fraud scans are evaluated (not unknown), leaving only truly offline items unknown
+    assert scans_by_id["fraud-profit-margin-anomaly"]["status"] == "clear"
+    assert scans_by_id["fraud-profit-nonrecurring"]["status"] in ("clear", "attention")
+    assert scans_by_id["fraud-debt-maturity-cliff"]["status"] in ("clear", "attention")
+    assert scans_by_id["fraud-debt-other-ar-ap"]["status"] in ("clear", "attention")
+    unknown_ids = {s["id"] for s in scans_by_id.values() if s["status"] == "unknown"}
+    assert unknown_ids == {"fraud-rev-tax-invoice", "fraud-rev-physical-match", "fraud-debt-pledge"}
+
+    # E) calculate_indicators.py now computes quarterly YoY receivables_growth & annual turnover days
+    metrics_data = json.loads((work_dir / "metrics.json").read_text(encoding="utf-8"))
+    metric_ids_by_period = {(m["metric_id"], m["period"]) for m in metrics_data["metrics"]}
+    assert ("revenue_growth", "2026Q1") in metric_ids_by_period
+    assert ("revenue_growth", "2026Q1-Q3") in metric_ids_by_period
+    assert ("receivables_growth", "2026Q1-Q3") in metric_ids_by_period
+    assert ("receivable_turnover_days", "2025") in metric_ids_by_period
+    assert ("inventory_turnover_days", "2025") in metric_ids_by_period
+
+    # F) Supply-chain tiny-sample sanity check catches 1-record 2.9万元 & 2-customer 100% distortion
+    sc_tiny = {
+        "集中度": {"客户前五大占比": "100%"},
+        "客户": [{"名称": "某机构", "金额（万元）": "2.9", "占比": "100%"}],
+    }
+    ok_tiny, reason_tiny = marketing_brief._is_supply_chain_concentration_credible(sc_tiny, 1.0, {"2025": 60.0})
+    assert ok_tiny is False and "抽样口径残缺" in reason_tiny
+    sc_two = {
+        "集中度": {"客户前五大占比": "100%"},
+        "客户": [{"名称": "客户A"}, {"名称": "客户B"}],
+    }
+    ok_two, reason_two = marketing_brief._is_supply_chain_concentration_credible(sc_two, 1.0, {"2025": 1000.0})
+    assert ok_two is False and "抽样口径残缺" in reason_two
+    # Genuine concentration (3.5亿 / 12.5亿 = 28%) remains credible
+    sc_real = _sample_mcp_responses()["get_enterprise_supply_chain"]["数据"]
+    ok_real, _ = marketing_brief._is_supply_chain_concentration_credible(sc_real, 0.562, {"2024": 12.5})
+    assert ok_real is True
+
+    # G) Eight-dim healthy dimensions emit normal/green instead of pending/unknown
+    risks_by_dim = {r["dimension"]: r for r in base_fields["risks"]}
+    for dim in ("data", "operations", "debt", "profit", "cashflow"):
+        assert risks_by_dim[dim]["conclusionStatus"] == "normal", f"{dim} should be normal, got {risks_by_dim[dim]}"
+        assert risks_by_dim[dim]["level"] == "green"
+    assert "缺乏账龄结构" not in risks_by_dim["operations"]["conclusion"]
+    assert "公开附注已披露" in risks_by_dim["operations"]["conclusion"]
+
+    # H) Specialty-note not_calculable items are only emitted for annual periods (no quarterly spam)
+    rd_nc_periods = [x["period"] for x in metrics_data["not_calculable"] if x["metric_id"] == "rd_capitalization_rate"]
+    assert all(len(p) == 4 and p.isdigit() for p in rd_nc_periods)
+
+    # I) Rendered HTML shows 未见异常 for healthy dimensions and 公开数据口径 instead of 用户上传
+    ed = json.loads((work_dir / "editorial.template.json").read_text(encoding="utf-8"))
+    ed["rating"] = "A"
+    ed_path = work_dir / "editorial.json"
+    ed_path.write_text(json.dumps(ed, ensure_ascii=False, indent=2), encoding="utf-8")
+    out_html = tmp_path / "out_q" / "示例科技股份有限公司信贷财务分析报告.html"
+    out_xlsx = tmp_path / "out_q" / "示例科技股份有限公司财务指标附件.xlsx"
+    receipt = render_marketing.render_all(
+        data_dir=work_dir, output_html=out_html, output_xlsx=out_xlsx, editorial_path=ed_path
+    )
+    assert receipt["status"] == "ready", receipt["checks"]["errors"]
+    html_text = out_html.read_text(encoding="utf-8")
+    assert "未见异常" in html_text
+    assert "基于行业洞察（含 HYDC 公开合并三表）" in html_text
+    assert "用户上传《行业洞察" not in html_text
+
 
 
 

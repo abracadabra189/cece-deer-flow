@@ -21,7 +21,7 @@ PDF 全部由 `scripts/render.py` 从同一份 JSON 确定性渲染。不要手�
 
 ## 工作流程
 
-1. 先读 [content.json 结构](references/content-schema.md)，把内容写成结构化 JSON。
+1. 先读 [content.json 结构](references/content-schema.md)，把内容写成结构化 JSON。已有报告只要求转版时，沿用原稿的章节、表格、数字、统计口径及结论。发现源稿数字冲突时，交付说明中标出具体位置，请用户核对。
 2. 在 `/mnt/user-data/workspace/` 下创建工作目录：
 
    ```text
@@ -55,16 +55,11 @@ PDF 全部由 `scripts/render.py` 从同一份 JSON 确定性渲染。不要手�
    可通过 `--cover-pair pair-01` 至 `--cover-pair pair-08` 指定款式，
    或使用 `--cover-pair classic` 输出旧版封面。
 
-4. 交付前跑一次整体校验（`--formats` 要与渲染时一致）：
-
-   ```bash
-   python /mnt/skills/public/cecemate-format/scripts/check_artifact.py \
-     /mnt/user-data/workspace/<名称>/content.json \
-     --out /mnt/user-data/outputs/<名称> \
-     --formats md,html,docx,pdf
-   ```
-
-   脚本写出 `artifact_check.json`，失败时退出码非零。
+4. `render.py` 一次完成渲染和交付校验，通过后直接用 `present_files` 交付用户要求的文件。
+   以命令退出码为准，保留标准错误供定位。默认校验报告为 `artifact_check.json`，
+   可以通过 `--check-report` 写到工作目录。普通交付到此结束。
+   用户明确要求视觉验收或已发现明确版式缺陷时，只看封面、目录和最多一页相关正文。
+   正常续表和页尾留白直接接受，确有内容裁切、重叠或错误页码时定向修正，复渲染一次。
 
 5. HTML 由 `scripts/content_blocks.py` + `templates/web.html` 确定性生成，标题编号与
    DOCX / PDF 一致，SVG 经既有消毒逻辑内联，响应式与单文件约束由模板保证。
@@ -83,8 +78,8 @@ PDF 全部由 `scripts/render.py` 从同一份 JSON 确定性渲染。不要手�
 | `docx` | `scripts/render_docx.py` | Word 文档；可编辑封面标题和日期、页眉、页码域、自动目录、独立封底 |
 | `pdf` | `scripts/render_pdf.py` | WeasyPrint 打印版；标题和日期可选中，带独立封底，同时产出 `<名称>.print.html` |
 
-`render.py` 会按请求顺序逐个调用渲染器，并自动运行对应 checker（`--skip-check` 可跳过）。
-Markdown 没有独立 checker。
+`render.py` 统一运行一次交付校验，各格式的 checker 各执行一次。独立 checker
+和 `check_artifact.py` 用于定位已有文件的问题，`--skip-check` 用于调试。
 
 ## 代码校验（品牌与交付完整性）
 
@@ -104,7 +99,7 @@ Markdown 没有独立 checker。
   正文页眉继续使用 0.55cm Logo，DOCX 校验原始 Logo 字节。旧版封面校验 1.10cm Logo；
 - 免责声明：Web 在 `<main>` 最后一节；DOCX 在正文最后一个非空段落；PDF 在最后
   一页正文（通用版的封底之前）；全文仅一次，页脚不得重复，不得隐藏；
-- DOCX 不得外链图片/对象；HTML 的视觉与工程约束见网页规范，人工复核；
+- DOCX 不得外链图片/对象；HTML 的视觉与工程约束见网页规范；
 - DOCX 是有效 zip，PDF 非空且可打开；
 - DOCX 连续分页符之间没有内容（空白页的常见来源）。
 
@@ -113,8 +108,9 @@ Markdown 没有独立 checker。
 
 ## 文本要求（模型遵守，不由脚本强制）
 
-- 通用版封面的标题和日期优先显示 `meta.title` 和 `meta.period`。完整自然月显示为
-  「YYYY年M月」，部分月份或跨月显示日期范围，没有周期时使用 `meta.date`。
+- 通用版封面使用 `meta.title`，日期统一显示为「YYYY年M月」。优先使用 `meta.cover_month`，
+  其次用 `meta.period` 的统计截止月，周期无法识别时用 `meta.date` 的月份。
+  正文统计起止日保留原稿口径。
   封面固定署名「中国经济信息社上海总部」保留在底图中，封底保留
   Figma 原稿的年份图形和二维码，封底无页码。正文页眉文档名右侧；
 - DOCX 封面独立成节，A4，上下 2.40cm、左右 1.91cm，页脚只有 PAGE 域；
@@ -122,8 +118,8 @@ Markdown 没有独立 checker。
 - 表格 `tblLayout=fixed`、`tblGrid` 列宽、表头跨页重复、行不跨页，数值右对齐；
 - DOCX/PDF 图形宽度不超过 17.18cm、等比缩放；HTML 图形按容器响应式适配。
   静态 SVG 不含脚本、foreignObject、外链；
-- 目录页、分页、空白页、孤行、图表跨页、HTML 视觉层级与响应式等，按
-  `references/doc-spec.md` 和 `references/web-spec.md` 人工复核。
+- 目录页、分页、空白页、图表跨页及 HTML 响应式属于模板回归和专项视觉验收，
+  细则见 `references/doc-spec.md` 和 `references/web-spec.md`。
 
 ## 边界
 
@@ -140,8 +136,8 @@ Markdown 没有独立 checker。
   目录交付前由 LibreOffice 更新，沙箱需有 LibreOffice 和 UNO Python（Linux 为 python3-uno）。
   可用 `CECE_UNO_PYTHON` 指定 UNO Python，依赖缺失时渲染明确报错，不会交付占位页码。
 - `check_web_required.py` 只检查 Logo 与免责声明；`check_doc_required.py`、
-  `check_pdf_required.py` 保持各自现有的品牌与交付完整性检查。HTML 的版式、字体、
-  表格、颜色、图表数据正确性和实际预览仍需人工复核。
+  `check_pdf_required.py` 保持各自现有的品牌与交付完整性检查。视觉验收按上述抽查范围；
+  图表数据口径使用经业务流程核验的输入。
 - DOCX 模板在 `templates/doc.docx`，由 `scripts/build_doc_template.py` 生成；
   不要直接手改模板。
 - 模板与 `assets/logo.png` 在技能目录中是只读的；渲染输出必须写到

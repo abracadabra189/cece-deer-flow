@@ -435,6 +435,14 @@ def build_content_document(
         blocks.append({"type": "heading", "level": 1, "text": "新注册企业追踪"})
         cap_dist = new_reg.get("capital_distribution") or {}
         dist_str = "、".join(f"{k}{v}家" for k, v in cap_dist.items()) if cap_dist else "详见名录"
+        capital_stats = new_reg.get("capital_stats")
+        capital_summary = ""
+        if capital_stats:
+            capital_summary = (
+                f"样本中 {capital_stats['disclosed_count']} 家披露注册资本，"
+                f"合计 {capital_stats['total_wan']:,.2f} 万元，均值 {capital_stats['mean_wan']:,.2f} 万元，"
+                f"中位数 {capital_stats['median_wan']:,.2f} 万元。"
+            )
         nr_summary = str(editorial.get("new_registered_summary") or "").strip()
         blocks.append(
             {
@@ -442,6 +450,7 @@ def build_content_document(
                 "text": (
                     f"监测周期内目标区域共新注册企业 {new_reg['total_count']} 家，按量级归入「{new_reg['tier_label']}」口径处理；"
                     f"样本注册资本分布为：{dist_str}。"
+                    + capital_summary
                     + (f"\n\n{nr_summary}" if nr_summary else "")
                 ),
             }

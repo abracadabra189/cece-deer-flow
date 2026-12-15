@@ -18,26 +18,16 @@ import subprocess
 import sys
 from pathlib import Path
 
+from check_artifact import DEFAULT_CONFIG, FORMATS, check, parse_formats, write_report
 from utf8_env import child_env
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-FORMATS = ("md", "html", "docx", "pdf")
 SCRIPTS = {
     "md": "render_md.py",
     "html": "content_blocks.py",
     "docx": "render_docx.py",
     "pdf": "render_pdf.py",
 }
-
-
-def parse_formats(raw: str) -> list[str]:
-    requested = [item.strip().lower() for item in raw.split(",") if item.strip()]
-    if not requested:
-        raise ValueError(f"--formats 至少选择一个：{', '.join(FORMATS)}")
-    unknown = sorted(set(requested) - set(FORMATS))
-    if unknown:
-        raise ValueError(f"未知格式：{', '.join(unknown)}；可选：{', '.join(FORMATS)}")
-    return [fmt for fmt in FORMATS if fmt in requested]
 
 
 def main() -> int:
@@ -50,6 +40,7 @@ def main() -> int:
         help=f"逗号分隔：{', '.join(FORMATS)}；默认只生成 docx",
     )
     parser.add_argument("--skip-check", action="store_true")
+    parser.add_argument("--check-report", type=Path, help="校验报告路径，默认写到产物目录")
     parser.add_argument("--cover-pair", default="auto", help="auto, classic, or a configured cover pair ID")
     args = parser.parse_args()
 
@@ -60,12 +51,12 @@ def main() -> int:
         return 1
 
     env = child_env()
+    rendered = {}
+    failure = None
     for fmt in formats:
-        command = [sys.executable, str(SCRIPT_DIR / SCRIPTS[fmt]), str(args.content), "--out", str(args.out)]
+        command = [sys.executable, str(SCRIPT_DIR / SCRIPTS[fmt]), str(args.content), "--out", str(args.out), "--skip-check"]
         if fmt in {"docx", "pdf"}:
             command += ["--cover-pair", args.cover_pair]
-        if args.skip_check:
-            command.append("--skip-check")
         result = subprocess.run(
             command,
             text=True,
@@ -77,9 +68,25 @@ def main() -> int:
         )
         if result.returncode != 0:
             print(result.stderr or result.stdout, file=sys.stderr)
-            return result.returncode
-        print(result.stdout.strip())
-    return 0
+            failure = result.returncode
+            break
+        rendered[fmt] = result.stdout.strip()
+
+    if not args.skip_check and rendered:
+        report = check(args.content, args.out, list(rendered), DEFAULT_CONFIG)
+        destination = args.check_report or args.out / "artifact_check.json"
+        try:
+            write_report(report, destination)
+        except OSError as exc:
+            print(f"校验失败：无法写入 {destination}：{exc}", file=sys.stderr)
+            return 1
+        if not report["ok"]:
+            print("产物校验未通过：", file=sys.stderr)
+            print("\n".join(f"- {issue}" for issue in report["issues"]), file=sys.stderr)
+            return 1
+    for output in rendered.values():
+        print(output)
+    return failure or 0
 
 
 if __name__ == "__main__":

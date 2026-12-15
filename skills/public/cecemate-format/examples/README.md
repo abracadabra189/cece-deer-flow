@@ -10,12 +10,10 @@ python scripts/render.py examples/sample-content.json --out /tmp/cecemate-sample
 # 明确要 Markdown + HTML + DOCX
 python scripts/render.py examples/sample-content.json --out /tmp/cecemate-sample --formats md,html,docx
 
-# 交付前整体校验（--formats 要与渲染时一致）
-python scripts/check_artifact.py examples/sample-content.json --out /tmp/cecemate-sample --formats md,html,docx
 ```
 
-`render.py` 已经自动运行所选格式的 checker；`check_artifact.py` 在此之上做跨格式一致性
-校验并写出 `artifact_check.json`。
+`render.py` 渲染后统一运行所选格式的 checker 和跨格式一致性校验，并写出
+`artifact_check.json`。
 
 多格式输出示例：
 
@@ -37,6 +35,6 @@ python scripts/check_artifact.py examples/sample-content.json --out /tmp/cecemat
 - HTML 由 `scripts/content_blocks.py` + `templates/web.html` 生成，不要手写页面；
 - DOCX 目录是 Word TOC 域，交付前由 LibreOffice 更新页码；缺少 LibreOffice / UNO Python
   时渲染会明确报错；
-- HTML checker 只校验 Logo 与免责声明；DOCX/PDF checker 保持各自的交付完整性校验；
-  版式、配色与图表数据正确性仍需人工复核；
+- HTML checker 校验 Logo 与免责声明，DOCX/PDF checker 校验各自的交付完整性。
+  版式检查适用于模板回归和专项视觉验收；
 - 表格 `width_cm` 在 DOCX 中必填。

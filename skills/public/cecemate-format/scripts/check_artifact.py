@@ -524,6 +524,11 @@ def check(
     return report
 
 
+def write_report(report: dict, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="校验 CeCeMate content.json 与多格式产物")
     parser.add_argument("content", type=Path, help="content.json")
@@ -546,10 +551,7 @@ def main() -> int:
     report = check(args.content, args.out, formats, args.config)
     destination = args.report or (args.out / "artifact_check.json")
     try:
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(
-            json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-        )
+        write_report(report, destination)
     except OSError as exc:
         print(f"校验失败：无法写入 {destination}：{exc}", file=sys.stderr)
         return 1

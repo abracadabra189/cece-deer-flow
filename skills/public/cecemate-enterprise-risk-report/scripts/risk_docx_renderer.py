@@ -134,8 +134,9 @@ def _add_behind_page_image(
     height_cm: float = A4_HEIGHT_CM,
     pos_x_cm: float = 0.0,
     pos_y_cm: float = 0.0,
+    relative_from: str = "page",
 ) -> None:
-    """Insert an image anchored behind page text at exact page coordinates (Word & LibreOffice compatible)."""
+    """Insert an image anchored behind page text at exact coordinates (Word, LibreOffice & docx-preview compatible)."""
     run = paragraph.add_run()
     inline_shape = run.add_picture(str(image_path), width=Cm(width_cm), height=Cm(height_cm))
     inline = inline_shape._inline
@@ -154,8 +155,8 @@ def _add_behind_page_image(
         'simplePos="0" relativeHeight="251658240" behindDoc="1" locked="1" '
         'layoutInCell="1" allowOverlap="1">'
         '<wp:simplePos x="0" y="0"/>'
-        f'<wp:positionH relativeFrom="page"><wp:posOffset>{px}</wp:posOffset></wp:positionH>'
-        f'<wp:positionV relativeFrom="page"><wp:posOffset>{py}</wp:posOffset></wp:positionV>'
+        f'<wp:positionH relativeFrom="{relative_from}"><wp:posOffset>{px}</wp:posOffset></wp:positionH>'
+        f'<wp:positionV relativeFrom="{relative_from}"><wp:posOffset>{py}</wp:posOffset></wp:positionV>'
         f'<wp:extent cx="{cx}" cy="{cy}"/>'
         '<wp:effectExtent l="0" t="0" r="0" b="0"/>'
         '<wp:wrapNone/>'
@@ -166,6 +167,39 @@ def _add_behind_page_image(
     anchor.append(graphic)
     parent = inline.getparent()
     parent.replace(inline, anchor)
+
+
+def _attach_section_background(
+    section: Any,
+    image_path: Path,
+    *,
+    left_cm: float,
+    top_cm: float,
+    width_cm: float = A4_WIDTH_CM,
+    height_cm: float = A4_HEIGHT_CM,
+) -> None:
+    """Anchor a full-bleed background image in section.header with margin-relative negative offset.
+
+    Keeps the image at exact page (0, 0) behind body text in Word, WPS, LibreOffice, and browser
+    docx-preview (which ignores relativeFrom="page" and behindDoc="1", using header < article z-index).
+    """
+    if not image_path.is_file():
+        return
+    section.header.is_linked_to_previous = False
+    bg_p = section.header.paragraphs[0] if section.header.paragraphs else section.header.add_paragraph()
+    bg_p.text = ""
+    bg_p.paragraph_format.space_before = Pt(0)
+    bg_p.paragraph_format.space_after = Pt(0)
+    bg_p.paragraph_format.line_spacing = Pt(1)
+    _add_behind_page_image(
+        bg_p,
+        image_path,
+        width_cm=width_cm,
+        height_cm=height_cm,
+        pos_x_cm=-left_cm,
+        pos_y_cm=-top_cm,
+        relative_from="margin",
+    )
 
 
 def _set_cell_shading(cell: Any, fill_hex: str) -> None:
@@ -692,16 +726,11 @@ def _render_cover_section(
 ) -> None:
     sec = doc.sections[0]
     right_cm = 4.8 if len((title or "").strip()) <= 20 else 2.6
-    _configure_section_a4(sec, top_cm=4.4, bottom_cm=2.0, left_cm=1.52, right_cm=right_cm)
+    _configure_section_a4(sec, top_cm=4.4, bottom_cm=2.0, left_cm=1.52, right_cm=right_cm, header_cm=4.35)
     _clear_header_footer(sec)
 
-    # Full-bleed cover background (bottom-right dual logo already composited at exact Figma coordinates)
-    bg_p = doc.add_paragraph()
-    bg_p.paragraph_format.space_before = Pt(0)
-    bg_p.paragraph_format.space_after = Pt(0)
-    cover_bg = theme_dir / "cover_bg.png"
-    if cover_bg.is_file():
-        _add_behind_page_image(bg_p, cover_bg, width_cm=A4_WIDTH_CM, height_cm=A4_HEIGHT_CM)
+    # Full-bleed cover background anchored in section.header (zero drift in docx-preview & Word/LibreOffice)
+    _attach_section_background(sec, theme_dir / "cover_bg.png", left_cm=1.52, top_cm=4.4)
 
     # Date badge matching Figma 6721:84907 (bbox-measured transparent PNG for 4-viewer parity & zero clipping)
     _add_cover_date_pill(doc, month_label)
@@ -725,20 +754,13 @@ def _render_cover_section(
 def _render_summary_section(doc: Document, *, shared_dir: Path, summary_paragraphs: list[str]) -> None:
     sec = doc.add_section(WD_SECTION.NEW_PAGE)
     # Keep right margin open for the Figma light-beam while giving enough width to stay on 1 page
-    _configure_section_a4(sec, top_cm=4.5, bottom_cm=2.2, left_cm=2.3, right_cm=4.8)
+    _configure_section_a4(sec, top_cm=4.5, bottom_cm=2.2, left_cm=2.3, right_cm=4.8, header_cm=4.45)
     _clear_header_footer(sec)
     for el in sec._sectPr.findall(qn("w:pgNumType")):
         sec._sectPr.remove(el)
 
-    # Anchor summary_bg.png in the section header so it repeats automatically if summary ever spans 2 pages
-    summary_bg = shared_dir / "summary_bg.png"
-    if summary_bg.is_file():
-        sec.header.is_linked_to_previous = False
-        bg_p = sec.header.paragraphs[0] if sec.header.paragraphs else sec.header.add_paragraph()
-        bg_p.text = ""
-        bg_p.paragraph_format.space_before = Pt(0)
-        bg_p.paragraph_format.space_after = Pt(0)
-        _add_behind_page_image(bg_p, summary_bg, width_cm=A4_WIDTH_CM, height_cm=A4_HEIGHT_CM)
+    # Anchor summary_bg.png in section.header so it repeats on overflow and aligns at (0, 0) in docx-preview
+    _attach_section_background(sec, shared_dir / "summary_bg.png", left_cm=2.3, top_cm=4.5)
 
     hp = doc.add_paragraph()
     hp.paragraph_format.space_before = Pt(0)
@@ -760,18 +782,13 @@ def _render_summary_section(doc: Document, *, shared_dir: Path, summary_paragrap
 
 def _render_toc_section(doc: Document, *, shared_dir: Path, toc_items: list[tuple[int, str, str]]) -> None:
     sec = doc.add_section(WD_SECTION.NEW_PAGE)
-    _configure_section_a4(sec, top_cm=2.2, bottom_cm=2.0, left_cm=1.6, right_cm=1.6)
+    _configure_section_a4(sec, top_cm=2.2, bottom_cm=2.0, left_cm=1.6, right_cm=1.6, header_cm=2.15)
     _clear_header_footer(sec)
     for el in sec._sectPr.findall(qn("w:pgNumType")):
         sec._sectPr.remove(el)
 
-    bg_p = doc.add_paragraph()
-    bg_p.paragraph_format.space_before = Pt(0)
-    bg_p.paragraph_format.space_after = Pt(0)
-    toc_bg = shared_dir / "toc_bg.png"
-    if toc_bg.is_file():
-        # Figma 6721:84760 is 826x200 -> 21.0cm x 5.08cm at top of page
-        _add_behind_page_image(bg_p, toc_bg, width_cm=A4_WIDTH_CM, height_cm=5.08, pos_x_cm=0.0, pos_y_cm=0.0)
+    # Figma 6721:84760 is 826x200 -> 21.0cm x 5.08cm top banner anchored in header for docx-preview parity
+    _attach_section_background(sec, shared_dir / "toc_bg.png", left_cm=1.6, top_cm=2.2, width_cm=A4_WIDTH_CM, height_cm=5.08)
 
     compact = len(toc_items) > 24
     hp = doc.add_paragraph()
@@ -901,8 +918,8 @@ def _render_back_cover_section(doc: Document, *, theme_dir: Path) -> None:
     p.paragraph_format.line_spacing = 1.0
     back_bg = theme_dir / "back_cover.png"
     if back_bg.is_file():
-        # Page-anchored full-bleed back cover (zero white margin, no trailing blank page)
-        _add_behind_page_image(p, back_bg, width_cm=A4_WIDTH_CM, height_cm=A4_HEIGHT_CM)
+        # Page-anchored full-bleed back cover (zero margin -> (0, 0) in Word, LibreOffice & docx-preview)
+        _add_behind_page_image(p, back_bg, width_cm=A4_WIDTH_CM, height_cm=A4_HEIGHT_CM, relative_from="page")
 
 
 def render_risk_docx(

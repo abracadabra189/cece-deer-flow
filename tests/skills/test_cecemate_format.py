@@ -70,16 +70,37 @@ def test_brand_config_and_logo_hash_match() -> None:
     [
         ("2026-11-01 至 2026-11-30", "2026年11月"),
         ("2028-02-01–2028-02-29", "2028年2月"),
-        ("2026-11-23–2026-11-29", "2026.11.23–11.29"),
-        ("2026-12-28 至 2027-01-03", "2026.12.28–2027.01.03"),
-        ("", "2026年11月18日"),
+        ("2026-12-08 至 2026-12-15", "2026年12月"),
+        ("2026-11-23–2026-11-29", "2026年11月"),
+        ("2026-12-28 至 2027-01-03", "2027年1月"),
+        ("2026年12月28日至2027年1月3日", "2027年1月"),
+        ("2026-09", "2026年9月"),
+        ("最近一周", "2026年11月"),
+        ("", "2026年11月"),
     ],
 )
-def test_cover_date_uses_monthly_period_for_a_full_calendar_month(monkeypatch, period, expected):
+def test_cover_date_always_displays_year_and_month(monkeypatch, period, expected):
     monkeypatch.syspath_prepend(str(SCRIPTS))
     from covers import cover_date
 
     assert cover_date({"period": period, "date": "2026-11-18"}) == expected
+
+
+def test_cover_uses_reporting_month_without_changing_the_observation_period(monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    from covers import cover_date
+
+    period = "2026-12-01 至 2026-12-15"
+    meta = {"title": "江苏省生物制造产业新成立企业风险监控月报", "period": period, "date": "2027-01-02"}
+    assert cover_date(meta) == "2026年12月"
+    assert meta["period"] == period
+    assert cover_date({**meta, "title": "企业风险简报"}) == "2026年12月"
+    assert cover_date({**meta, "period": "2026-12-20 至 2027-01-02"}) == "2027年1月"
+    assert cover_date({**meta, "cover_month": "2026-11"}) == "2026年11月"
+    with pytest.raises(ValueError, match="meta.cover_month"):
+        cover_date({**meta, "cover_month": "2026-13"})
+    with pytest.raises(ValueError, match="meta.cover_month"):
+        cover_date({"period": "最近一周", "date": "待定"})
 
 
 def test_all_cover_pairs_keep_figma_type_and_wrap_report_titles(monkeypatch):
@@ -147,7 +168,7 @@ def test_word_cover_supports_templates_without_a_font_table(monkeypatch):
     meta = {"title": "封面测试", "date": "2026-11-18"}
     apply_front(doc, select_pair(meta, config, "pair-01"), meta)
     assert doc.paragraphs[1].text == meta["title"]
-    assert doc.paragraphs[2].text == "2026年11月18日"
+    assert doc.paragraphs[2].text == "2026年11月"
 
 
 def test_skill_entrypoint_is_discoverable() -> None:
@@ -321,7 +342,7 @@ def test_output_names_follow_title(tmp_path: Path) -> None:
     assert docx.returncode == 0, docx.stderr
     from docx import Document
 
-    assert any(paragraph.text == "2026年11月18日" for paragraph in Document(out / "我的报告.docx").paragraphs)
+    assert Document(out / "我的报告.docx").paragraphs[2].text == "2026年11月"
 
 
 def test_render_defaults_to_docx_only(tmp_path: Path) -> None:
@@ -339,7 +360,7 @@ def test_render_defaults_to_docx_only(tmp_path: Path) -> None:
     doc = Document(path)
     text = "\n".join(paragraph.text for paragraph in doc.paragraphs)
     assert "行业洞察人工智能企业风险研究报告" in text.replace("\n", "")
-    assert "2026.10.20–11.12" in text
+    assert doc.paragraphs[2].text == "2026年11月"
     assert "中国经济信息社上海总部" not in text
     assert not (out / "行业洞察人工智能企业风险研究报告.html").exists()
     assert not (out / "行业洞察人工智能企业风险研究报告.pdf").exists()
@@ -914,12 +935,12 @@ def test_check_artifact_accepts_a_consistent_multi_format_delivery(tmp_path: Pat
     content = _write_numbered_content(tmp_path)
     out = tmp_path / "out"
 
-    render = _run(SCRIPTS / "render.py", content, "--out", out, "--formats", "md,html,docx")
+    receipt = tmp_path / "review" / "artifact_check.json"
+    render = _run(SCRIPTS / "render.py", content, "--out", out, "--formats", "md,html,docx", "--check-report", receipt)
     assert render.returncode == 0, render.stderr
 
-    result = _run(SCRIPTS / "check_artifact.py", content, "--out", out, "--formats", "md,html,docx")
-    assert result.returncode == 0, result.stderr
-    report = json.loads((out / "artifact_check.json").read_text(encoding="utf-8"))
+    assert not (out / "artifact_check.json").exists()
+    report = json.loads(receipt.read_text(encoding="utf-8"))
     assert report["ok"] is True
     assert report["expected"]["headings"] == 4
     assert report["expected"]["tables"] == 1
@@ -927,6 +948,22 @@ def test_check_artifact_accepts_a_consistent_multi_format_delivery(tmp_path: Pat
     for fmt in ("md", "html", "docx"):
         assert report["artifacts"][fmt]["counts"] == {"headings": 4, "tables": 1, "figures": 1}
         assert report["artifacts"][fmt]["title_found"] is True
+
+
+def test_render_returns_checker_failure_without_printing_a_delivery_path(tmp_path: Path) -> None:
+    payload = _content_payload()
+    payload["blocks"].append({"type": "paragraph", "text": "{{template_placeholder}}"})
+    content = tmp_path / "content.json"
+    content.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    out = tmp_path / "out"
+
+    result = _run(SCRIPTS / "render.py", content, "--out", out, "--formats", "md")
+
+    assert result.returncode == 1
+    assert "A-PLACEHOLDER" in result.stderr
+    assert not result.stdout.strip()
+    report = json.loads((out / "artifact_check.json").read_text(encoding="utf-8"))
+    assert report["ok"] is False
 
 
 def test_check_artifact_reports_missing_artifact(tmp_path: Path) -> None:

@@ -6,9 +6,7 @@ import hashlib
 import json
 import re
 import unicodedata
-from calendar import monthrange
 from dataclasses import dataclass
-from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,8 +16,9 @@ PAGE_HEIGHT_PT = 297 / 25.4 * 72
 PAGE_WIDTH_PT = 210 / 25.4 * 72
 ART_SCALE = PAGE_HEIGHT_PT / ART_HEIGHT
 PAGE_INSET_PT = (PAGE_WIDTH_PT - ART_WIDTH * ART_SCALE) / 2
+COVER_MONTH = re.compile(r"(?<!\d)(\d{4})(?:[-/.]|\s*年\s*)(0?[1-9]|1[0-2])(?!\d)")
 TITLE_TOKENS = re.compile(
-    r"[A-Za-z0-9]+(?:[.·-][A-Za-z0-9]+)*|类脑智能|人工智能|产业链|产业|企业|上市公司|"
+    r"[A-Za-z0-9]+(?:[.·-][A-Za-z0-9]+)*|类脑智能|人工智能|产业链|产业|新成立|企业|上市公司|"
     r"风险监测|监测|月度|季度|年度|报告|简报|白皮书|分析|研究|评估|市场|投资|融资|数据|发展|行业|有限公司|.",
     re.S,
 )
@@ -80,24 +79,20 @@ def select_pair(content: dict, config: dict, requested: str = "auto") -> CoverPa
 
 
 def cover_date(meta: dict) -> str:
-    value = str(meta.get("period") or "").strip()
-    if not value:
-        value = str(meta["date"]).strip()
-        day = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", value)
-        return f"{day[1]}年{int(day[2])}月{int(day[3])}日" if day else value
-    month = re.fullmatch(r"(\d{4})[-/.](\d{1,2})", value)
-    if month:
+    cover_month = meta.get("cover_month")
+    if cover_month is not None:
+        month = re.fullmatch(r"(\d{4})-(0[1-9]|1[0-2])", str(cover_month))
+        if not month or month[1] == "0000":
+            raise ValueError("meta.cover_month 必须是 YYYY-MM")
         return f"{month[1]}年{int(month[2])}月"
-    date_range = re.fullmatch(r"(\d{4}-\d{2}-\d{2})\s*(?:至|[-–—~～])\s*(\d{4}-\d{2}-\d{2})", value)
-    if date_range:
-        try:
-            start, end = map(date.fromisoformat, date_range.groups())
-        except ValueError:
-            return value
-        if (start.year, start.month, start.day) == (end.year, end.month, 1) and end.day == monthrange(start.year, start.month)[1]:
-            return f"{start.year}年{start.month}月"
-        return f"{start:%Y.%m.%d}–{end.strftime('%m.%d' if start.year == end.year else '%Y.%m.%d')}"
-    return value
+
+    for field in ("period", "date"):
+        months = COVER_MONTH.findall(str(meta.get(field) or ""))
+        if months:
+            year, month = months[-1]
+            if year != "0000":
+                return f"{year}年{int(month)}月"
+    raise ValueError("封面月份无法从 meta.period 或 meta.date 识别，请提供 meta.cover_month（YYYY-MM）")
 
 
 def _advance(text: str) -> float:

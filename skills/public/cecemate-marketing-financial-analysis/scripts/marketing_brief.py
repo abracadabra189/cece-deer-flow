@@ -496,6 +496,8 @@ _METRIC_ID_ALIASES: dict[str, set[str]] = {
     "debt_to_assets": {"debt_to_assets", "debt_to_asset_ratio"},
     "cash_to_revenue_ratio": {"cash_received_to_revenue", "cash_to_revenue_ratio"},
     "cash_received_to_revenue": {"cash_received_to_revenue", "cash_to_revenue_ratio"},
+    "ar_turnover_days": {"receivable_turnover_days", "ar_turnover_days"},
+    "receivable_turnover_days": {"receivable_turnover_days", "ar_turnover_days"},
 }
 
 
@@ -1273,6 +1275,51 @@ def _build_financial_analysis(
     ]
 
 
+def _is_supply_chain_concentration_credible(
+    sc_data: dict[str, Any],
+    cust_top5: float | None,
+    rev: dict[str, float],
+) -> tuple[bool, str]:
+    """Validate whether MCP supply-chain customer concentration is credible vs tiny-sample distortion."""
+    if cust_top5 is None:
+        return False, ""
+    cust_list = sc_data.get("客户") if isinstance(sc_data.get("客户"), list) else []
+    latest_rev_yi = list(rev.values())[-1] if rev else 0.0
+    if not cust_list:
+        return True, ""
+    if len(cust_list) <= 2 and cust_top5 >= 0.95:
+        return (
+            False,
+            f"公开供应链仅披露 {len(cust_list)} 家客户即合计占比 {cust_top5 * 100:.1f}%，属抽样口径残缺",
+        )
+    if latest_rev_yi <= 0:
+        return True, ""
+    total_yi = 0.0
+    parsed_amt_cnt = 0
+    for item in cust_list:
+        if not isinstance(item, dict):
+            continue
+        raw_amt = item.get("金额（万元）") if item.get("金额（万元）") not in (None, "") else item.get("金额")
+        num = _safe_float(raw_amt)
+        if num is not None and num > 0:
+            parsed_amt_cnt += 1
+            # MCP supply_chain amounts are in 万元
+            total_yi += num / 10000.0
+    if parsed_amt_cnt > 0:
+        coverage_ratio = total_yi / latest_rev_yi
+        if coverage_ratio < 0.01:
+            return (
+                False,
+                f"公开供应链仅抓取到 {len(cust_list)} 条客户记录（合计约 {total_yi:,.4f} 亿元，不足最新一期营收 {latest_rev_yi:,.2f} 亿元的 1%），属抽样口径残缺",
+            )
+        if len(cust_list) == 1 and cust_top5 >= 0.95 and coverage_ratio < 0.05:
+            return (
+                False,
+                f"公开供应链仅抓取到 1 条客户记录（约 {total_yi:,.4f} 亿元），推算占比 {cust_top5 * 100:.1f}% 属口径残缺",
+            )
+    return True, ""
+
+
 def _build_eight_dim_risks(
     bundle: dict[str, Any],
     normalized: dict[str, Any],
@@ -1286,6 +1333,7 @@ def _build_eight_dim_risks(
     risk_data = bundle.get("risk") or {}
     sc_data = bundle.get("supply_chain") or {}
     cl_data = bundle.get("credit_line") or {}
+    note_period, latest_notes = _select_latest_hydc_notes(bundle.get("hydc_notes"))
     rev = _collect_field_series_yi(normalized, "revenue") or {p: v["营业收入"] for p, v in sorted(public_ratios.items()) if "营业收入" in v}
     np_ = _collect_field_series_yi(normalized, "net_profit") or {p: v["净利润"] for p, v in sorted(public_ratios.items()) if "净利润" in v}
     dar = _collect_metric_series(metrics, "debt_to_asset_ratio") or {p: v["资产负债率"] for p, v in sorted(public_ratios.items()) if "资产负债率" in v}
@@ -1333,6 +1381,24 @@ def _build_eight_dim_risks(
                 "unlock": "可完成完整四维指标重算、三链造假排查与授信切口筛选",
                 "sourceRefs": ["资料质量排查·基础三表完整性"],
                 "summary": True,
+            }
+        )
+    elif latest_notes and (scope.get("has_full_public_statements") or data_mode in ("dual_source", "upload_only")):
+        risks.append(
+            {
+                "id": "data-full-statements-normal",
+                "dimension": "data",
+                "kind": "identified",
+                "level": "green",
+                "conclusionStatus": "normal",
+                "title": "公开完整三表及关键附注已齐备",
+                "conclusion": f"已取得多期合并资产负债表、利润表、现金流量表及 {note_period} 关键科目附注，报表勾稽完整且未见双源冲突，基础财务数据可支撑营销前评估。",
+                "marketingImpact": "财务底数清晰，可直接进入业务切口与深度访谈准备。",
+                "changeCondition": "如后续核对盖章审计报告发现非标审计意见、重大追溯重述或税会显著背离，需重估资料可靠性。",
+                "fact": f"已覆盖多期完整三表及 {note_period} 附注，双源交叉核验无重大冲突。",
+                "verify": "首访常规核验审计报告签章页、审计意见类型及近一年纳税申报表口径一致性。",
+                "sourceRefs": ["资料质量排查·三表完整性与附注核验"],
+                "summary": False,
             }
         )
     else:
@@ -1417,24 +1483,56 @@ def _build_eight_dim_risks(
             }
         )
     else:
-        risks.append(
-            {
-                "id": "operations-order-aging-pending",
-                "dimension": "operations",
-                "kind": "pending",
-                "level": "gray",
-                "conclusionStatus": "unknown",
-                "title": "应收账龄与存货订单覆盖率待核",
-                "conclusion": "已掌握应收／存货总额，但缺乏账龄结构、逾期占比及存货对应在手订单明细，营运闭环真实性待确认。",
-                "marketingImpact": "先核实回款周期与备货节奏，再判断是否切入周转类或订单结算类服务。",
-                "changeCondition": "客户补充应收账龄表、前五大欠款方及在手合同台账。",
-                "missing": "应收账款账龄表、前五大欠款方清单及在手订单台账",
-                "blockedJudgment": "应收坏账风险与存货滞销风险判断",
-                "unlock": "可确认营运资金真实周转天数与安全边界",
-                "sourceRefs": ["营运质量排查·账龄与订单核查"],
-                "summary": False,
-            }
-        )
+        ar_aging_note = latest_notes.get("ar_aging") or {}
+        inv_note = latest_notes.get("inventory_breakdown") or {}
+        note_bits: list[str] = []
+        if ar_aging_note and ar_aging_note.get("合计"):
+            tot_ar = ar_aging_note["合计"]
+            lt1 = ar_aging_note.get("1年以内(含1年)") or ar_aging_note.get("1年以内")
+            if lt1 is not None and tot_ar > 0:
+                note_bits.append(f"{note_period}附注应收账款 {tot_ar:,.2f} 亿元（1年以内占 {lt1 / tot_ar * 100:.1f}%）")
+        if inv_note and inv_note.get("合计"):
+            tot_inv = inv_note["合计"]
+            fg = inv_note.get("库存商品")
+            if fg is not None and tot_inv > 0:
+                note_bits.append(f"存货 {tot_inv:,.2f} 亿元（库存商品占 {fg / tot_inv * 100:.1f}%）")
+        if note_bits:
+            risks.append(
+                {
+                    "id": "operations-working-capital-normal",
+                    "dimension": "operations",
+                    "kind": "identified",
+                    "level": "green",
+                    "conclusionStatus": "normal",
+                    "title": "应收账龄与存货构成未见明显异常",
+                    "conclusion": f"公开附注已披露{'；'.join(note_bits)}，基础账龄与存货结构清晰，未见明显坏账积压或营运异常信号。",
+                    "marketingImpact": "营运底数清晰，首访可围绕上下游账期与结算便利切入沟通。",
+                    "changeCondition": "如后续核实前五大欠款方集中逾期、存货库龄老化或无订单支撑，需调降营运评价。",
+                    "fact": "；".join(note_bits) + "。",
+                    "verify": "首访常规核实前五大欠款方回款节奏、存货库龄及在手订单覆盖率。",
+                    "sourceRefs": ["营运质量排查·账龄与存货构成核查"],
+                    "summary": False,
+                }
+            )
+        else:
+            risks.append(
+                {
+                    "id": "operations-order-aging-pending",
+                    "dimension": "operations",
+                    "kind": "pending",
+                    "level": "gray",
+                    "conclusionStatus": "unknown",
+                    "title": "应收账龄与存货订单覆盖率待核",
+                    "conclusion": "已掌握应收／存货总额，但缺乏账龄结构、逾期占比及存货对应在手订单明细，营运闭环真实性待确认。",
+                    "marketingImpact": "先核实回款周期与备货节奏，再判断是否切入周转类或订单结算类服务。",
+                    "changeCondition": "客户补充应收账龄表、前五大欠款方及在手合同台账。",
+                    "missing": "应收账款账龄表、前五大欠款方清单及在手订单台账",
+                    "blockedJudgment": "应收坏账风险与存货滞销风险判断",
+                    "unlock": "可确认营运资金真实周转天数与安全边界",
+                    "sourceRefs": ["营运质量排查·账龄与订单核查"],
+                    "summary": False,
+                }
+            )
 
     # 4. debt dimension
     latest_dar = list(dar.values())[-1] if dar else None
@@ -1481,6 +1579,27 @@ def _build_eight_dim_risks(
                 "verify": "核实有息负债清单（银行借款、债券、租赁、非标）、到期日分布、企业征信及对外担保。",
                 "sourceRefs": ["偿债能力排查·杠杆与期限核查"],
                 "summary": True,
+            }
+        )
+    elif latest_dar is not None:
+        fact_parts = [f"最新资产负债率 {latest_dar * 100:.2f}%"]
+        if latest_cr is not None:
+            fact_parts.append(f"流动比率 {latest_cr:.2f} 倍")
+        risks.append(
+            {
+                "id": "debt-leverage-normal",
+                "dimension": "debt",
+                "kind": "identified",
+                "level": "green",
+                "conclusionStatus": "normal",
+                "title": "资产负债率与短期流动性处于安全区间",
+                "conclusion": f"{'，'.join(fact_parts)}，表观财务杠杆可控、短期流动性安全垫充足，未见明显偿债承压信号。",
+                "marketingImpact": "偿债底数较稳健，可结合结算、现金管理及结构性融资需求展开沟通。",
+                "changeCondition": "如后续征信或明细披露存在大额表外对外担保、受限资金过高或短期集中兑付缺口，需重估偿债风险。",
+                "fact": "；".join(fact_parts) + "。",
+                "verify": "首访常规核对授权后企业征信报告、对外担保清单及分机构有息负债到期分布。",
+                "sourceRefs": ["偿债能力排查·杠杆与流动性核查"],
+                "summary": False,
             }
         )
     else:
@@ -1544,6 +1663,33 @@ def _build_eight_dim_risks(
                 "summary": True,
             }
         )
+    elif np_vals and np_vals[-1] > 0:
+        gm_s = _collect_metric_series(metrics, "gross_margin")
+        nm_s = _collect_metric_series(metrics, "net_margin")
+        p_bits = [f"最新一期净利润 {np_vals[-1]:,.2f} 亿元"]
+        if rev_vals:
+            p_bits.insert(0, f"营业收入 {rev_vals[-1]:,.2f} 亿元")
+        if gm_s:
+            p_bits.append(f"毛利率 {list(gm_s.values())[-1] * 100:.2f}%")
+        if nm_s:
+            p_bits.append(f"净利率 {list(nm_s.values())[-1] * 100:.2f}%")
+        risks.append(
+            {
+                "id": "profit-quality-normal",
+                "dimension": "profit",
+                "kind": "identified",
+                "level": "green",
+                "conclusionStatus": "normal",
+                "title": "盈利规模与利润率走势平稳",
+                "conclusion": f"{'，'.join(p_bits)}，同口径未见净利润大幅下滑或亏损，盈利底盘相对稳健。",
+                "marketingImpact": "主业具备持续盈利基础，首访可围绕业务扩张与结算服务切入。",
+                "changeCondition": "如后续核实利润高度依赖一次性非经常性损益、大额政府补助或关联定价调节，需下调盈利质量评价。",
+                "fact": "；".join(p_bits) + "。",
+                "verify": "首访常规核对审计报告税后扣非净利润、分产品毛利构成及近一年纳税申报表。",
+                "sourceRefs": ["盈利质量排查·盈利稳定性核查"],
+                "summary": False,
+            }
+        )
     else:
         risks.append(
             {
@@ -1585,21 +1731,22 @@ def _build_eight_dim_risks(
             }
         )
     elif ocf_vals:
+        ocf_np_s = _compute_ocf_to_net_profit(ocf, np_)
+        np_ratio_str = f"，最新净现比 {list(ocf_np_s.values())[-1]:.2f} 倍" if ocf_np_s else ""
         risks.append(
             {
-                "id": "cashflow-bank-flow-pending",
+                "id": "cashflow-operating-positive",
                 "dimension": "cashflow",
-                "kind": "pending",
-                "level": "gray",
-                "conclusionStatus": "unknown",
-                "title": "经营现金流为正，银行流水与受限资金待核",
-                "conclusion": f"已取得 {len(ocf_vals)} 期现金流量表，最新一期经营活动现金流量净额 {ocf_vals[-1]:,.2f} 亿元（为正），但尚未核对近12个月主要银行对公流水及受限资金明细，可支配现金与实际回款节奏仍需复核。",
-                "marketingImpact": "已具备基础现金流画像，首访结合主要结算行流水与受限资金明细核验现金管理与结算切口。",
-                "changeCondition": "客户补充近12个月主要结算行流水汇总及货币资金受限说明。",
-                "missing": "近12个月主要银行对公账户流水及货币资金受限明细",
-                "blockedJudgment": "账面现金流与银行结算流水一致性及可自由支配现金规模判断",
-                "unlock": "可验证真实回款沉淀并评估结算与现金管理合作空间",
-                "sourceRefs": ["现金流排查·收现与流水核查"],
+                "kind": "identified",
+                "level": "green",
+                "conclusionStatus": "normal",
+                "title": "经营活动现金流为正，主业造血正常",
+                "conclusion": f"已取得 {len(ocf_vals)} 期现金流量表，最新一期经营活动现金流量净额 {ocf_vals[-1]:,.2f} 亿元{np_ratio_str}，主业现金流入保持正向，第一还款来源基础较稳。",
+                "marketingImpact": "具备正向经营现金流沉淀，适合围绕对公结算归集与现金管理方案切入。",
+                "changeCondition": "如后续核对银行对公流水与账面现金流显著背离，或货币资金大比例受限，需重估现金流质量。",
+                "fact": f"覆盖 {len(ocf_vals)} 期现金流量表，最新一期经营活动现金流量净额 {ocf_vals[-1]:,.2f} 亿元{np_ratio_str}。",
+                "verify": "首访常规核对近12个月主要结算行对公流水汇总及货币资金受限明细。",
+                "sourceRefs": ["现金流排查·经营现金流核查"],
                 "summary": False,
             }
         )
@@ -1627,10 +1774,12 @@ def _build_eight_dim_risks(
     conc = sc_data.get("集中度") if isinstance(sc_data.get("集中度"), dict) else {}
     cust_top5 = _parse_ratio_decimal(conc.get("客户前五大占比"))
     supp_top5 = _parse_ratio_decimal(conc.get("供应商前五大占比"))
-    if (cust_top5 is not None and cust_top5 >= 0.50) or (supp_top5 is not None and supp_top5 >= 0.50):
+    cust_credible, cust_incredible_reason = _is_supply_chain_concentration_credible(sc_data, cust_top5, rev)
+    eff_cust_top5 = cust_top5 if cust_credible else None
+    if (eff_cust_top5 is not None and eff_cust_top5 >= 0.50) or (supp_top5 is not None and supp_top5 >= 0.50):
         parts = []
-        if cust_top5 is not None:
-            parts.append(f"前五大客户占比 {cust_top5 * 100:.1f}%")
+        if eff_cust_top5 is not None:
+            parts.append(f"前五大客户占比 {eff_cust_top5 * 100:.1f}%")
         if supp_top5 is not None:
             parts.append(f"前五大供应商占比 {supp_top5 * 100:.1f}%")
         risks.append(
@@ -1651,6 +1800,11 @@ def _build_eight_dim_risks(
             }
         )
     else:
+        pending_conc = (
+            f"{cust_incredible_reason}，暂无法据此判断真实客户集中度，须以审计附注前五大客户销售额及在手订单核实。"
+            if cust_incredible_reason
+            else "尚未取得最新前五大客户/供应商交易明细及在手订单台账，业务模式稳定性与议价权待访谈确认。"
+        )
         risks.append(
             {
                 "id": "customer-order-pipeline-pending",
@@ -1659,7 +1813,7 @@ def _build_eight_dim_risks(
                 "level": "gray",
                 "conclusionStatus": "unknown",
                 "title": "核心客户稳定性与在手订单待核",
-                "conclusion": "尚未取得最新前五大客户/供应商交易明细及在手订单台账，业务模式稳定性与议价权待访谈确认。",
+                "conclusion": pending_conc,
                 "marketingImpact": "首访优先了解客户结构、定价机制与结算方式，不预设具体信贷产品。",
                 "changeCondition": "客户补充近两年主要客户/供应商清单及在手订单统计。",
                 "missing": "近两年主要客户/供应商销售采购明细及在手订单台账",
@@ -1810,7 +1964,8 @@ def _build_fraud_scans(
         )
 
     # R3: 客户集中与关联交易穿透
-    if cust_top5 is not None and cust_top5 >= 0.50:
+    cust_credible, cust_incredible_reason = _is_supply_chain_concentration_credible(sc_data, cust_top5, rev)
+    if cust_credible and cust_top5 is not None and cust_top5 >= 0.50:
         rev_scans.append(
             {
                 "id": "fraud-rev-customer-related",
@@ -1829,8 +1984,8 @@ def _build_fraud_scans(
                 "fraud-rev-customer-related",
                 "大客户集中与疑似关联交易穿透",
                 "结合前五大客户集中度及股权图谱，排查关联方虚构交易或循环贸易风险。",
-                "缺少带金额的前五大客户销售明细与关联方交易附注",
-                "行业下游集中度本身较高但交易真实公允",
+                cust_incredible_reason or "缺少带金额的前五大客户销售明细与关联方交易附注",
+                "行业下游集中度本身较高或面向分散终端客户",
                 "前五大客户销售明细、销售合同及审计报告关联方附注",
             )
         )
@@ -1933,17 +2088,62 @@ def _build_fraud_scans(
         )
 
     # P2: 毛利率与盈利异常波动
+    gm = _collect_metric_series(metrics, "gross_margin")
+    nm = _collect_metric_series(metrics, "net_margin")
+    comp_gm = _find_comparable_period_pair(gm)
+    comp_nm = _find_comparable_period_pair(nm)
+    gm_drop = (comp_gm[3] - comp_gm[1]) if comp_gm else None
+    nm_drop = (comp_nm[3] - comp_nm[1]) if comp_nm else None
     if len(np_) >= 2 and list(np_.values())[-1] < 0:
+        gm_str = f"；毛利率最新 {list(gm.values())[-1] * 100:.2f}%" if gm else ""
         profit_scans.append(
             {
                 "id": "fraud-profit-margin-anomaly",
                 "title": "盈利能力异常下滑或亏损",
                 "scan": "监测毛利率、净利率及净利润同比波动，识别成本结转异常或主业失血。",
                 "status": "attention",
-                "conclusion": f"最新一期净利润 {list(np_.values())[-1]:,.2f} 亿元呈亏损状态，须核实系真实经营恶化还是大额一次性减值。",
-                "evidence": f"多期净利润：{', '.join(f'{k}:{v:,.2f}亿' for k, v in np_.items())}。",
+                "conclusion": f"最新一期净利润 {list(np_.values())[-1]:,.2f} 亿元呈亏损状态{gm_str}，须核实系真实经营恶化还是大额一次性减值。",
+                "evidence": f"多期净利润：{', '.join(f'{k}:{v:,.2f}亿' for k, v in _compact_summary_periods(np_).items())}。",
                 "alternative": "行业周期低谷、研发高投入期或一次性资产减值出清。",
                 "materials": "分产品收入成本明细表、存货跌价及减值测算底稿。",
+            }
+        )
+    elif (gm_drop is not None and gm_drop <= -0.05) or (nm_drop is not None and nm_drop <= -0.05):
+        ev_bits = []
+        if comp_gm:
+            ev_bits.append(f"毛利率由 {comp_gm[0]} 的 {comp_gm[1] * 100:.2f}% 变至 {comp_gm[2]} 的 {comp_gm[3] * 100:.2f}%")
+        if comp_nm:
+            ev_bits.append(f"净利率由 {comp_nm[0]} 的 {comp_nm[1] * 100:.2f}% 变至 {comp_nm[2]} 的 {comp_nm[3] * 100:.2f}%")
+        profit_scans.append(
+            {
+                "id": "fraud-profit-margin-anomaly",
+                "title": "毛利率与净利率显著下滑",
+                "scan": "监测毛利率、净利率及净利润同比波动，识别成本结转异常或主业盈利压缩。",
+                "status": "attention",
+                "conclusion": f"{'；'.join(ev_bits)}，盈利空间同口径明显收窄，须核实价格竞争、成本上行或会计估计变动。",
+                "evidence": "；".join(ev_bits) + "。",
+                "alternative": "行业周期波动、产品结构调整或原材料价格阶段性上行。",
+                "materials": "分产品收入成本明细表、原材料采购均价及成本核算方法说明。",
+            }
+        )
+    elif len(gm) >= 2 or len(nm) >= 2:
+        ev_bits = []
+        if gm:
+            gm_c = _compact_summary_periods(gm)
+            ev_bits.append("毛利率：" + "、".join(f"{k} {v * 100:.2f}%" for k, v in gm_c.items()))
+        if nm:
+            nm_c = _compact_summary_periods(nm)
+            ev_bits.append("净利率：" + "、".join(f"{k} {v * 100:.2f}%" for k, v in nm_c.items()))
+        profit_scans.append(
+            {
+                "id": "fraud-profit-margin-anomaly",
+                "title": "毛利率与成本结转异常波动",
+                "scan": "监测毛利率、净利率及成本结构变化，识别少结转成本或存货挂账调节利润。",
+                "status": "clear",
+                "conclusion": "多期毛利率与净利率走势相对平稳，同口径未见大幅骤降或异常失真信号（首访可常规复核分产品毛利构成）。",
+                "evidence": "；".join(ev_bits) + "。",
+                "alternative": "产品结构升级、原材料价格周期波动或规模效应。",
+                "materials": "分产品收入成本明细及成本核算方法说明。",
             }
         )
     else:
@@ -2009,17 +2209,62 @@ def _build_fraud_scans(
                 "研发费用加计扣除台账、开发支出明细及在建工程明细",
             )
         )
-    # P4: 非经常性损益与政府补助依赖
-    profit_scans.append(
-        make_unknown(
-            "fraud-profit-nonrecurring",
-            "非经常性损益与政府补助占比",
-            "核查扣非净利润、政府补助、投资收益及资产处置损益对利润的贡献度。",
-            "未提供非经常性损益明细表及政府补助附注",
-            "符合国家产业政策的持续性税收返还或常规财政贴息",
-            "审计报告非经常性损益附注、其他收益/营业外收入明细",
-        )
+    # P4: 非经常性损益与政府补助依赖（优先用已取利润表非经营科目做报表口径初筛）
+    pbt_s = _collect_field_series_yi(normalized, "profit_before_tax")
+    other_inc_s = _collect_field_series_yi(normalized, "other_income_government_grant_mainly")
+    inv_inc_s = _collect_field_series_yi(normalized, "investment_income")
+    fv_chg_s = _collect_field_series_yi(normalized, "fair_value_change")
+    disp_inc_s = _collect_field_series_yi(normalized, "asset_disposal_income")
+    non_op_inc_s = _collect_field_series_yi(normalized, "non_operating_income")
+    non_op_exp_s = _collect_field_series_yi(normalized, "non_operating_expense")
+    p4_period = next((p for p in reversed(list(pbt_s.keys())) if re.fullmatch(r"\d{4}", p)), None) or (
+        list(pbt_s.keys())[-1] if pbt_s else None
     )
+    p4_items: list[tuple[str, float]] = []
+    if p4_period is not None and pbt_s.get(p4_period, 0) != 0:
+        for lbl, series_map, sign in (
+            ("其他收益（含政府补助）", other_inc_s, 1.0),
+            ("投资收益", inv_inc_s, 1.0),
+            ("公允价值变动收益", fv_chg_s, 1.0),
+            ("资产处置收益", disp_inc_s, 1.0),
+            ("营业外收入", non_op_inc_s, 1.0),
+            ("营业外支出", non_op_exp_s, -1.0),
+        ):
+            if p4_period in series_map:
+                p4_items.append((lbl, sign * series_map[p4_period]))
+    if p4_period is not None and p4_items:
+        pbt_v = pbt_s[p4_period]
+        nonrec_net = sum(v for _, v in p4_items)
+        nonrec_ratio = abs(nonrec_net) / abs(pbt_v)
+        is_nonrec_high = nonrec_ratio >= 0.30
+        detail_bits = "、".join(f"{lbl} {v:,.2f}亿元" for lbl, v in p4_items if abs(v) >= 0.01) or "各项金额均低于0.01亿元"
+        profit_scans.append(
+            {
+                "id": "fraud-profit-nonrecurring",
+                "title": "非经常性损益与政府补助占比",
+                "scan": "核查扣非净利润、政府补助、投资收益及资产处置损益对利润的贡献度。",
+                "status": "attention" if is_nonrec_high else "clear",
+                "conclusion": (
+                    f"{p4_period} 利润表广义非经营项目合计净额 {nonrec_net:,.2f} 亿元，相当于利润总额 {pbt_v:,.2f} 亿元的 {nonrec_ratio * 100:.1f}%，对利润贡献偏高，须以审计报告扣非净利润明细复核主业真实盈利。"
+                    if is_nonrec_high
+                    else f"{p4_period} 利润表广义非经营项目合计净额 {nonrec_net:,.2f} 亿元（占利润总额 {nonrec_ratio * 100:.1f}%），主业盈利占比主导，未见明显依赖补助或一次性损益信号（首访可常规核对税后扣非明细）。"
+                ),
+                "evidence": f"{p4_period} 报表科目口径初筛（非严格税后扣非）：{detail_bits}；同期利润总额 {pbt_v:,.2f} 亿元。",
+                "alternative": "符合国家产业政策的持续性软件退税、常规财政贴息或联营合资板块稳定投资收益。",
+                "materials": "审计报告非经常性损益附注、其他收益/营业外收入明细。",
+            }
+        )
+    else:
+        profit_scans.append(
+            make_unknown(
+                "fraud-profit-nonrecurring",
+                "非经常性损益与政府补助占比",
+                "核查扣非净利润、政府补助、投资收益及资产处置损益对利润的贡献度。",
+                "未提供非经常性损益明细表及政府补助附注",
+                "符合国家产业政策的持续性税收返还或常规财政贴息",
+                "审计报告非经常性损益附注、其他收益/营业外收入明细",
+            )
+        )
     # P5: 减值计提充分性
     ar_aging = latest_notes.get("ar_aging") or {}
     cf_ind = latest_notes.get("cf_indirect_notes") or {}
@@ -2136,10 +2381,49 @@ def _build_fraud_scans(
                 "授权后企业征信报告、对外担保台账及合并范围说明",
             )
         )
-    # D3: 短期债务集中到期与杠杆压力
+    # D3: 短期债务集中到期与杠杆压力（结合资产负债表有息负债与货币资金实数初筛）
     latest_dar = list(dar.values())[-1] if dar else None
     is_fin_inst = _is_financial_institution(bundle["scope"]["company_name"], bundle.get("basic"))
-    if (not is_fin_inst) and latest_dar is not None and latest_dar >= 0.70:
+    ta_s = _collect_field_series_yi(normalized, "total_assets")
+    cash_s = _collect_field_series_yi(normalized, "cash")
+    st_s = _collect_field_series_yi(normalized, "short_term_borrowings")
+    curr_lt_s = _collect_field_series_yi(normalized, "current_portion_long_term_debt")
+    lt_s = _collect_field_series_yi(normalized, "long_term_borrowings")
+    bonds_s = _collect_field_series_yi(normalized, "bonds_payable")
+    latest_bs_p = list(ta_s.keys())[-1] if ta_s else None
+    if (not is_fin_inst) and latest_bs_p and latest_bs_p in cash_s and ta_s[latest_bs_p] > 0:
+        ta_v = ta_s[latest_bs_p]
+        cash_v = cash_s[latest_bs_p]
+        st_v = st_s.get(latest_bs_p, 0.0)
+        curr_lt_v = curr_lt_s.get(latest_bs_p, 0.0)
+        lt_v = lt_s.get(latest_bs_p, 0.0)
+        bonds_v = bonds_s.get(latest_bs_p, 0.0)
+        short_ibd = round(st_v + curr_lt_v, 4)
+        total_ibd = round(short_ibd + lt_v + bonds_v, 4)
+        ibd_ratio = total_ibd / ta_v
+        short_to_cash = (short_ibd / cash_v) if cash_v > 0 else (999.0 if short_ibd > 0 else 0.0)
+        is_cliff_warn = (latest_dar is not None and latest_dar >= 0.70) or short_to_cash >= 0.80 or ibd_ratio >= 0.35
+        debt_scans.append(
+            {
+                "id": "fraud-debt-maturity-cliff",
+                "title": "高杠杆与短期集中到期压力" if is_cliff_warn else "有息负债到期集中度与续贷依赖",
+                "scan": "排查有息负债占总资产比例、短期有息债务对货币资金的覆盖及续贷依赖风险。",
+                "status": "attention" if is_cliff_warn else "clear",
+                "conclusion": (
+                    f"{latest_bs_p} 账面有息负债合计 {total_ibd:,.2f} 亿元（占总资产 {ibd_ratio * 100:.2f}%），短期有息负债 {short_ibd:,.2f} 亿元与货币资金 {cash_v:,.2f} 亿元比值 {short_to_cash:.2f} 倍，须核查未来12个月集中到期安排与续贷能力。"
+                    if is_cliff_warn
+                    else (
+                        f"{latest_bs_p} 账面几乎无公开有息借款（有息负债合计 {total_ibd:,.2f} 亿元，占总资产 {ibd_ratio * 100:.2f}%），货币资金 {cash_v:,.2f} 亿元充裕，集中到期兑付压力极低（首访仅需以征信复核表外融资）。"
+                        if total_ibd < 0.01 or ibd_ratio < 0.03
+                        else f"{latest_bs_p} 账面有息负债合计 {total_ibd:,.2f} 亿元（占总资产 {ibd_ratio * 100:.2f}%），短期有息负债 {short_ibd:,.2f} 亿元远低于货币资金 {cash_v:,.2f} 亿元，表观短期到期压力可控（仍需核对受限资金与分机构到期日）。"
+                    )
+                ),
+                "evidence": f"{latest_bs_p} 短期借款 {st_v:,.2f} 亿、一年内到期非流动负债 {curr_lt_v:,.2f} 亿、长期借款 {lt_v:,.2f} 亿、应付债券 {bonds_v:,.2f} 亿；货币资金 {cash_v:,.2f} 亿，总资产 {ta_v:,.2f} 亿。",
+                "alternative": "高负债由大额合同负债（预收款）、应付账款或低息长期政策性借款构成。",
+                "materials": "分机构有息负债到期日表、银行授信合同及授权后企业征信报告。",
+            }
+        )
+    elif (not is_fin_inst) and latest_dar is not None and latest_dar >= 0.70:
         debt_scans.append(
             {
                 "id": "fraud-debt-maturity-cliff",
@@ -2163,17 +2447,57 @@ def _build_fraud_scans(
                 "有息负债到期日明细表、银行授信协议及近12个月还本付息记录",
             )
         )
-    # D4: 其他应收款／其他应付款大额挂账
-    debt_scans.append(
-        make_unknown(
-            "fraud-debt-other-ar-ap",
-            "其他应收款／其他应付款关联占用排查",
-            "核查大额其他应收/应付款对手方性质，识别股东抽逃资金、关联方拆借或民间借贷挂账。",
-            "未提供其他应收款与其他应付款前五大对手方明细",
-            "正常押金保证金、员工备用金或合并内正常往来",
-            "其他应收款/其他应付款明细表（含对手方、性质、账龄）",
+    # D4: 其他应收款／其他应付款大额挂账（结合余额占总资产比例与 HYDC 附注账龄初筛）
+    oar_s = _collect_field_series_yi(normalized, "other_receivables")
+    oap_s = _collect_field_series_yi(normalized, "other_payables")
+    oar_aging = latest_notes.get("other_ar_aging") or {}
+    if latest_bs_p and ta_s.get(latest_bs_p, 0) > 0 and (latest_bs_p in oar_s or latest_bs_p in oap_s):
+        ta_v = ta_s[latest_bs_p]
+        oar_v = oar_s.get(latest_bs_p, 0.0)
+        oap_v = oap_s.get(latest_bs_p, 0.0)
+        oar_ratio = oar_v / ta_v
+        oap_ratio = oap_v / ta_v
+        oar_tot_note = oar_aging.get("合计")
+        oar_gt3 = sum(
+            v
+            for k, v in oar_aging.items()
+            if k != "合计" and any(tok in k for tok in ("3年以上", "3至4年", "4至5年", "5年以上"))
         )
-    )
+        oar_gt3_ratio = (oar_gt3 / oar_tot_note) if (oar_tot_note and oar_tot_note > 0 and oar_gt3 > 0) else None
+        is_oar_warn = oar_ratio >= 0.05 or oap_ratio >= 0.08 or (oar_gt3_ratio is not None and oar_gt3_ratio >= 0.30)
+        ev_d4 = [
+            f"{latest_bs_p} 其他应收款 {oar_v:,.2f} 亿元（占总资产 {oar_ratio * 100:.2f}%）",
+            f"其他应付款 {oap_v:,.2f} 亿元（占总资产 {oap_ratio * 100:.2f}%）",
+        ]
+        if oar_gt3_ratio is not None:
+            ev_d4.append(f"{note_period}附注其他应收款3年以上长账龄 {oar_gt3:,.2f} 亿元（占 {oar_gt3_ratio * 100:.1f}%）")
+        debt_scans.append(
+            {
+                "id": "fraud-debt-other-ar-ap",
+                "title": "其他应收款／其他应付款关联占用排查",
+                "scan": "核查大额其他应收/应付款余额占比、长账龄挂账及对手方性质，识别资金占用或关联拆借。",
+                "status": "attention" if is_oar_warn else "clear",
+                "conclusion": (
+                    f"其他应收/应付款占总资产偏高或存在显著长账龄挂账（{'；'.join(ev_d4)}），须重点核实前五大对手方性质、是否涉及关联方资金占用及坏账计提充分性。"
+                    if is_oar_warn
+                    else f"其他应收/应付款占总资产比例较低且未见突出长账龄挂账（{'；'.join(ev_d4)}），关联资金占用风险可控（首访可常规核对前五大对手方明细）。"
+                ),
+                "evidence": "；".join(ev_d4) + "。",
+                "alternative": "正常押金保证金、员工备用金、工程/渠道保证金或合并内正常往来。",
+                "materials": "其他应收款/其他应付款前五大对手方明细表（含性质、账龄、是否关联方）。",
+            }
+        )
+    else:
+        debt_scans.append(
+            make_unknown(
+                "fraud-debt-other-ar-ap",
+                "其他应收款／其他应付款关联占用排查",
+                "核查大额其他应收/应付款对手方性质，识别股东抽逃资金、关联方拆借或民间借贷挂账。",
+                "未提供其他应收款与其他应付款前五大对手方明细",
+                "正常押金保证金、员工备用金或合并内正常往来",
+                "其他应收款/其他应付款明细表（含对手方、性质、账龄）",
+            )
+        )
     # D5: 资产抵质押与股权质押风险
     debt_scans.append(
         make_unknown(

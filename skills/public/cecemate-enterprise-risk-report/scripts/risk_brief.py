@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 import json
 import re
+from statistics import median
 from typing import Any
 
 EDITORIAL_INPUT_MAX_BYTES = 16 * 1024
@@ -925,6 +926,7 @@ def tier_new_registered(total_count: int, sample_rows: list[dict[str, Any]]) -> 
 
     cleaned: list[dict[str, Any]] = []
     cap_buckets: Counter[str] = Counter()
+    disclosed_capitals: list[Decimal] = []
     for row in sample_rows:
         if not isinstance(row, dict):
             continue
@@ -933,6 +935,8 @@ def tier_new_registered(total_count: int, sample_rows: list[dict[str, Any]]) -> 
             continue
         cap_raw = clean_text(row.get("注册资本"))
         cap_dec = parse_decimal(cap_raw)
+        if cap_dec is not None:
+            disclosed_capitals.append(cap_dec)
         if cap_dec is None:
             cap_buckets["未披露"] += 1
         elif cap_dec >= 5000:
@@ -956,11 +960,21 @@ def tier_new_registered(total_count: int, sample_rows: list[dict[str, Any]]) -> 
         )
 
     cleaned.sort(key=lambda x: (x["capital_wan"], float(x["score"] or 0)), reverse=True)
+    capital_stats = None
+    if disclosed_capitals:
+        total = sum(disclosed_capitals)
+        capital_stats = {
+            "disclosed_count": len(disclosed_capitals),
+            "total_wan": float(total),
+            "mean_wan": float((total / len(disclosed_capitals)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
+            "median_wan": float(median(disclosed_capitals)),
+        }
     return {
         "total_count": total_count,
         "tier": tier,
         "tier_label": tier_label,
         "capital_distribution": dict(cap_buckets),
+        "capital_stats": capital_stats,
         "spotlight": cleaned[:8],
         "appendix_rows": cleaned[:appendix_limit],
         "excel_rows": cleaned,
@@ -1200,6 +1214,7 @@ def build_report_bundle(
                 "tier": new_registered["tier"],
                 "tier_label": new_registered["tier_label"],
                 "capital_distribution": new_registered["capital_distribution"],
+                "capital_stats": new_registered.get("capital_stats"),
                 "spotlight": [
                     f"{r['name']}（{r['established_date']}，{r['registered_capital']}）"
                     for r in new_registered["spotlight"][:6]

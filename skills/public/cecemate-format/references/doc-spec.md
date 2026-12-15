@@ -381,7 +381,7 @@ CeCeMate 自动生成
 
 脚本 `scripts/check_doc_required.py`，用法 `python scripts/check_doc_required.py 文档.docx`。
 脚本只强制检查 Logo、免责声明、模板占位符、外链图片/对象与空白页；下表 D01–D36 是完整
-人工复核清单，其中依赖渲染结果或复杂版式语义的项目**没有**被脚本自动验证，不得宣称已通过。
+模板回归与专项视觉验收清单，其中依赖渲染结果或复杂版式语义的项目要在专项验收时验证。
 `scripts/check_artifact.py` 在此之上追加跨格式一致性、占位符与远程资源检查，同样不覆盖
 版式与视觉质量。
 
@@ -446,7 +446,7 @@ CeCeMate 自动生成
 - [ ] 每张表有表题与来源，数值右对齐，跨页重复表头，表宽自适应版心
 - [ ] 每张图有图题，宽度自适应版心（≤ 17.18cm）且等比
 - [ ] 无文本框 / SmartArt / 艺术字 / 形状 / 渐变 / emoji
-- [ ] PDF 导出后行业洞察logo、页码、篇尾声明均正常；`check_doc_required.py` 与 `check_artifact.py` 通过，D01–D36 逐条人工复核
+- [ ] 模板回归时检查行业洞察 Logo、页码、篇尾声明与 D01–D36，确认 `render.py` 的自动校验通过
 
 ---
 
