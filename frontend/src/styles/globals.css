@@ -2039,6 +2039,31 @@ html.cecemate-sidebar-resizing * {
   font-weight: 400;
   line-height: 20px;
 }
+.cecemate-web-search-switch {
+  display: flex;
+  width: 30px;
+  height: 18px;
+  flex: none;
+  align-items: center;
+  padding: 2px;
+  background: #b3bbc3;
+  border-radius: 999px;
+  transition: background-color 150ms ease;
+}
+.cecemate-web-search-switch[data-state="checked"] {
+  background: #016ade;
+}
+.cecemate-web-search-switch-thumb {
+  width: 14px;
+  height: 14px;
+  background: #fff;
+  border-radius: 50%;
+  transition: transform 150ms ease;
+}
+.cecemate-web-search-switch[data-state="checked"]
+  .cecemate-web-search-switch-thumb {
+  transform: translateX(12px);
+}
 .cecemate-artifact-menu {
   padding: 12px;
   background: #fff;

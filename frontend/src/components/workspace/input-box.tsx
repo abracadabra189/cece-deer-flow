@@ -235,6 +235,8 @@ import {
 } from "./use-active-goal";
 
 const COMPOSER_DRAFT_SAVE_DELAY_MS = 300;
+// Enable once the Gateway supports web_search_enabled on human messages.
+const WEB_SEARCH_AVAILABLE = false;
 
 const IMAGE_FILE_EXTENSION = /\.(?:avif|bmp|gif|jpe?g|png|svg|webp)$/i;
 
@@ -548,6 +550,7 @@ export function InputBox({
   const { user } = useAuth();
   const { thread, isMock } = useThread();
   const [runUsageSubmissionKey, setRunUsageSubmissionKey] = useState(0);
+  const [webSearchEnabled, setWebSearchEnabled] = useState(false);
   const [draftArtifactReferences, setDraftArtifactReferences] = useState<
     ComposerDraftArtifactReference[]
   >([]);
@@ -1336,6 +1339,7 @@ export function InputBox({
     conversationReferenceCache.current.clear();
     setConversationReferences([]);
     setDraftArtifactReferences([]);
+    setWebSearchEnabled(false);
     setMentionQuery(null);
     setMentionButtonOpen(false);
     setMentionError(null);
@@ -1856,6 +1860,9 @@ export function InputBox({
       );
       const additionalKwargs = {
         ...extensionMetadata,
+        ...(WEB_SEARCH_AVAILABLE && webSearchEnabled
+          ? { web_search_enabled: true }
+          : {}),
         ...(skillReferences.length
           ? { skill_references: skillReferences }
           : {}),
@@ -1966,6 +1973,7 @@ export function InputBox({
       conversationCapability,
       threadId,
       uploadLimits,
+      webSearchEnabled,
     ],
   );
 
@@ -4107,6 +4115,35 @@ export function InputBox({
                       <ComposerAssetIcon name="composer-skill.svg" size={16} />
                       技能
                     </DropdownMenuItem>
+                    {WEB_SEARCH_AVAILABLE && (
+                      <DropdownMenuItem
+                        aria-checked={webSearchEnabled}
+                        className="cecemate-add-menu-item"
+                        data-testid="web-search-toggle"
+                        onSelect={(event) => {
+                          event.preventDefault();
+                          setWebSearchEnabled((enabled) => !enabled);
+                        }}
+                        role="menuitemcheckbox"
+                      >
+                        <ComposerAssetIcon
+                          name="composer-search.svg"
+                          size={16}
+                        />
+                        <span className="min-w-0 flex-1">
+                          {t.inputBox.webSearch}
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className="cecemate-web-search-switch"
+                          data-state={
+                            webSearchEnabled ? "checked" : "unchecked"
+                          }
+                        >
+                          <span className="cecemate-web-search-switch-thumb" />
+                        </span>
+                      </DropdownMenuItem>
+                    )}
                   </DropdownMenuContent>
                 </DropdownMenu>
               </>

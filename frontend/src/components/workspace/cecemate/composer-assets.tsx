@@ -14,6 +14,7 @@ export type ComposerAssetName =
   | "composer-check.svg"
   | "composer-polish-undo.svg"
   | "composer-polish.svg"
+  | "composer-search.svg"
   | "composer-skill.svg"
   | "composer-upload.svg"
   | "file-code.svg"

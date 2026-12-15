@@ -36,6 +36,14 @@ rs.mock("@/core/models/hooks", () => ({
   }),
 }));
 
+rs.mock("@/core/skills/hooks", () => ({
+  useSkills: () => ({
+    skills: [],
+    isLoading: false,
+    error: null,
+  }),
+}));
+
 function getSubmitButton(container: HTMLElement): HTMLButtonElement {
   const button = container.querySelector('button[type="submit"]');
   if (!(button instanceof HTMLButtonElement)) {
@@ -46,10 +54,16 @@ function getSubmitButton(container: HTMLElement): HTMLButtonElement {
 
 function typeText(container: HTMLElement, value: string): void {
   const textarea = container.querySelector("textarea");
-  if (!(textarea instanceof HTMLTextAreaElement)) {
-    throw new Error("composer textarea not rendered");
+  if (textarea instanceof HTMLTextAreaElement) {
+    fireEvent.change(textarea, { target: { value } });
+    return;
   }
-  fireEvent.change(textarea, { target: { value } });
+  const editor = container.querySelector<HTMLElement>(
+    '[contenteditable="true"]',
+  );
+  if (!editor) throw new Error("composer editor not rendered");
+  editor.textContent = value;
+  fireEvent.input(editor);
 }
 
 function renderComposer({
@@ -58,6 +72,7 @@ function renderComposer({
   onPrepareThread,
   onGoalChange,
   isWelcomeMode = false,
+  homeLayout = false,
   locale = DEFAULT_LOCALE,
 }: {
   canCreateRuns?: boolean;
@@ -65,6 +80,7 @@ function renderComposer({
   onPrepareThread?: () => void | Promise<void>;
   onGoalChange?: () => void;
   isWelcomeMode?: boolean;
+  homeLayout?: boolean;
   locale?: Locale;
 }) {
   const queryClient = new QueryClient({
@@ -95,6 +111,7 @@ function renderComposer({
                 onPrepareThread={onPrepareThread}
                 onGoalChange={onGoalChange}
                 isWelcomeMode={isWelcomeMode}
+                homeLayout={homeLayout}
               />
             </PromptInputProvider>
           </ThreadContext.Provider>
@@ -158,6 +175,37 @@ describe("InputBox compact composer layout", () => {
     expect(composer).not.toBeNull();
     expect(composer?.className).toContain("p-[8px_12px_6px]");
   });
+});
+
+describe("InputBox internet search", () => {
+  it.each([true, false])(
+    "hides search and omits its metadata (welcome=%s)",
+    async (isWelcomeMode) => {
+      mockCommandRequests();
+      const onSubmit = rs.fn();
+      const { container } = renderComposer({
+        homeLayout: true,
+        isWelcomeMode,
+        locale: "zh-CN",
+        onSubmit,
+      });
+
+      fireEvent.pointerDown(screen.getByRole("button", { name: "添加" }), {
+        button: 0,
+        pointerType: "mouse",
+      });
+      const menu = await screen.findByRole("menu");
+      expect(menu.textContent).toContain("技能");
+      expect(screen.queryByTestId("web-search-toggle")).toBeNull();
+      fireEvent.keyDown(menu, { key: "Escape" });
+
+      submitForm(container, "查询最新产业信息");
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      expect(onSubmit.mock.calls[0]?.[1]).not.toHaveProperty(
+        "additionalKwargs.web_search_enabled",
+      );
+    },
+  );
 });
 
 describe("InputBox send gating (runs:create)", () => {

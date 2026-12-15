@@ -548,6 +548,7 @@ export const zhCN: Translations = {
     mentionNoProject: "在项目对话中可引用该项目的文档。",
     mentionUnavailable: "文件不可用",
     mentionClose: "关闭引用面板",
+    webSearch: "互联网搜索",
 
     placeholder: "今天我能为你做些什么？",
     disclaimer: "内容由AI生成，重要信息请务必核查",

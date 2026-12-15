@@ -124,7 +124,11 @@ async def test_platform_login_exchange(scenario, expected_status, monkeypatch):
     assert response.status_code == expected_status
     if expected_status == 200:
         assert response.headers["cache-control"] == "no-store"
-        assert parse_qs(urlsplit(response.json()["url"]).query) == {"lang": ["zh"], "ticket": ["a+b&c"]}
+        assert parse_qs(urlsplit(response.json()["url"]).query) == {
+            "lang": ["zh"],
+            "ticket": ["a+b&c"],
+            "redirect": ["catalog"],
+        }
     elif expected_status == 502:
         assert response.json() == {"detail": "MCP 平台登录失败，请稍后重试"}
     elif expected_status == 401:

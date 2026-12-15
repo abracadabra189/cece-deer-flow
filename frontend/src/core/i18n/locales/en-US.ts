@@ -577,6 +577,7 @@ export const enUS: Translations = {
     mentionNoProject: "Open a project chat to reference its documents.",
     mentionUnavailable: "File unavailable",
     mentionClose: "Close references",
+    webSearch: "Internet search",
 
     placeholder: "How can I assist you today?",
     disclaimer: "DeerFlow is AI and can make mistakes",
