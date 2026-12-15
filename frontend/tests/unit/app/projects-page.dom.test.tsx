@@ -1,6 +1,3 @@
-rs.mock("@/components/workspace/projects/project-memory-section", () => ({
-  ProjectMemorySection: () => null,
-}));
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -36,6 +33,7 @@ const mocks = rs.hoisted(() => ({
   patchMutate: rs.fn(),
   patchPending: false,
   patchSuccess: false,
+  headerBreadcrumbs: undefined as boolean | undefined,
   memoryPending: false,
   projectError: null as Error | null,
 }));
@@ -93,7 +91,10 @@ rs.mock("@/components/workspace/workspace-container", () => ({
   WorkspaceContainer: ({ children }: PropsWithChildren) => (
     <div>{children}</div>
   ),
-  WorkspaceHeader: () => <div />,
+  WorkspaceHeader: ({ breadcrumbs }: { breadcrumbs?: boolean }) => {
+    mocks.headerBreadcrumbs = breadcrumbs;
+    return <div />;
+  },
   WorkspaceBody: ({ children }: PropsWithChildren) => <div>{children}</div>,
 }));
 rs.mock("@/components/workspace/projects/project-documents-section", () => ({
@@ -137,6 +138,7 @@ beforeEach(() => {
   mocks.projectsConfig = undefined;
   mocks.patchPending = false;
   mocks.patchSuccess = false;
+  mocks.headerBreadcrumbs = undefined;
   mocks.useProject.mockImplementation(() => ({
     data: mocks.project,
     isError: mocks.projectError !== null,
@@ -153,6 +155,14 @@ afterEach(() => {
   cleanup();
   rs.clearAllMocks();
   mocks.fetch.mockReset();
+});
+
+describe("ProjectPage workspace framing", () => {
+  it("removes the generic desktop breadcrumb from a task-group detail page", () => {
+    render(<ProjectPage />, { wrapper: Wrapper });
+
+    expect(mocks.headerBreadcrumbs).toBe(false);
+  });
 });
 
 describe("ProjectPage instructions limit", () => {
@@ -202,28 +212,6 @@ describe("ProjectPage instructions reconciliation", () => {
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Instructions" }));
     return utils;
   }
-
-  it("prevents instruction edits while a memory promotion is in flight", () => {
-    mocks.project = makeProject("base");
-    mocks.memoryPending = true;
-    const { rerender } = renderInstructions();
-    expect(
-      screen
-        .getByRole("textbox", { name: "Instructions" })
-        .hasAttribute("disabled"),
-    ).toBe(true);
-    mocks.memoryPending = false;
-    refetchWith("base\n- Use API v2");
-    rerender(<ProjectPage />);
-    expect(
-      screen.getByRole("textbox", { name: "Instructions" }),
-    ).toHaveProperty("value", "base\n- Use API v2");
-    expect(
-      screen
-        .getByRole("textbox", { name: "Instructions" })
-        .hasAttribute("disabled"),
-    ).toBe(false);
-  });
 
   function editor() {
     return screen.getByRole("textbox", { name: "Instructions" });

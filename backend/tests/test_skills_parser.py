@@ -72,6 +72,54 @@ def test_parse_description_returned(tmp_path):
     assert skill.description == "Does amazing things"
 
 
+def test_parse_display_name_returned(tmp_path):
+    """An optional display name is preserved separately from the skill ID."""
+    skill_file = _write_skill(
+        tmp_path,
+        "name: enterprise-risk-analysis\ndisplay_name: 企业风险分析\ndescription: Analyze enterprise risks",
+    )
+    skill = parse_skill_file(skill_file, category="custom")
+    assert skill is not None
+    assert skill.name == "enterprise-risk-analysis"
+    assert skill.display_name == "企业风险分析"
+
+
+def test_parse_example_queries_returns_trimmed_values(tmp_path):
+    skill_file = _write_skill(
+        tmp_path,
+        "name: my-skill\ndescription: A test skill\nexample_queries:\n  - '  Query one  '\n  - Query two\ndisplay_description: ' Card summary '\nicon_path: /images/skills/example.svg",
+    )
+
+    skill = parse_skill_file(skill_file, category="custom")
+
+    assert skill is not None
+    assert skill.example_queries == ("Query one", "Query two")
+    assert skill.display_description == "Card summary"
+    assert skill.icon_path == "/images/skills/example.svg"
+
+
+@pytest.mark.parametrize(
+    "example_queries",
+    ["example_queries: not-a-list", "example_queries: [query, 1]", "example_queries: ['']", "example_queries: [one, two, three, four]"],
+)
+def test_parse_invalid_example_queries_skips_skill(tmp_path, example_queries):
+    skill_file = _write_skill(tmp_path, f"name: my-skill\ndescription: A test skill\n{example_queries}")
+
+    assert parse_skill_file(skill_file, category="custom") is None
+
+
+def test_bundled_public_skills_define_display_names():
+    """Every currently bundled skill has a user-facing name for the catalog."""
+    public_root = Path(__file__).parents[2] / "skills" / "public"
+    skill_files = sorted(public_root.glob("*/SKILL.md"))
+    assert skill_files
+
+    for skill_file in skill_files:
+        skill = parse_skill_file(skill_file, category="public")
+        assert skill is not None
+        assert skill.display_name
+
+
 def test_parse_multiline_description(tmp_path):
     """Multi-line YAML descriptions are collapsed correctly by yaml.safe_load."""
     front_matter = "name: my-skill\ndescription: >\n  A folded\n  description"

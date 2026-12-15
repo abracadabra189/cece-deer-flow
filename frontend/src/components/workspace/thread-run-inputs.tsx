@@ -14,9 +14,6 @@ import {
   type RunInput,
 } from "@/core/threads/run-inputs";
 
-import { FileName } from "./file-name";
-import { FileTypeIcon } from "./file-type-icon";
-
 export function ThreadRunInputs({
   threadId,
   isRunning,
@@ -100,8 +97,9 @@ export function ThreadRunInputs({
                     key={`${file.filename}:${index}`}
                     className="flex max-w-full min-w-0 items-center gap-1 rounded-md border px-1 py-0.5"
                   >
-                    <FileTypeIcon filename={file.filename} compact />
-                    <FileName filename={file.filename} />
+                    <span className="truncate" title={file.filename}>
+                      {file.filename}
+                    </span>
                   </li>
                 ))}
               </ul>

@@ -15,6 +15,7 @@ import { PromptInputProvider } from "@/components/ai-elements/prompt-input";
 import { InputBox } from "@/components/workspace/input-box";
 import {
   focusReferenceAt,
+  INLINE_REFERENCE_CLIPBOARD_TYPE,
   readReferenceEditor,
   referenceCaret,
   referenceToken,
@@ -186,6 +187,7 @@ rs.mock("@/core/projects/hooks", () => ({
   }),
 }));
 rs.mock("@/core/threads/hooks", () => ({
+  useThreadTokenUsage: () => ({ data: undefined }),
   useInfiniteThreads: () => ({
     data: {
       pages: [
@@ -284,6 +286,158 @@ function holdAnimationFrames() {
 }
 
 describe("mention selection focus", () => {
+  it("provides a clickable caret boundary before a leading skill chip", () => {
+    const token = referenceToken("skill", "research", "research");
+    saveDraft("leading-reference-caret", token);
+    const { container } = renderComposer("leading-reference-caret");
+    const editor = container.querySelector<HTMLElement>(
+      '[contenteditable="true"]',
+    )!;
+    const boundaries = editor.querySelectorAll<HTMLElement>(
+      "[data-reference-caret-boundary]",
+    );
+
+    expect(boundaries).toHaveLength(2);
+    expect(readReferenceEditor(editor)).toBe(token);
+
+    fireEvent.mouseDown(boundaries[0]!, { button: 0 });
+
+    expect(document.activeElement).toBe(editor);
+    expect(referenceCaret(editor)).toBe(0);
+    expect(window.getSelection()?.anchorNode?.nodeType).toBe(Node.TEXT_NODE);
+    expect(window.getSelection()?.anchorNode?.parentNode).toBe(boundaries[0]);
+    expect(window.getSelection()?.anchorOffset).toBe(1);
+
+    const range = window.getSelection()!.getRangeAt(0);
+    range.insertNode(document.createTextNode("1"));
+    expect(readReferenceEditor(editor)).toBe(`1${token}`);
+  });
+
+  it("shares one caret boundary between adjacent reference chips", () => {
+    const first = referenceToken("skill", "research", "research");
+    const second = referenceToken("skill", "analysis", "analysis");
+    saveDraft("adjacent-reference-carets", `${first}${second}`);
+    const { container } = renderComposer("adjacent-reference-carets");
+    const editor = container.querySelector<HTMLElement>(
+      '[contenteditable="true"]',
+    )!;
+    const boundaries = Array.from(
+      editor.querySelectorAll<HTMLElement>("[data-reference-caret-boundary]"),
+    );
+
+    expect(
+      boundaries.map((boundary) =>
+        Number(boundary.dataset.referenceCaretOffset),
+      ),
+    ).toEqual([0, first.length, first.length + second.length]);
+    expect(readReferenceEditor(editor)).toBe(`${first}${second}`);
+  });
+
+  it("crosses a reference chip with one horizontal arrow press", () => {
+    const token = referenceToken("skill", "research", "research");
+    saveDraft("reference-arrow-navigation", token);
+    const { container } = renderComposer("reference-arrow-navigation");
+    const editor = container.querySelector<HTMLElement>(
+      '[contenteditable="true"]',
+    )!;
+
+    act(() => focusReferenceAt(editor, 0));
+    fireEvent.keyDown(editor, { key: "ArrowRight" });
+    expect(referenceCaret(editor)).toBe(token.length);
+
+    fireEvent.keyDown(editor, { key: "ArrowLeft" });
+    expect(referenceCaret(editor)).toBe(0);
+  });
+
+  it("selects a sole skill chip for copying on primary mouse down", () => {
+    const token = referenceToken("skill", "research", "research");
+    saveDraft("sole-reference-copy", token);
+    renderComposer("sole-reference-copy");
+    const chip = screen.getByTestId("inline-skill-reference");
+
+    fireEvent.mouseDown(chip, { button: 0 });
+
+    const selection = window.getSelection()!;
+    expect(selection.isCollapsed).toBe(false);
+    expect(readReferenceEditor(selection.getRangeAt(0).cloneContents())).toBe(
+      token,
+    );
+  });
+
+  it("restores copied reference chips while keeping plain clipboard text readable", async () => {
+    const token = referenceToken("skill", "research", "research");
+    const original = `Prompt ${token} end`;
+    saveDraft("reference-copy-paste", original);
+    const { container } = renderComposer("reference-copy-paste");
+    const editor = container.querySelector<HTMLElement>(
+      '[contenteditable="true"]',
+    )!;
+    const values = new Map<string, string>();
+    const clipboardData = {
+      items: [],
+      getData: (type: string) => values.get(type) ?? "",
+      setData: (type: string, value: string) => {
+        values.set(type, value);
+      },
+    };
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+
+    fireEvent.copy(editor, { clipboardData });
+
+    expect(values.get("text/plain")).toBe("Prompt @research end");
+    expect(values.get(INLINE_REFERENCE_CLIPBOARD_TYPE)).toBe(original);
+
+    editor.replaceChildren();
+    fireEvent.input(editor);
+    act(() => focusReferenceAt(editor, 0));
+    fireEvent.paste(editor, { clipboardData });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("inline-skill-reference")).toBeTruthy(),
+    );
+    expect(readReferenceEditor(editor)).toBe(original);
+  });
+
+  it("restores cut reference chips from the custom clipboard payload", async () => {
+    const token = referenceToken("skill", "research", "research");
+    const original = `Prompt ${token} end`;
+    saveDraft("reference-cut-paste", original);
+    const { container } = renderComposer("reference-cut-paste");
+    const editor = container.querySelector<HTMLElement>(
+      '[contenteditable="true"]',
+    )!;
+    const values = new Map<string, string>();
+    const clipboardData = {
+      items: [],
+      getData: (type: string) => values.get(type) ?? "",
+      setData: (type: string, value: string) => {
+        values.set(type, value);
+      },
+    };
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+
+    fireEvent.cut(editor, { clipboardData });
+
+    expect(values.get("text/plain")).toBe("Prompt @research end");
+    expect(values.get(INLINE_REFERENCE_CLIPBOARD_TYPE)).toBe(original);
+    await waitFor(() => expect(readReferenceEditor(editor)).toBe(""));
+    expect(screen.queryByTestId("inline-skill-reference")).toBeNull();
+
+    act(() => focusReferenceAt(editor, 0));
+    fireEvent.paste(editor, { clipboardData });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("inline-skill-reference")).toBeTruthy(),
+    );
+    expect(readReferenceEditor(editor)).toBe(original);
+  });
+
   it("focuses the replacement editor at the canonical insertion caret before the next animation frame", () => {
     const { container } = renderComposer("mention-focus-before-frame");
     const input = enterMention(container, "Use @res carefully", 8);
@@ -508,6 +662,46 @@ describe("unified composer mentions", () => {
     }
   });
 
+  it("hides legacy skills from the composer picker", () => {
+    skillCatalog.push({
+      ...skillCatalog[0]!,
+      name: "legacy-research",
+      description: "Legacy skill",
+      category: "legacy",
+    });
+
+    renderComposer("hidden-legacy-skill");
+    fireEvent.click(screen.getByTestId("mention-button"));
+
+    expect(
+      screen.queryByRole("option", { name: "legacy-research Legacy skill" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("option", { name: "research Research a topic" }),
+    ).toBeTruthy();
+  });
+
+  it("hides integration skills from the composer picker", () => {
+    skillCatalog.push({
+      ...skillCatalog[0]!,
+      name: "auto-company-research",
+      description: "Generated skill",
+      category: "integrations",
+    });
+
+    renderComposer("hidden-integration-skill");
+    fireEvent.click(screen.getByTestId("mention-button"));
+
+    expect(
+      screen.queryByRole("option", {
+        name: "auto-company-research Generated skill",
+      }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("option", { name: "research Research a topic" }),
+    ).toBeTruthy();
+  });
+
   it("offers only builtin commands after a leading slash", () => {
     const { container } = renderComposer("builtin-slash-menu");
     enterMention(container, "/");
@@ -540,7 +734,9 @@ describe("unified composer mentions", () => {
     );
     const editor = container.querySelector('[contenteditable="true"]')!;
     await waitFor(() =>
-      expect(editor.textContent).toBe("Use ✦research  carefully"),
+      expect(editor.textContent?.replaceAll("\u200B", "")).toBe(
+        "Use research  carefully",
+      ),
     );
     fireEvent.keyDown(editor, { key: "Enter" });
     await waitFor(() => expect(submit).toHaveBeenCalled());
@@ -632,29 +828,13 @@ describe("unified composer mentions", () => {
     enterMention(container, "@");
     expect(screen.queryByRole("option", { name: "Writer brief" })).toBeNull();
   });
-  it("the attachment button opens the file input directly", () => {
-    const { container } = renderComposer();
-    const fileInput =
-      container.querySelector<HTMLInputElement>('input[type="file"]')!;
+  it("the attachment button opens the native file chooser instead of the reference picker", () => {
+    renderComposer();
+    const fileInput = screen.getByLabelText("Upload files");
     const click = rs.spyOn(fileInput, "click");
     fireEvent.click(screen.getByTestId("add-attachments-button"));
     expect(click).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("mention-picker")).toBeNull();
-  });
-  it("the mention button keeps the reference picker and its upload action", () => {
-    const { container } = renderComposer();
-    const fileInput =
-      container.querySelector<HTMLInputElement>('input[type="file"]')!;
-    const click = rs.spyOn(fileInput, "click");
-    fireEvent.click(screen.getByTestId("mention-button"));
-    expect(click).not.toHaveBeenCalled();
-    expect(screen.getByTestId("mention-picker")).toBeTruthy();
-    expect(
-      screen.getByRole("option", { name: "research Research a topic" }),
-    ).toBeTruthy();
-    expect(screen.getByRole("option", { name: "Upload a file" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("option", { name: "Upload a file" }));
-    expect(click).toHaveBeenCalledTimes(1);
   });
   it("does not select upload automatically for an unknown query", () => {
     const { container } = renderComposer();
@@ -902,7 +1082,7 @@ describe("reference review regressions", () => {
     await waitFor(() =>
       expect(screen.getByTestId("inline-skill-reference")).toBeTruthy(),
     );
-    fireEvent.click(screen.getByTestId("mention-button"));
+    enterMention(container, "@report");
     fireEvent.click(screen.getByRole("option", { name: "report.pdf" }));
     await waitFor(() => expect(attach).toHaveBeenCalled());
     expect(screen.getByRole("textbox").getAttribute("contenteditable")).toBe(
@@ -915,7 +1095,7 @@ describe("reference review regressions", () => {
       artifact_url: "/artifact",
     });
     await waitFor(() => expect(materialized).toHaveBeenCalledTimes(1));
-    expect(container.textContent).toContain("✦research");
+    expect(container.textContent).toContain("research");
   });
 });
 
@@ -937,9 +1117,8 @@ it("the picker search exposes its active option while selected state remains ind
   expect(search.getAttribute("aria-activedescendant")).toBe(research.id);
   expect(research.getAttribute("aria-selected")).toBe("false");
   fireEvent.keyDown(search, { key: "ArrowDown" });
-  expect(search.getAttribute("aria-activedescendant")).toBe(
-    screen.getByRole("option", { name: "report.pdf" }).id,
-  );
+  expect(screen.queryByRole("option", { name: "report.pdf" })).toBeNull();
+  expect(search.getAttribute("aria-activedescendant")).toBe(research.id);
   expect(research.getAttribute("aria-selected")).toBe("false");
 });
 
@@ -1036,12 +1215,15 @@ describe("reference discovery failures and polish round trips", () => {
     ).toBe("writer");
   });
 
-  it("offers capability retry from the picker without a selected conversation", async () => {
+  it("offers capability retry from typed @ references without a selected conversation", async () => {
     capability.enabled = false;
     capability.isSuccess = false;
     capability.error = new Error("503 temporary");
-    renderComposer("picker-cap-error");
-    fireEvent.click(screen.getByTestId("mention-button"));
+    const { container } = renderComposer("picker-cap-error");
+    enterMention(container, "@");
+    await waitFor(() =>
+      expect(screen.getByTestId("mention-picker")).toBeTruthy(),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(capability.refetch).toHaveBeenCalledTimes(1);
   });
@@ -1070,7 +1252,7 @@ describe("reference discovery failures and polish round trips", () => {
     await waitFor(() =>
       expect(
         container.querySelector('[contenteditable="true"]')?.textContent,
-      ).toBe("Use ✦research-tools first, then ✦research."),
+      ).toBe("Use research-tools first, then research."),
     );
     expect(
       screen

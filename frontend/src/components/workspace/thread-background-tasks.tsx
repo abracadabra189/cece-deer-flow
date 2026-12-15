@@ -31,6 +31,7 @@ import {
   useBackgroundTask,
   useBackgroundTasks,
   useCancelBackgroundTask,
+  useSyncBackgroundTaskRuns,
 } from "@/core/background-tasks";
 import { useMcpTasksEnabled } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
@@ -43,6 +44,10 @@ export function ThreadBackgroundTasks({ threadId }: { threadId: string }) {
   const tasksQuery = useBackgroundTasks(threadId, {
     enabled: mcpTasksEnabled,
   });
+  useSyncBackgroundTaskRuns(
+    mcpTasksEnabled ? threadId : "",
+    mcpTasksEnabled ? tasksQuery.data : undefined,
+  );
   const cancelTask = useCancelBackgroundTask(threadId);
   const tasks = tasksQuery.data ?? [];
   const activeTasks = tasks.filter(isActiveBackgroundTask);

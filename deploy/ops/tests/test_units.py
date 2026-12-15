@@ -1,0 +1,329 @@
+"""Unit tests for the operations console.
+
+These run without a database. They cover the shared formatters, the filter
+builder and the skill-usage parser; page rendering is exercised manually against
+the read-only database.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import auth as auth_module  # noqa: E402
+import charts as charts_module  # noqa: E402
+import skills as skills_module  # noqa: E402
+from db import resolve_user_ids  # noqa: E402
+from pricing import estimate_run_cost, fmt_cost  # noqa: E402
+from queries import build_runs_filter  # noqa: E402
+from ui import (  # noqa: E402
+    clamp_days,
+    clip,
+    fmt_day,
+    fmt_duration,
+    fmt_pct,
+    fmt_seconds,
+    fmt_tokens,
+    query_pairs,
+)
+
+from app import (  # noqa: E402
+    app,
+    extract_skill_usages,
+    fmt_cost_tick,
+    fmt_seconds_tick,
+    narrow_ids,
+    page_bounds,
+    safe_next,
+    scope_note,
+    watch_cell,
+    with_org,
+)
+
+
+def test_fmt_duration() -> None:
+    start = datetime(2026, 1, 1, 12, 0, 0)
+    assert fmt_duration(start, start + timedelta(seconds=42)) == "42s"
+    assert fmt_duration(start, start + timedelta(seconds=192)) == "3m12s"
+    assert fmt_duration(start, start + timedelta(seconds=3900)) == "1h05m"
+    assert fmt_duration(None, start) == "—"
+
+
+def test_fmt_tokens_and_pct() -> None:
+    assert fmt_tokens(999) == "999"
+    assert fmt_tokens(12_000) == "12.0K"
+    assert fmt_tokens(2_500_000) == "2.5M"
+    assert fmt_pct(1, 4) == "25.0%"
+    assert fmt_pct(1, 0) == "—"
+    assert fmt_seconds(192) == "3m12s"
+
+
+def test_clip_and_days() -> None:
+    assert clip("  a \n b  ") == "a b"
+    assert clip("abcdef", 3) == "abc…"
+    assert clamp_days(0) == 1
+    assert clamp_days(10_000) <= 90
+
+
+def test_fmt_day_accepts_date() -> None:
+    assert fmt_day(date(2026, 11, 26)) == "11-26"
+    assert fmt_day(datetime(2026, 11, 26, 12, 0)) == "11-26"
+
+
+def test_password_hash_roundtrip() -> None:
+    encoded = auth_module.hash_password("cecemate1211", iterations=1000)
+    assert encoded.startswith("pbkdf2_sha256$1000$")
+    assert auth_module.verify_password("cecemate1211", encoded)
+    assert not auth_module.verify_password("wrong", encoded)
+    assert not auth_module.verify_password("cecemate1211", "garbage")
+    assert not auth_module.verify_password("cecemate1211", "md5$1$aa$bb")
+
+
+def test_session_token_roundtrip_and_tamper() -> None:
+    secret = "test-secret"
+    token = auth_module.make_token(secret, "roottt", hours=1, now=1_000_000)
+    assert auth_module.verify_token(token, secret, now=1_000_100) == "roottt"
+    # Expired.
+    assert auth_module.verify_token(token, secret, now=1_000_000 + 3601) is None
+    # Wrong secret or altered payload.
+    assert auth_module.verify_token(token, "other-secret", now=1_000_100) is None
+    assert auth_module.verify_token(token[:-1] + ("0" if token[-1] != "0" else "1"), secret, now=1_000_100) is None
+    assert auth_module.verify_token("nonsense", secret, now=1_000_100) is None
+
+
+def test_safe_next_rejects_external_redirect() -> None:
+    assert safe_next("/runs/abc?x=1") == "/runs/abc?x=1"
+    assert safe_next("//evil.example") == "/"
+    assert safe_next("/\\evil.example") == "/"
+    assert safe_next("https://evil.example") == "/"
+    assert safe_next("") == "/"
+
+
+def test_filter_builder() -> None:
+    where, params = build_runs_filter(
+        days=7,
+        user="u1",
+        who_ids="u2,u3",
+        status="error",
+        origin="interactive",
+        model="deepseek",
+        q="合同",
+    )
+    assert "r.user_id = :user" in where
+    assert "r.user_id = ANY(string_to_array(:who_ids, ','))" in where
+    assert "r.status = :status" in where
+    assert "r.origin_kind IS NULL" in where
+    assert "r.model_name ILIKE :model" in where
+    assert params["who_ids"] == "u2,u3"
+    assert params["model"] == "%deepseek%"
+    assert params["q"] == "%合同%"
+
+    where2, params2 = build_runs_filter(days=1, who_ids=None)
+    assert "who_ids" not in params2
+    assert "operation_kind = 'run'" in where2
+
+    where3, _ = build_runs_filter(days=1, status="failed")
+    assert "r.status IN ('error', 'timeout', 'interrupted')" in where3
+
+
+def test_resolve_user_ids() -> None:
+    codes = {"u1": "sh001"}
+    emails = {"u1": "sh001@users.deerflow.internal", "u2": "781907885@qq.com"}
+    names = {"u1": "张三"}
+    assert resolve_user_ids("张三", codes, emails, names) == "u1"
+    assert resolve_user_ids("sh001", codes, emails, names) == "u1"
+    assert resolve_user_ids("781907885", codes, emails, names) == "u2"
+    assert resolve_user_ids("nobody", codes, emails, names) == ""
+    assert resolve_user_ids("", codes, emails, names) == ""
+
+
+def test_watch_cell_tints_only_the_name_cell() -> None:
+    assert watch_cell(False) == ' class="nowrap"'
+    assert watch_cell(False, "") == ""
+    assert watch_cell(True) == ' class="nowrap watch-cell"'
+    assert watch_cell(True, "") == ' class="watch-cell"'
+
+
+def test_scope_helpers() -> None:
+    assert with_org({"a": "1"}, 0) == {"a": "1"}
+    assert with_org({"a": "1"}, 1) == {"a": "1", "org": "1"}
+    assert scope_note(["u1", "u2"], 10) == "2 个匹配账号"
+    assert scope_note([], 142).startswith("0 个匹配账号")
+    assert "142" in scope_note([], 142)
+
+
+def test_query_pairs_and_narrow_ids() -> None:
+    assert query_pairs({"company": ["a", "b"], "days": 7, "empty": ""}) == [
+        ("company", "a"),
+        ("company", "b"),
+        ("days", "7"),
+    ]
+    assert narrow_ids(None, {"b", "a"}) == "a,b"
+    assert narrow_ids("a,c", {"a"}) == "a"
+    assert narrow_ids("a", set()) == ""
+
+
+def test_page_bounds_clamps() -> None:
+    assert page_bounds(0, 5, 200) == (1, 1, 0)
+    assert page_bounds(511, 1, 200) == (1, 3, 0)
+    assert page_bounds(511, 2, 200) == (2, 3, 200)
+    assert page_bounds(511, 99, 200) == (3, 3, 400)
+
+
+def test_extract_skill_usages_dedupes() -> None:
+    def ai(usages):
+        return {
+            "event_type": "llm.ai.response",
+            "content": json.dumps({"additional_kwargs": {"skill_usages": usages}}),
+        }
+
+    events = [
+        ai([{"name": "a", "category": "public"}, {"name": "b"}]),
+        ai([{"name": "a", "category": "public"}]),
+        {"event_type": "llm.human.input", "content": "{}"},
+        {"event_type": "llm.ai.response", "content": "not json"},
+    ]
+    usages = extract_skill_usages(events)
+    assert [u["name"] for u in usages] == ["a", "b"]
+
+
+def test_pricing_peak_idle_cache_and_unpriced() -> None:
+    tz = ZoneInfo("Asia/Shanghai")
+
+    def row(hour: int, usages: dict) -> dict:
+        return {"created_at": datetime(2026, 1, 1, hour, 0, tzinfo=tz), "token_usage_by_model": usages}
+
+    full = {"deepseek-v4.1-flash-1017": {"input_tokens": 1_000_000, "output_tokens": 1_000_000}}
+    peak = estimate_run_cost(row(10, full), tz)
+    assert round(peak.total, 6) == 10.0
+    idle = estimate_run_cost(row(23, full), tz)
+    assert round(idle.total, 6) == 5.0
+
+    cached = estimate_run_cost(
+        row(10, {"deepseek-v4.1-flash-1017": {"input_tokens": 1_000_000, "output_tokens": 0, "cache_read_tokens": 1_000_000}}),
+        tz,
+    )
+    assert round(cached.total, 6) == 0.04
+
+    unpriced = estimate_run_cost(
+        row(10, {"qwen4-max": {"input_tokens": 1_000_000, "output_tokens": 0}}),
+        tz,
+    )
+    assert unpriced.complete is False
+    assert fmt_cost(unpriced) == "—"
+
+
+def test_pricing_qwen_flat_and_cache_creation() -> None:
+    tz = ZoneInfo("Asia/Shanghai")
+
+    def row(hour: int, usage: dict) -> dict:
+        return {"created_at": datetime(2026, 1, 1, hour, 0, tzinfo=tz), "token_usage_by_model": {"qwen3.8-flash": usage}}
+
+    assert round(estimate_run_cost(row(10, {"input_tokens": 1_000_000}), tz).total, 6) == 0.8
+    assert round(estimate_run_cost(row(23, {"input_tokens": 1_000_000}), tz).total, 6) == 0.8
+    assert round(estimate_run_cost(row(10, {"output_tokens": 1_000_000}), tz).total, 6) == 2.7
+    assert (
+        round(
+            estimate_run_cost(
+                row(10, {"input_tokens": 1_000_000, "cache_read_tokens": 1_000_000}),
+                tz,
+            ).total,
+            6,
+        )
+        == 0.1
+    )
+    created = estimate_run_cost(
+        row(10, {"input_tokens": 1_000_000, "cache_creation_tokens": 1_000_000}),
+        tz,
+    )
+    assert round(created.total, 6) == 1.25
+    assert created.complete is True
+
+
+def test_skill_labels_and_frontmatter(tmp_path) -> None:
+    assert skills_module.activation_label("automatic") == "自动"
+    assert skills_module.activation_label("slash") == "手动"
+    assert skills_module.activation_label("automatic,slash") == "自动、手动"
+    assert skills_module.category_label("public") == "公共"
+
+    path = tmp_path / "demo" / "SKILL.md"
+    path.parent.mkdir()
+    path.write_text("---\nname: demo\ndisplay_name: 演示技能\ndescription: x\n---\n# Demo\n", encoding="utf-8")
+    assert skills_module._parse(path) == ("demo", "演示技能")
+
+
+def test_routes_registered() -> None:
+    paths = {route.path for route in app.routes}
+    expected = {
+        "/",
+        "/runs",
+        "/users",
+        "/abnormal",
+        "/errors",
+        "/outliers",
+        "/trends",
+        "/skills",
+        "/usage",
+        "/org",
+        "/api/companies",
+        "/skills/{name}",
+        "/runs/{run_id}",
+        "/threads/{thread_id}",
+        "/healthz",
+        "/login",
+        "/logout",
+    }
+    assert expected <= paths
+
+
+def test_charts_render_and_escape() -> None:
+    empty = charts_module.stacked_bars([])
+    assert "chart-empty" in empty
+
+    svg = charts_module.stacked_bars([("12-01", 3, 1), ("12-02", 5, 0)])
+    assert svg.startswith("<svg")
+    assert svg.count("<rect") == 3
+    assert "12-01 · 成功 3 · 失败 / 中断 1" in svg
+
+    bars = charts_module.bar_list([("<b>x</b>", 5, "10 tokens")])
+    assert "&lt;b&gt;x&lt;/b&gt;" in bars
+    assert "width:100.0%" in bars
+    assert charts_module.bar_list([]).count("chart-empty") == 1
+
+
+def test_line_chart_breaks_on_missing_points() -> None:
+    svg = charts_module.line_chart(
+        ["12-01", "12-02", "12-03", "12-04", "12-05"],
+        [("p50", [10.0, 20.0, None, 30.0, 40.0], "#000")],
+        y_fmt=str,
+        value_fmt=str,
+    )
+    assert svg.count("<path") == 2
+    assert svg.count("<circle") == 4
+    assert svg.count("<title>") == 4
+
+
+def test_chart_axis_rounded() -> None:
+    top, ticks = charts_module._axis(7, integer=True, fmt=charts_module._fmt_int)
+    assert top == 8
+    assert [label for _, label in ticks] == ["0", "2", "4", "6", "8"]
+
+    top, ticks = charts_module._axis(0, integer=True, fmt=charts_module._fmt_int)
+    assert top == 1
+    assert [label for _, label in ticks] == ["0", "1"]
+
+
+def test_tick_formatters() -> None:
+    assert fmt_cost_tick(0) == "0"
+    assert fmt_cost_tick(0.001) == "¥0.001"
+    assert fmt_cost_tick(0.25) == "¥0.25"
+    assert fmt_cost_tick(2.0) == "¥2"
+    assert fmt_cost_tick(24.0) == "¥24"
+    assert fmt_seconds_tick(45) == "45s"
+    assert fmt_seconds_tick(90) == "1.5m"
+    assert fmt_seconds_tick(3600) == "1h"

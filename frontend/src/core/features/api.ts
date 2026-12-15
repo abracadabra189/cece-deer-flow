@@ -8,12 +8,6 @@ export interface FeaturesResponse {
     max_duration_seconds: number;
   };
   run_inputs?: boolean;
-  sidebar_run_status?: boolean;
-  tool_approval?: {
-    enabled: boolean;
-    default_mode: "ask" | "auto" | "full";
-    allowed_modes: ("ask" | "auto" | "full")[];
-  };
   agents_api: { enabled: boolean };
   browser_control?: { enabled: boolean };
   mcp_tasks?: { enabled: boolean };
@@ -74,14 +68,11 @@ export interface ThreadActivityFeature {
    * When false the sidebar does not poll and chats are never marked read.
    */
   available: boolean;
-  /** Optional sidebar run markers, independent of the activity feed. */
-  sidebarRunStatus: boolean;
 }
 
 /** Assumed while loading, on error, and when an older backend sends no block. */
 export const DEFAULT_THREAD_ACTIVITY_FEATURE: ThreadActivityFeature = {
   available: false,
-  sidebarRunStatus: false,
 };
 
 export interface ConversationReferencesCapability {
@@ -179,9 +170,8 @@ export async function fetchScheduledTasksFeature(): Promise<ScheduledTasksFeatur
 }
 
 export async function fetchThreadActivityFeature(): Promise<ThreadActivityFeature> {
-  const features = await fetchFeatures();
+  const feature = (await fetchFeatures()).thread_activity;
   return {
-    available: features.thread_activity?.available === true,
-    sidebarRunStatus: features.sidebar_run_status === true,
+    available: feature?.available === true,
   };
 }

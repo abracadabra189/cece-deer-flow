@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -41,21 +42,21 @@ export default function AuthCallbackPage() {
   }, [doAuthCheck]);
 
   return (
-    <div className="bg-background relative flex min-h-screen items-center justify-center">
+    <div className="relative flex min-h-screen items-center justify-center bg-white">
       <div className="text-center">
-        {status === "loading" && (
-          <>
-            <div className="mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-2 border-current border-t-transparent" />
-            <p className="text-muted-foreground">Signing you in...</p>
-          </>
-        )}
-        {status === "success" && (
-          <p className="text-muted-foreground">Redirecting...</p>
+        {status !== "error" && (
+          <Image
+            alt="正在跳转"
+            className="h-auto w-[237px]"
+            height={250}
+            priority
+            src="/images/cecemate-home/loading.gif"
+            unoptimized
+            width={370}
+          />
         )}
         {status === "error" && (
-          <p className="text-muted-foreground">
-            Authentication failed. Redirecting to login...
-          </p>
+          <p className="text-muted-foreground">Authentication failed.</p>
         )}
       </div>
     </div>

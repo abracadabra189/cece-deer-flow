@@ -4,22 +4,16 @@ import type { Message } from "@langchain/langgraph-sdk";
 import { useQueryClient } from "@tanstack/react-query";
 import type { ChatStatus } from "ai";
 import {
-  AtSignIcon,
   CheckIcon,
-  ChevronDownIcon,
-  GraduationCapIcon,
-  LightbulbIcon,
+  CpuIcon,
+  GaugeIcon,
   Loader2Icon,
   PaperclipIcon,
-  PlusIcon,
-  RocketIcon,
   SparklesIcon,
   TargetIcon,
   Undo2Icon,
   XIcon,
-  ZapIcon,
 } from "lucide-react";
-import { useSearchParams } from "next/navigation";
 import {
   useCallback,
   useId,
@@ -34,16 +28,14 @@ import {
   type ClipboardEvent,
   type FormEvent,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
 } from "react";
 import { flushSync } from "react-dom";
 import { toast } from "sonner";
 
 import {
   PromptInput,
-  PromptInputActionMenu,
-  PromptInputActionMenuContent,
-  PromptInputActionMenuItem,
-  PromptInputActionMenuTrigger,
+  PromptInputAttachment,
   PromptInputAttachments,
   PromptInputButton,
   PromptInputFooter,
@@ -56,7 +48,6 @@ import {
   type PromptInputMessage,
 } from "@/components/ai-elements/prompt-input";
 import { Button } from "@/components/ui/button";
-import { ConfettiButton } from "@/components/ui/confetti-button";
 import {
   Dialog,
   DialogContent,
@@ -66,12 +57,25 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
-  DropdownMenuGroup,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import type { Agent } from "@/core/agents/types";
 import { fetch } from "@/core/api/fetcher";
+import {
+  collectThreadArtifactPaths,
+  urlOfArtifact,
+} from "@/core/artifacts/utils";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { getBackendBaseURL } from "@/core/config";
 import {
@@ -91,14 +95,11 @@ import {
 } from "@/core/messages/utils";
 import { useModels } from "@/core/models/hooks";
 import {
-  getReasoningEffortOptions,
   getResolvedMode,
   type InputMode,
-  isThinkingRequired,
   type ReasoningEffortValue,
   reasoningEffortForMode,
   resolveReasoningEffort,
-  supportsThinking as modelSupportsThinking,
 } from "@/core/models/reasoning";
 import { attachProjectDocument } from "@/core/projects/api";
 import {
@@ -116,15 +117,14 @@ import {
 } from "@/core/sidecar";
 import { parseSlashSkillReference } from "@/core/skills";
 import { useSkills } from "@/core/skills/hooks";
+import { skillDisplayName } from "@/core/skills/visibility";
 import { DEFAULT_MAX_SUGGESTIONS } from "@/core/suggestions/api";
 import { useSuggestionsConfig } from "@/core/suggestions/hooks";
-import {
-  moveSuggestionTemplatePlaceholder,
-  moveSuggestionTemplatePlaceholderThroughEdits,
-  SuggestionTemplateEditHistory,
-  type SuggestionTemplatePlaceholder,
-} from "@/core/suggestions/placeholders";
-import type { AgentThreadContext, GoalState } from "@/core/threads";
+import type {
+  AgentThreadContext,
+  ArtifactEntry,
+  GoalState,
+} from "@/core/threads";
 import { compactThreadContext } from "@/core/threads/api";
 import {
   buildComposerDraftKey,
@@ -134,6 +134,7 @@ import {
   resolveComposerDraft,
   retireSentComposerDraft,
   type ComposerDraft,
+  type ComposerDraftArtifactReference,
   writeComposerDraft,
 } from "@/core/threads/composer-draft";
 import type { RunInputMode } from "@/core/threads/run-inputs";
@@ -147,22 +148,33 @@ import {
   type UploadLimits,
   type UploadLimitViolation,
 } from "@/core/uploads";
-import { AttachmentUploadSession } from "@/core/uploads/attachment-upload-session";
-import { appendVoiceTranscript } from "@/core/voice-input/api";
-import { useVoiceInputCapability } from "@/core/voice-input/capability";
-import { useVoiceInput } from "@/core/voice-input/use-voice-input";
+import { getFileName } from "@/core/utils/files";
+import {
+  appendSpeechTranscript,
+  getSpeechRecognitionConstructor,
+  getSpeechRecognitionLanguage,
+  mapSpeechRecognitionError,
+  readSpeechRecognitionTranscript,
+  shouldRestartSpeechRecognition,
+  type BrowserSpeechRecognition,
+  type SpeechRecognitionErrorKind,
+} from "@/core/voice-input/speech-recognition";
 import { isCompositionConfirmEnter, isIMEComposing } from "@/lib/ime";
 import { cn } from "@/lib/utils";
 
 import { Suggestion, Suggestions } from "../ai-elements/suggestion";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "../ui/dropdown-menu";
 
-import { InputAttachment } from "./input-attachment";
+import {
+  ARTIFACT_REFERENCE_REQUEST_EVENT,
+  type ArtifactReferenceRequest,
+} from "./artifacts/artifact-reference-event";
+import { requestComposerAttachmentPreview } from "./artifacts/composer-attachment-preview-event";
+import {
+  CECE_COMPOSER_ASSET_ROOT,
+  ComposerAssetIcon,
+  composerFileIcon,
+  composerModelIcon,
+} from "./cecemate/composer-assets";
 import {
   abortGoalRequest,
   beginGoalRequest,
@@ -171,7 +183,6 @@ import {
   findSuggestionTemplatePlaceholder,
   finishGoalRequest,
   filterSkillsForAgent,
-  getGoalObjectiveCounter,
   getInputSubmitAction,
   getLeadingSlashCommandQuery,
   getMatchingSlashCommands,
@@ -185,20 +196,24 @@ import {
 } from "./input-box-helpers";
 import {
   extensionMentionMetadata,
-  findUniqueTextOutsideReferences,
+  INLINE_REFERENCE_CLIPBOARD_TYPE,
   inlineReferences,
+  moveReferenceCaretAcrossChip,
   reconcileConversationReferences,
   MAX_EXPLICIT_SKILLS,
-  REFERENCE_TRAILING_BREAK_ATTRIBUTE,
   referenceToken,
   readableReferences,
+  readReferenceClipboard,
   restoreReferenceLabels,
   readReferenceEditor,
+  referenceEditorClipboardHtml,
   referenceCaret,
-  referenceSelection,
   focusReferenceAt,
   renderReferenceEditor,
   selectReferenceForDeletion,
+  selectedReferenceEditorText,
+  textWithoutReferences,
+  type InlineReference,
 } from "./mentions/inline-references";
 import {
   MentionPicker,
@@ -207,22 +222,53 @@ import {
 } from "./mentions/mention-picker";
 import { getMentionQuery, type MentionQuery } from "./mentions/query";
 import { useThread } from "./messages/context";
-import { ModeHoverGuide } from "./mode-hover-guide";
 import {
   ModelPicker,
   ModelPickerContent,
   ModelPickerTrigger,
 } from "./model-picker-content";
+import { RunTokenUsageRing } from "./run-token-usage-ring";
 import { ReferenceAttachmentSummary, useMaybeSidecar } from "./sidecar";
-import { ToolApprovalMode } from "./tool-approval-mode";
-import { Tooltip } from "./tooltip";
 import {
   normalizeGoalStatusRead,
   type GoalChangeKind,
 } from "./use-active-goal";
-import { VoiceInputButton, VoiceInputStatus } from "./voice-input-controls";
 
 const COMPOSER_DRAFT_SAVE_DELAY_MS = 300;
+
+const IMAGE_FILE_EXTENSION = /\.(?:avif|bmp|gif|jpe?g|png|svg|webp)$/i;
+
+function isImageFile(filename: string, mediaType?: string | null) {
+  return mediaType?.toLowerCase().startsWith("image/") === true
+    ? true
+    : IMAGE_FILE_EXTENSION.test(filename);
+}
+
+const CECE_MATE_MODE_OPTIONS: ReadonlyArray<{
+  value: InputMode;
+  label: string;
+  description: string;
+  icon: "mode-fast.svg" | "mode-thinking.svg" | "mode-research.svg";
+}> = [
+  {
+    value: "flash",
+    label: "快速响应",
+    description: "适合轻量问答和快速处理",
+    icon: "mode-fast.svg" as const,
+  },
+  {
+    value: "thinking",
+    label: "思考模式",
+    description: "先分析再回答，兼顾速度与质量",
+    icon: "mode-thinking.svg" as const,
+  },
+  {
+    value: "pro",
+    label: "深度研究",
+    description: "适合需要多步推理的复杂任务",
+    icon: "mode-research.svg" as const,
+  },
+];
 
 /** A `/goal` request either saved, failed (toast shown), or went stale. */
 type GoalCommandResult = "saved" | "failed" | "stale";
@@ -232,15 +278,20 @@ function focusContentEditableEnd(element: HTMLElement | null) {
     return;
   }
 
-  element.focus();
+  element.focus({ preventScroll: true });
   const selection = window.getSelection();
   if (!selection) {
     return;
   }
 
   const range = document.createRange();
-  range.selectNodeContents(element);
-  range.collapse(false);
+  const trailingNode = element.lastChild;
+  if (trailingNode?.nodeType === Node.TEXT_NODE) {
+    range.setStart(trailingNode, trailingNode.textContent?.length ?? 0);
+  } else {
+    range.setStart(element, element.childNodes.length);
+  }
+  range.collapse(true);
   selection.removeAllRanges();
   selection.addRange(range);
 }
@@ -267,6 +318,12 @@ function insertPlainTextAtSelection(container: HTMLElement, text: string) {
   return true;
 }
 
+function writeReferenceClipboard(data: DataTransfer, text: string) {
+  data.setData(INLINE_REFERENCE_CLIPBOARD_TYPE, text);
+  data.setData("text/plain", readableReferences(text));
+  data.setData("text/html", referenceEditorClipboardHtml(text));
+}
+
 function escapeXmlAttribute(value: string) {
   return value
     .replace(/&/g, "&amp;")
@@ -276,12 +333,15 @@ function escapeXmlAttribute(value: string) {
 }
 
 export type InputBoxSubmitOptions = {
-  attachmentUploads?: AttachmentUploadSession;
   additionalKwargs?: Record<string, unknown>;
   additionalInputMessages?: Message[];
   /** Thread IDs attached through the conversation picker; sent as run context. */
   conversationReferences?: string[];
   onSent?: () => void;
+};
+
+type VoiceRecognitionStartOptions = {
+  focusAfterStart?: boolean;
 };
 
 function buildHiddenConversationQuoteMessage({
@@ -340,12 +400,14 @@ export function InputBox({
   context,
   extraHeader,
   isWelcomeMode,
+  homeLayout = false,
   threadId,
   draftThreadId = threadId,
   projectId,
   draftAgentName,
   defaultModelName,
   agentReasoning,
+  inputLocked,
   knowledgeScopeControl,
   initialValue,
   onContextChange,
@@ -358,22 +420,19 @@ export function InputBox({
   onStop,
   canStopStreaming = true,
   canCreateRuns = true,
-  inputLocked = false,
   agentSkillNames,
   agentSkillsLoading = false,
+  draftRequest,
   ...props
 }: Omit<ComponentProps<typeof PromptInput>, "onSubmit"> & {
   assistantId?: string | null;
   status?: ChatStatus;
   disabled?: boolean;
-  /** Prevent new input while retaining cancellation of a live run. */
-  inputLocked?: boolean;
   context: Omit<
     AgentThreadContext,
     "thread_id" | "is_plan_mode" | "thinking_enabled" | "subagent_enabled"
   > & {
     mode: "flash" | "thinking" | "pro" | "ultra" | undefined;
-    tool_approval_mode?: "ask" | "auto" | "full";
     reasoning_effort?: ReasoningEffortValue;
   };
   extraHeader?: React.ReactNode;
@@ -383,12 +442,17 @@ export function InputBox({
    * decoupled from "the backend has created the thread" — see issue #2746.
    */
   isWelcomeMode?: boolean;
+  homeLayout?: boolean;
   threadId: string;
   draftThreadId?: string;
   projectId?: string | null;
   draftAgentName?: string | null;
   agentSkillNames?: string[] | null;
   agentSkillsLoading?: boolean;
+  draftRequest?: {
+    id: number;
+    text: string;
+  } | null;
   /**
    * The active custom agent's configured default model, if any. Used as the
    * auto-selection fallback so an agent chat honors the agent's own default
@@ -396,6 +460,7 @@ export function InputBox({
    * (issue #4336). ``null`` / undefined = no agent default → use models[0].
    */
   defaultModelName?: string | null;
+  inputLocked?: boolean;
   agentReasoning?: Pick<Agent, "thinking_enabled" | "reasoning_effort"> | null;
   /** Optional knowledge-scope control rendered directly after mode. */
   knowledgeScopeControl?: React.ReactNode;
@@ -454,13 +519,11 @@ export function InputBox({
   canCreateRuns?: boolean;
 }) {
   const { locale, t } = useI18n();
-  const [runInputMode, setRunInputMode] = useState<RunInputMode>("queue");
+  const runInputMode: RunInputMode = "queue";
   const [runInputSending, setRunInputSending] = useState(false);
   const runInputInFlight = useRef(false);
   const canSendBusyInput = !!onBusySubmit && canCreateRuns;
-  useEffect(() => setRunInputMode("queue"), [threadId]);
   const queryClient = useQueryClient();
-  const searchParams = useSearchParams();
   const mentionListId = useId();
   const mentionPickerRef = useRef<MentionPickerHandle>(null);
   const [activeMentionOption, setActiveMentionOption] = useState<
@@ -479,9 +542,58 @@ export function InputBox({
   const mentionInFlight = useRef(false);
   const dismissedMention = useRef<string | null>(null);
   const [modelDialogOpen, setModelDialogOpen] = useState(false);
+  const [welcomeModeSelection, setWelcomeModeSelection] =
+    useState<InputMode | null>(null);
   const { models } = useModels();
   const { user } = useAuth();
   const { thread, isMock } = useThread();
+  const [runUsageSubmissionKey, setRunUsageSubmissionKey] = useState(0);
+  const [draftArtifactReferences, setDraftArtifactReferences] = useState<
+    ComposerDraftArtifactReference[]
+  >([]);
+  const artifacts = useMemo<ArtifactEntry[]>(() => {
+    const toolArtifacts = thread.values?.tool_artifacts ?? [];
+    const artifactPaths = collectThreadArtifactPaths(
+      Array.isArray(thread.values?.artifacts) ? thread.values.artifacts : [],
+      thread.messages,
+    );
+    const knownPaths = new Set(
+      toolArtifacts.map((artifact) => artifact.real_ref),
+    );
+    return [
+      ...toolArtifacts,
+      ...artifactPaths
+        .filter((filepath) => !knownPaths.has(filepath))
+        .map((filepath, index) => ({
+          handle: `legacy:${filepath}`,
+          tool_name: "present_files",
+          tool_call_id: "",
+          call_index: index,
+          artifact_type: "file",
+          display_name: getFileName(filepath),
+          real_ref: filepath,
+        })),
+      ...draftArtifactReferences
+        .filter(
+          (reference) =>
+            !toolArtifacts.some((artifact) => artifact.handle === reference.id),
+        )
+        .map((reference, index) => ({
+          handle: reference.id,
+          tool_name: "skill_starter",
+          tool_call_id: "",
+          call_index: artifactPaths.length + index,
+          artifact_type: "file",
+          display_name: reference.label,
+          real_ref: reference.path,
+        })),
+    ];
+  }, [
+    draftArtifactReferences,
+    thread.messages,
+    thread.values?.artifacts,
+    thread.values?.tool_artifacts,
+  ]);
   const { attachments, textInput } = usePromptInputController();
   const setTextInput = textInput.setInput;
   const sidecar = useMaybeSidecar();
@@ -522,113 +634,185 @@ export function InputBox({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const inlineSkillTextRef = useRef<HTMLSpanElement | null>(null);
   const inlineSkillComposingRef = useRef(false);
-  const suggestionPlaceholderRef = useRef<{
-    draft: string;
-    placeholder: SuggestionTemplatePlaceholder;
-  } | null>(null);
-  const suggestionEditHistoryRef = useRef<{
-    editor: HTMLElement;
-    history: SuggestionTemplateEditHistory;
-  } | null>(null);
-  const unfinishedSuggestionSubmissions = useRef(new WeakSet<Event>());
-  const beforeSuggestionEditRef = useRef<
-    { start: number; end: number } | undefined
-  >(undefined);
-  const setSuggestionPlaceholder = useCallback(
-    (draft: string, placeholder?: SuggestionTemplatePlaceholder) => {
-      beforeSuggestionEditRef.current = undefined;
-      suggestionEditHistoryRef.current = null;
-      suggestionPlaceholderRef.current = placeholder
-        ? { draft, placeholder }
-        : null;
-    },
-    [],
-  );
-  const suggestionPlaceholderFor = useCallback((text: string) => {
-    const tracked = suggestionPlaceholderRef.current;
-    return tracked?.draft === text ? tracked.placeholder : undefined;
-  }, []);
-  const focusSuggestionPlaceholder = useCallback(
-    (draft: string, timing: "immediate" | "next-frame" = "next-frame") => {
-      const focus = () => {
-        const placeholder = suggestionPlaceholderFor(draft);
-        if (!placeholder) return;
-        const { start, end } = placeholder;
-        const textarea = textareaRef.current;
-        if (textarea?.value === draft) {
-          textarea.focus();
-          textarea.setSelectionRange(start, end);
-          return;
-        }
-        const inlineEditor = inlineSkillTextRef.current;
-        if (inlineEditor && readReferenceEditor(inlineEditor) === draft) {
-          focusReferenceAt(inlineEditor, start, end);
-        }
-      };
-      if (timing === "immediate") focus();
-      else requestAnimationFrame(focus);
-    },
-    [suggestionPlaceholderFor],
-  );
-  const rejectUnfinishedSuggestion = useCallback(
-    (draft: string): never => {
-      toast.warning(t.inputBox.suggestionPlaceholderRequired);
-      focusSuggestionPlaceholder(draft);
-      throw new Error("Suggestion template placeholder is unresolved.");
-    },
-    [focusSuggestionPlaceholder, t.inputBox.suggestionPlaceholderRequired],
-  );
-  const updateSuggestionPlaceholder = useCallback(
-    (text: string, selection?: { start: number; end: number }) => {
-      if (suggestionEditHistoryRef.current?.history.draft !== text) {
-        suggestionEditHistoryRef.current = null;
-      }
-      const tracked = suggestionPlaceholderRef.current;
-      if (!tracked || (tracked.draft === text && !selection)) return;
-      const placeholder = moveSuggestionTemplatePlaceholder(
-        tracked.placeholder,
-        tracked.draft,
-        text,
-        selection,
-      );
-      suggestionPlaceholderRef.current = placeholder
-        ? { draft: text, placeholder }
-        : null;
-    },
-    [],
-  );
-  useLayoutEffect(() => {
-    // Programmatic edits such as adding a reference also change the draft.
-    updateSuggestionPlaceholder(textInput.value);
-  }, [textInput.value, updateSuggestionPlaceholder]);
-  const composerSelection = useCallback((target: EventTarget | null) => {
-    const textarea = textareaRef.current;
-    if (textarea && target === textarea) {
-      return { start: textarea.selectionStart, end: textarea.selectionEnd };
-    }
-    const inlineEditor = inlineSkillTextRef.current;
-    return inlineEditor && target === inlineEditor
-      ? referenceSelection(inlineEditor)
-      : undefined;
-  }, []);
-  useEffect(() => {
-    const root = promptRootRef.current;
-    if (!root) return;
-    const captureSelection = (event: Event) => {
-      if (
-        !suggestionPlaceholderRef.current &&
-        !suggestionEditHistoryRef.current
-      )
-        return;
-      beforeSuggestionEditRef.current = composerSelection(event.target);
-    };
-    root.addEventListener("beforeinput", captureSelection);
-    return () => root.removeEventListener("beforeinput", captureSelection);
-  }, [composerSelection]);
+  const focusAfterDraftHydrationRef = useRef(false);
   const composerCaretRef = useRef(0);
   const inlineRefs = useMemo(
     () => inlineReferences(textInput.value),
     [textInput.value],
+  );
+  const inlineAttachmentItems = useMemo(
+    () => [
+      ...attachmentParts.map((attachment) => ({
+        id: `local:${attachment.id}`,
+        label: attachment.filename?.length ? attachment.filename : "附件",
+      })),
+      ...projectAttachments
+        .filter((attachment) => !attachment.source_document_id)
+        .map((attachment) => ({
+          id: `project:${attachment.virtual_path}`,
+          label: attachment.filename,
+        })),
+    ],
+    [attachmentParts, projectAttachments],
+  );
+  const inlineReferenceImagePreviews = useMemo(() => {
+    const previews = new Map<string, string>();
+    for (const attachment of attachmentParts) {
+      if (
+        attachment.url &&
+        isImageFile(attachment.filename ?? "", attachment.mediaType)
+      ) {
+        previews.set(`attachment:local:${attachment.id}`, attachment.url);
+      }
+    }
+    for (const attachment of projectAttachments) {
+      if (!isImageFile(attachment.filename)) continue;
+      const referenceKind = attachment.source_document_id
+        ? "file"
+        : "attachment";
+      const referenceId =
+        attachment.source_document_id ?? `project:${attachment.virtual_path}`;
+      previews.set(`${referenceKind}:${referenceId}`, attachment.artifact_url);
+    }
+    for (const artifact of artifacts) {
+      if (!isImageFile(artifact.display_name, artifact.mime_type)) continue;
+      previews.set(
+        `artifact:${artifact.handle}`,
+        urlOfArtifact({
+          filepath: artifact.real_ref,
+          threadId,
+          isMock,
+        }),
+      );
+    }
+    return previews;
+  }, [artifacts, attachmentParts, isMock, projectAttachments, threadId]);
+  const resolveInlineReferenceImagePreview = useCallback(
+    (reference: InlineReference) =>
+      inlineReferenceImagePreviews.get(`${reference.kind}:${reference.id}`) ??
+      null,
+    [inlineReferenceImagePreviews],
+  );
+  const openComposerAttachmentPreview = useCallback(
+    ({
+      id,
+      filename,
+      url,
+      mediaType,
+      file,
+      filepath,
+    }: {
+      id: string;
+      filename: string;
+      url?: string;
+      mediaType?: string;
+      file?: File;
+      filepath?: string;
+    }) => {
+      if (!url) return;
+      requestComposerAttachmentPreview({
+        id: `composer:${id}`,
+        threadId,
+        filename,
+        url,
+        mediaType,
+        file,
+        filepath,
+      });
+    },
+    [threadId],
+  );
+  const openInlineReferencePreview = useCallback(
+    (reference: InlineReference) => {
+      if (reference.kind === "attachment") {
+        const localAttachment = attachmentParts.find(
+          (attachment) => `local:${attachment.id}` === reference.id,
+        );
+        if (localAttachment) {
+          openComposerAttachmentPreview({
+            id: reference.id,
+            filename: localAttachment.filename ?? reference.label,
+            url: localAttachment.url,
+            mediaType: localAttachment.mediaType,
+            file: localAttachment.file,
+          });
+          return;
+        }
+
+        const projectAttachment = projectAttachments.find(
+          (attachment) => `project:${attachment.virtual_path}` === reference.id,
+        );
+        if (projectAttachment) {
+          openComposerAttachmentPreview({
+            id: reference.id,
+            filename: projectAttachment.filename,
+            url: projectAttachment.artifact_url,
+            filepath: projectAttachment.virtual_path,
+          });
+        }
+        return;
+      }
+
+      if (reference.kind === "file") {
+        const projectAttachment = projectAttachments.find(
+          (attachment) => attachment.source_document_id === reference.id,
+        );
+        if (projectAttachment) {
+          openComposerAttachmentPreview({
+            id: reference.id,
+            filename: projectAttachment.filename,
+            url: projectAttachment.artifact_url,
+            filepath: projectAttachment.virtual_path,
+          });
+        }
+      }
+    },
+    [attachmentParts, openComposerAttachmentPreview, projectAttachments],
+  );
+  const handleInlineEditorClick = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      const target = event.target as HTMLElement;
+      const token = target.closest<HTMLElement>("[data-reference]");
+      if (
+        token &&
+        event.currentTarget.contains(token) &&
+        !target.closest(".cecemate-reference-chip-remove")
+      ) {
+        const [reference] = inlineReferences(token.dataset.reference ?? "");
+        if (reference) openInlineReferencePreview(reference);
+      }
+
+      if (event.target === event.currentTarget) {
+        const editor = inlineSkillTextRef.current;
+        if (!editor) return;
+        const references = inlineReferences(textInput.value);
+        const tokens = Array.from(
+          editor.querySelectorAll<HTMLElement>("[data-reference]"),
+        );
+        const nextTokenIndex = tokens.findIndex((candidate, index) => {
+          const reference = references[index];
+          const previousReference = references[index - 1];
+          if (
+            !reference ||
+            (reference.start !== 0 &&
+              previousReference?.end !== reference.start)
+          ) {
+            return false;
+          }
+          const rect = candidate.getBoundingClientRect();
+          const previousRect = tokens[index - 1]?.getBoundingClientRect();
+          return (
+            event.clientY >= rect.top &&
+            event.clientY <= rect.bottom &&
+            event.clientX <= rect.left &&
+            (!previousRect || event.clientX >= previousRect.right)
+          );
+        });
+        const reference = references[nextTokenIndex];
+        if (reference) focusReferenceAt(editor, reference.start);
+      }
+    },
+    [openInlineReferencePreview, textInput.value],
   );
   const hasInlineReferences = inlineRefs.length > 0;
   const conversationReferencesUnavailable =
@@ -658,23 +842,9 @@ export function InputBox({
     ],
   );
   useEffect(() => {
-    const { text, edits } = reconciledConversations;
-    if (text === textInput.value) return;
-    const placeholder = suggestionPlaceholderFor(textInput.value);
-    if (placeholder) {
-      setSuggestionPlaceholder(
-        text,
-        moveSuggestionTemplatePlaceholderThroughEdits(placeholder, edits),
-      );
-    }
-    setTextInput(text);
-  }, [
-    reconciledConversations,
-    setSuggestionPlaceholder,
-    setTextInput,
-    suggestionPlaceholderFor,
-    textInput.value,
-  ]);
+    if (reconciledConversations.text !== textInput.value)
+      setTextInput(reconciledConversations.text);
+  }, [reconciledConversations.text, textInput.value, setTextInput]);
   const [inlineEditorActive, setInlineEditorActive] = useState(false);
   const projectReferenceCache = useRef(
     new Map<string, (typeof projectAttachments)[number]>(),
@@ -709,7 +879,17 @@ export function InputBox({
     controller: null,
     sequence: 0,
   });
+  const voiceRecognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const voiceBaseTextRef = useRef("");
+  const voiceLatestTextRef = useRef("");
+  const voiceLastErrorKindRef = useRef<SpeechRecognitionErrorKind | null>(null);
+  const voiceStopRequestedRef = useRef(false);
+  const voiceRestartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const startVoiceRecognitionRef = useRef<
+    ((options?: VoiceRecognitionStartOptions) => boolean) | null
+  >(null);
   const promptHistoryIndexRef = useRef<number | null>(null);
   const promptHistoryDraftRef = useRef("");
   const pendingDraftSubmissionRef = useRef<{
@@ -742,14 +922,15 @@ export function InputBox({
   const [followupsHidden, setFollowupsHidden] = useState(false);
   const [followupsLoading, setFollowupsLoading] = useState(false);
   const [polishingInput, setPolishingInput] = useState(false);
+  const [voiceListening, setVoiceListening] = useState(false);
   const [inputPolishUndo, setInputPolishUndo] = useState<{
     originalText: string;
     rewrittenText: string;
-    suggestionPlaceholder?: SuggestionTemplatePlaceholder;
   } | null>(null);
   const [textareaFocused, setTextareaFocused] = useState(false);
   const [commandSuggestionIndex, setCommandSuggestionIndex] = useState(0);
   const [hydratedDraftKey, setHydratedDraftKey] = useState<string | null>(null);
+  const appliedDraftRequestIdRef = useRef<number | null>(null);
   const [dismissedCommandSuggestionValue, setDismissedCommandSuggestionValue] =
     useState<string | null>(null);
   const lastGeneratedForAiIdRef = useRef<string | null>(null);
@@ -759,45 +940,57 @@ export function InputBox({
   const stoppedByUserRef = useRef(false);
   const messagesRef = useRef(thread.messages);
 
-  const voiceCapability = useVoiceInputCapability(
-    user?.id,
-    !isMock && canCreateRuns,
+  const clearVoiceRestartTimer = useCallback(() => {
+    if (voiceRestartTimerRef.current === null) {
+      return;
+    }
+    clearTimeout(voiceRestartTimerRef.current);
+    voiceRestartTimerRef.current = null;
+  }, []);
+
+  const cleanupVoiceRecognition = useCallback(
+    (
+      recognition: BrowserSpeechRecognition | null,
+      options: { keepListening?: boolean } = {},
+    ) => {
+      clearVoiceRestartTimer();
+      if (!recognition) {
+        if (!options.keepListening) {
+          voiceLastErrorKindRef.current = null;
+          voiceStopRequestedRef.current = false;
+          setVoiceListening(false);
+        }
+        return;
+      }
+      recognition.onend = null;
+      recognition.onerror = null;
+      recognition.onresult = null;
+      if (voiceRecognitionRef.current === recognition) {
+        voiceRecognitionRef.current = null;
+      }
+      if (!options.keepListening) {
+        voiceLastErrorKindRef.current = null;
+        voiceStopRequestedRef.current = false;
+        setVoiceListening(false);
+      }
+    },
+    [clearVoiceRestartTimer],
   );
-  const {
-    phase: voicePhase,
-    supported: voiceInputSupported,
-    start: startVoiceInput,
-    stop: stopVoiceInput,
-    abort: abortVoiceInput,
-  } = useVoiceInput({
-    enabled: voiceCapability !== null,
-    scope: `${user?.id ?? ""}:${threadId}:${projectId ?? ""}`,
-    maxBytes: voiceCapability?.max_audio_bytes ?? 0,
-    maxSeconds: voiceCapability?.max_duration_seconds ?? 0,
-    onTranscript: (transcript) => {
-      textInput.setInput(
-        appendVoiceTranscript(voiceBaseTextRef.current, transcript),
-      );
-    },
-    onError: (code) => {
-      const messages = {
-        permission_denied: t.inputBox.voiceInputPermissionDenied,
-        microphone_unavailable: t.inputBox.voiceInputMicrophoneUnavailable,
-        unsupported: t.inputBox.voiceInputUnsupported,
-        too_large: t.inputBox.voiceInputTooLarge,
-        unavailable: t.inputBox.voiceInputUnavailable,
-        no_speech: t.inputBox.voiceInputNoSpeech,
-        failed: t.inputBox.voiceInputFailed,
-      };
-      toast.error(messages[code]);
-    },
-  });
-  const voiceListening = voicePhase !== "idle";
-  useLayoutEffect(() => {
-    // Reference pickers and history can edit the draft without a typing event.
-    if (voiceListening && textInput.value !== voiceBaseTextRef.current)
-      abortVoiceInput();
-  }, [abortVoiceInput, textInput.value, voiceListening]);
+
+  const abortVoiceInput = useCallback(() => {
+    const recognition = voiceRecognitionRef.current;
+    voiceStopRequestedRef.current = true;
+    if (!recognition) {
+      cleanupVoiceRecognition(null);
+      return;
+    }
+    cleanupVoiceRecognition(recognition);
+    try {
+      recognition.abort();
+    } catch {
+      // Browser implementations can throw when the recognizer already ended.
+    }
+  }, [cleanupVoiceRecognition]);
 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pendingSuggestion, setPendingSuggestion] = useState<string | null>(
@@ -893,17 +1086,32 @@ export function InputBox({
     const agentDefaultModel = defaultModelName
       ? models.find((m) => m.name === defaultModelName)
       : undefined;
-    const fallbackModel = currentModel ?? agentDefaultModel ?? models[0]!;
+    const ceceDefaultModel = homeLayout
+      ? models.find((model) => {
+          const identity =
+            `${model.name} ${model.model} ${model.display_name}`.toLowerCase();
+          return identity.includes("deepseek") && identity.includes("flash");
+        })
+      : undefined;
+    const fallbackModel =
+      currentModel ?? agentDefaultModel ?? ceceDefaultModel ?? models[0]!;
     if (threadEffort && typeof context.model_name === "string") {
       reconcileThreadEffort(threadId, context.model_name, fallbackModel);
     }
     const nextModelName = fallbackModel.name;
-    const nextMode = getResolvedMode(context.mode, fallbackModel);
+    const requestedMode =
+      homeLayout && isWelcomeMode
+        ? (welcomeModeSelection ?? "thinking")
+        : (context.mode ?? (homeLayout ? "thinking" : undefined));
+    const nextMode = getResolvedMode(requestedMode, fallbackModel);
     // A remembered effort may not exist in this model's contract (issue #5073);
     // map it through the aliases / default instead of sending it verbatim.
     const nextEffort = resolveReasoningEffort(
       fallbackModel,
-      context.reasoning_effort,
+      threadEffort ??
+        context.reasoning_effort ??
+        agentReasoning?.reasoning_effort ??
+        undefined,
     );
 
     if (
@@ -927,103 +1135,41 @@ export function InputBox({
     context,
     models,
     defaultModelName,
+    homeLayout,
+    isWelcomeMode,
     onContextChange,
+    welcomeModeSelection,
     threadId,
     threadEffort,
+    agentReasoning?.reasoning_effort,
   ]);
 
   const selectedModel = useMemo(() => {
     if (models.length === 0) {
       return undefined;
     }
-    return models.find((m) => m.name === context.model_name) ?? models[0];
-  }, [context.model_name, models]);
+    const ceceDefaultModel = homeLayout
+      ? models.find((model) => {
+          const identity =
+            `${model.name} ${model.model} ${model.display_name}`.toLowerCase();
+          return identity.includes("deepseek") && identity.includes("flash");
+        })
+      : undefined;
+    return (
+      models.find((m) => m.name === context.model_name) ??
+      ceceDefaultModel ??
+      models[0]
+    );
+  }, [context.model_name, homeLayout, models]);
 
   const resolvedModelName = selectedModel?.name;
-
-  const supportThinking = useMemo(
-    () => modelSupportsThinking(selectedModel),
-    [selectedModel],
-  );
-
-  const thinkingRequired = useMemo(
-    () => isThinkingRequired(selectedModel),
-    [selectedModel],
-  );
-
-  // Effort choices come from the model's reasoning contract (issue #5073), so
-  // a provider that only accepts e.g. low/high/max never sees a generic value.
-  const reasoningEffortOptions = useMemo(
-    () => getReasoningEffortOptions(selectedModel),
-    [selectedModel],
-  );
-
-  const supportReasoningEffort = reasoningEffortOptions.length > 0;
-  const thinkingForRun =
-    thinkingRequired ||
-    (supportThinking &&
-      (agentReasoning?.thinking_enabled ?? context.mode !== "flash"));
-
-  const effectiveReasoningEffort = useMemo(
-    () =>
-      resolveReasoningEffort(
-        selectedModel,
-        threadEffort ??
-          agentReasoning?.reasoning_effort ??
-          context.reasoning_effort ??
-          reasoningEffortForMode(context.mode ?? "pro", selectedModel),
-      ),
-    [
-      threadEffort,
-      agentReasoning?.reasoning_effort,
-      context.mode,
-      context.reasoning_effort,
-      selectedModel,
-    ],
-  );
-
-  const reasoningEffortLabel = useCallback(
-    (effort: string | undefined) => {
-      switch (effort) {
-        case "minimal":
-          return t.inputBox.reasoningEffortMinimal;
-        case "low":
-          return t.inputBox.reasoningEffortLow;
-        case "medium":
-          return t.inputBox.reasoningEffortMedium;
-        case "high":
-          return t.inputBox.reasoningEffortHigh;
-        case "xhigh":
-          return t.inputBox.reasoningEffortXhigh;
-        case "max":
-          return t.inputBox.reasoningEffortMax;
-        default:
-          return effort ?? "";
-      }
-    },
-    [t],
-  );
-
-  const reasoningEffortDescription = useCallback(
-    (effort: string) => {
-      switch (effort) {
-        case "minimal":
-          return t.inputBox.reasoningEffortMinimalDescription;
-        case "low":
-          return t.inputBox.reasoningEffortLowDescription;
-        case "medium":
-          return t.inputBox.reasoningEffortMediumDescription;
-        case "high":
-          return t.inputBox.reasoningEffortHighDescription;
-        case "xhigh":
-          return t.inputBox.reasoningEffortXhighDescription;
-        case "max":
-          return t.inputBox.reasoningEffortMaxDescription;
-        default:
-          return null;
-      }
-    },
-    [t],
+  const requestedMode =
+    homeLayout && isWelcomeMode
+      ? (welcomeModeSelection ?? "thinking")
+      : (context.mode ?? (homeLayout ? "thinking" : undefined));
+  const resolvedMode = getResolvedMode(requestedMode, selectedModel);
+  const selectedModeOption = CECE_MATE_MODE_OPTIONS.find(
+    (option) => option.value === resolvedMode,
   );
 
   const draftKey = useMemo(
@@ -1037,16 +1183,6 @@ export function InputBox({
       }),
     [context.agent_name, draftAgentName, draftThreadId, user?.id],
   );
-  // A different draft owns a fresh cache, even when its files have the same names.
-  const attachmentUploads = useMemo(
-    () => new AttachmentUploadSession(),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [draftKey],
-  );
-  useLayoutEffect(() => {
-    attachmentUploads.activate();
-    return () => attachmentUploads.deactivate();
-  }, [attachmentUploads]);
   const agentScopedSkills = useMemo(
     () =>
       agentSkillsLoading ? [] : filterSkillsForAgent(skills, agentSkillNames),
@@ -1056,6 +1192,8 @@ export function InputBox({
     () =>
       agentScopedSkills.filter(
         (skill) =>
+          skill.category !== "legacy" &&
+          skill.category !== "integrations" &&
           parseSlashSkillReference(`/${skill.name}`)?.name === skill.name,
       ),
     [agentScopedSkills],
@@ -1121,12 +1259,7 @@ export function InputBox({
         ...draft,
         text: reconciled.text,
         conversationReferences: reconciled.references,
-        suggestionPlaceholder:
-          suggestionPlaceholderFor(reconciled.text) ??
-          moveSuggestionTemplatePlaceholderThroughEdits(
-            suggestionPlaceholderFor(draft.text),
-            reconciled.edits,
-          ),
+        artifactReferences: draft.artifactReferences ?? draftArtifactReferences,
       };
       latestDraftRef.current = { key, draft };
       cancelDraftSaveTimer();
@@ -1148,9 +1281,9 @@ export function InputBox({
     [
       cancelDraftSaveTimer,
       draftKey,
-      suggestionPlaceholderFor,
       conversationReferences,
       conversationCapability,
+      draftArtifactReferences,
       threadId,
     ],
   );
@@ -1197,12 +1330,12 @@ export function InputBox({
 
   useLayoutEffect(() => {
     composerLifetimeRef.current += 1;
-    setSuggestionPlaceholder("");
     promptHistoryIndexRef.current = null;
     promptHistoryDraftRef.current = "";
     setTextInput("");
     conversationReferenceCache.current.clear();
     setConversationReferences([]);
+    setDraftArtifactReferences([]);
     setMentionQuery(null);
     setMentionButtonOpen(false);
     setMentionError(null);
@@ -1220,13 +1353,7 @@ export function InputBox({
       mentionEpoch.current += 1;
       flushLatestDraft(draftKey);
     };
-  }, [
-    draftKey,
-    flushLatestDraft,
-    invalidateDraftSaveTimer,
-    setSuggestionPlaceholder,
-    setTextInput,
-  ]);
+  }, [draftKey, flushLatestDraft, invalidateDraftSaveTimer, setTextInput]);
 
   useLayoutEffect(() => {
     const handlePageHide = () => flushLatestDraft();
@@ -1264,6 +1391,7 @@ export function InputBox({
           ) + (resolvedDraft.text ? ` ${resolvedDraft.text}` : "")
         : resolvedDraft.text;
     setConversationReferences(savedDraft.conversationReferences ?? []);
+    setDraftArtifactReferences(savedDraft.artifactReferences ?? []);
     const existingReferences = inlineReferences(restoredText);
     const legacyReferences = (savedDraft.conversationReferences ?? []).filter(
       (ref) =>
@@ -1271,37 +1399,23 @@ export function InputBox({
           (item) => item.kind === "conversation" && item.id === ref.threadId,
         ),
     );
-    const draftText =
+    const hydratedText =
       legacyReferences
         .map(
           (ref) =>
             referenceToken("conversation", ref.threadId, ref.title) + " ",
         )
         .join("") + restoredText;
-    // Draft restoration can finish after the user starts browsing history.
-    promptHistoryIndexRef.current = null;
-    promptHistoryDraftRef.current = "";
-    setSuggestionPlaceholder(
-      draftText,
-      moveSuggestionTemplatePlaceholderThroughEdits(
-        savedDraft.suggestionPlaceholder,
-        [
-          {
-            start: 0,
-            end: 0,
-            delta: draftText.length - savedDraft.text.length,
-          },
-        ],
-      ),
+    focusAfterDraftHydrationRef.current = inlineReferences(hydratedText).some(
+      (reference) => reference.kind === "skill",
     );
-    setTextInput(draftText);
+    setTextInput(hydratedText);
     setHydratedDraftKey(draftKey);
   }, [
     draftKey,
     enabledSkillNames,
     hydratedDraftKey,
     initialValue,
-    setSuggestionPlaceholder,
     setTextInput,
     agentScopedSkills,
     agentSkillsLoading,
@@ -1317,6 +1431,7 @@ export function InputBox({
     const draft: ComposerDraft = {
       text: textInput.value ?? "",
       skillName: null,
+      artifactReferences: draftArtifactReferences,
     };
     const timer = scheduleDraftSave(draft, draftKey);
     return () => {
@@ -1328,7 +1443,28 @@ export function InputBox({
         draftSaveTimerRef.current = null;
       }
     };
-  }, [draftKey, hydratedDraftKey, scheduleDraftSave, textInput.value]);
+  }, [
+    draftArtifactReferences,
+    draftKey,
+    hydratedDraftKey,
+    scheduleDraftSave,
+    textInput.value,
+  ]);
+
+  useEffect(() => {
+    if (
+      !draftRequest ||
+      hydratedDraftKey !== draftKey ||
+      appliedDraftRequestIdRef.current === draftRequest.id
+    ) {
+      return;
+    }
+    appliedDraftRequestIdRef.current = draftRequest.id;
+    setConversationReferences([]);
+    setDraftArtifactReferences([]);
+    setInputPolishUndo(null);
+    setTextInput(draftRequest.text);
+  }, [draftKey, draftRequest, hydratedDraftKey, setTextInput]);
 
   useEffect(() => {
     const goalRequestState = goalRequestStateRef.current;
@@ -1350,11 +1486,6 @@ export function InputBox({
     return () => abortInputPolishRequest();
   }, [abortInputPolishRequest, threadId]);
 
-  useLayoutEffect(() => {
-    // Draft changes made by composer actions also invalidate a pending rewrite.
-    if (inputPolishRequestRef.current.controller) abortInputPolishRequest();
-  }, [abortInputPolishRequest, draftKey, textInput.value]);
-
   useEffect(() => {
     const currentIndex = promptHistoryIndexRef.current;
     if (currentIndex !== null && currentIndex >= promptHistory.length) {
@@ -1372,7 +1503,7 @@ export function InputBox({
       if (!model) {
         return;
       }
-      const mode = getResolvedMode(context.mode, model);
+      const mode = getResolvedMode(requestedMode, model);
       const reasoning_effort = resolveReasoningEffort(
         model,
         context.reasoning_effort,
@@ -1386,7 +1517,7 @@ export function InputBox({
       });
       setModelDialogOpen(false);
     },
-    [disabled, onContextChange, context, models, polishingInput],
+    [disabled, onContextChange, context, models, polishingInput, requestedMode],
   );
 
   const handleModeSelect = useCallback(
@@ -1394,25 +1525,23 @@ export function InputBox({
       if (disabled || polishingInput) {
         return;
       }
+      if (homeLayout && isWelcomeMode) {
+        setWelcomeModeSelection(mode);
+      }
       const nextMode = getResolvedMode(mode, selectedModel);
       onContextChange?.({
         mode: nextMode,
         reasoning_effort: reasoningEffortForMode(nextMode, selectedModel),
       });
     },
-    [disabled, onContextChange, polishingInput, selectedModel],
-  );
-
-  const handleReasoningEffortSelect = useCallback(
-    (effort: ReasoningEffortValue) => {
-      if (disabled || polishingInput) {
-        return;
-      }
-      onContextChange?.({
-        reasoning_effort: effort,
-      });
-    },
-    [disabled, onContextChange, polishingInput],
+    [
+      disabled,
+      homeLayout,
+      isWelcomeMode,
+      onContextChange,
+      polishingInput,
+      selectedModel,
+    ],
   );
 
   const handleGoalCommand = useCallback(
@@ -1613,6 +1742,21 @@ export function InputBox({
         reportUploadLimitViolations(uploadValidation.violations);
         return Promise.reject(new Error("Attachment limits exceeded."));
       }
+      const placeholder = findSuggestionTemplatePlaceholder(message.text);
+      if (placeholder) {
+        toast.warning(t.inputBox.suggestionPlaceholderRequired);
+        requestAnimationFrame(() => {
+          const textarea = textareaRef.current;
+          if (!textarea) {
+            return;
+          }
+          textarea.focus();
+          textarea.setSelectionRange(placeholder.start, placeholder.end);
+        });
+        return Promise.reject(
+          new Error("Suggestion template placeholder is unresolved."),
+        );
+      }
       promptHistoryIndexRef.current = null;
       promptHistoryDraftRef.current = "";
       setInputPolishUndo(null);
@@ -1648,24 +1792,41 @@ export function InputBox({
       // they join ``additional_kwargs.files`` as completed uploads without a
       // re-upload, and merge with any files uploaded in this send
       // (buildThreadSubmitMessages concatenates the two lists).
-      const stagedFiles: FileInMessage[] = projectAttachments
-        .filter(
-          (file) =>
-            !file.source_document_id ||
-            currentReferences.some(
-              (ref) =>
-                ref.kind === "file" && ref.id === file.source_document_id,
-            ),
-        )
-        .map((attachment) => ({
-          filename: attachment.filename,
-          size: attachment.size_bytes,
-          path: attachment.virtual_path,
+      const artifactHandles = new Set([
+        ...currentReferences
+          .filter((reference) => reference.kind === "artifact")
+          .map((reference) => reference.id),
+        ...draftArtifactReferences.map((reference) => reference.id),
+      ]);
+      const artifactFiles: FileInMessage[] = artifacts
+        .filter((artifact) => artifactHandles.has(artifact.handle))
+        .map((artifact) => ({
+          filename: artifact.display_name,
+          size: 0,
+          path: artifact.real_ref,
           status: "uploaded" as const,
         }));
+      const stagedFiles: FileInMessage[] = [
+        ...projectAttachments
+          .filter(
+            (file) =>
+              !file.source_document_id ||
+              currentReferences.some(
+                (ref) =>
+                  ref.kind === "file" && ref.id === file.source_document_id,
+              ),
+          )
+          .map((attachment) => ({
+            filename: attachment.filename,
+            size: attachment.size_bytes,
+            path: attachment.virtual_path,
+            status: "uploaded" as const,
+          })),
+        ...artifactFiles,
+      ];
       const skillReferences = [
         ...new Set(
-          currentReferences
+          inlineReferences(textInput.value)
             .filter((ref) => ref.kind === "skill")
             .map((ref) => ref.id),
         ),
@@ -1705,7 +1866,6 @@ export function InputBox({
         ...(stagedFiles.length > 0 ? { files: stagedFiles } : {}),
       };
       const submitOptions: InputBoxSubmitOptions = {
-        attachmentUploads,
         ...(Object.keys(additionalKwargs).length ? { additionalKwargs } : {}),
         ...(quotes.length
           ? {
@@ -1751,6 +1911,7 @@ export function InputBox({
           }
           sidecar?.clearConversationQuotes(quoteIds);
           setConversationReferences([]);
+          setDraftArtifactReferences([]);
           setProjectAttachments((previous) =>
             previous.filter(
               (attachment) => !sentAttachmentPaths.has(attachment.virtual_path),
@@ -1758,7 +1919,10 @@ export function InputBox({
           );
         },
       };
-      const submit = () => onSubmit?.(message, submitOptions);
+      const submit = () => {
+        setRunUsageSubmissionKey((key) => key + 1);
+        return onSubmit?.(message, submitOptions);
+      };
 
       // Guard against submitting before the initial model auto-selection
       // effect has flushed thread settings to storage/state.
@@ -1782,10 +1946,11 @@ export function InputBox({
     },
     [
       context,
+      artifacts,
       textInput.value,
       conversationReferences,
+      draftArtifactReferences,
       draftKey,
-      attachmentUploads,
       invalidateDraftSaveTimer,
       onContextChange,
       onSubmit,
@@ -1795,6 +1960,7 @@ export function InputBox({
       resolvedModelName,
       selectedModel,
       sidecar,
+      t.inputBox.suggestionPlaceholderRequired,
       t.inputBox.mentionMultipleSkills,
       t.inputBox.mentionExtensionsLimit,
       conversationCapability,
@@ -1822,16 +1988,9 @@ export function InputBox({
   }, [canStopStreaming, onStop]);
 
   const handleSubmit = useCallback(
-    async (message: PromptInputMessage, event: FormEvent<HTMLFormElement>) => {
-      // Keep the draft until recording and transcription have completed.
-      if (voiceListening)
-        return Promise.reject(new Error("voice-input-active"));
+    async (message: PromptInputMessage) => {
       if (mentionInFlight.current)
         return Promise.reject(new Error("Reference is loading"));
-      const draftText = message.text;
-      const unfinishedSuggestion = unfinishedSuggestionSubmissions.current.has(
-        event.nativeEvent,
-      );
       if (status === "streaming") {
         if (canSendBusyInput && onBusySubmit) {
           if (runInputInFlight.current)
@@ -1839,6 +1998,7 @@ export function InputBox({
           if (
             projectAttachments.length ||
             conversationReferences.length ||
+            draftArtifactReferences.length ||
             inlineRefs.length ||
             (sidecar?.conversationQuotes.length ?? 0) ||
             message.text.trimStart().startsWith("/")
@@ -1846,34 +2006,15 @@ export function InputBox({
             toast.info(t.inputBox.runInputUnsupported);
             return Promise.reject(new Error("busy-input-unsupported"));
           }
-          if (
-            runInputMode === "steer" &&
-            (!message.text.trim() || message.files.length)
-          ) {
+          if (!message.text.trim() || message.files.length > 0) {
             toast.info(t.inputBox.runInputTextOnly);
             return Promise.reject(new Error("text-input-required"));
           }
-          const files = message.files.flatMap(({ file }) =>
-            file instanceof File ? [file] : [],
-          );
-          if (files.length !== message.files.length) {
-            toast.error(t.uploads.notReady);
-            return Promise.reject(new Error("Attachments not ready."));
-          }
-          if (!files.length && !message.text.trim()) {
-            return Promise.reject(new Error("empty-input"));
-          }
-          const { violations } = validateUploadLimits([], files, uploadLimits);
-          if (violations.length) {
-            reportUploadLimitViolations(violations);
-            return Promise.reject(new Error("Attachment limits exceeded."));
-          }
-          if (unfinishedSuggestion) rejectUnfinishedSuggestion(draftText);
           abortVoiceInput();
           runInputInFlight.current = true;
           setRunInputSending(true);
           try {
-            await onBusySubmit(message.text, runInputMode, files);
+            await onBusySubmit(message.text, runInputMode, []);
             return;
           } finally {
             runInputInFlight.current = false;
@@ -1896,21 +2037,20 @@ export function InputBox({
           message.files.length +
           projectAttachments.length +
           conversationReferences.length +
+          draftArtifactReferences.length +
           inlineRefs.length,
         status,
       });
       // Check run-starting actions before goal preparation or persistence:
       // saving a goal also clears the draft and announces success. Status,
       // clear, and compact commands do not start runs and keep their own gates.
-      const startsRun =
-        submitAction.kind === "message" ||
-        (submitAction.kind === "goal" && submitAction.command.kind === "set");
-      if (startsRun && !canCreateRuns) {
+      if (
+        !canCreateRuns &&
+        (submitAction.kind === "message" ||
+          (submitAction.kind === "goal" && submitAction.command.kind === "set"))
+      ) {
         toast.info(t.inputBox.startTurnUnavailable);
         return Promise.reject(new Error("runs-create-denied"));
-      }
-      if (startsRun && unfinishedSuggestion) {
-        rejectUnfinishedSuggestion(draftText);
       }
       if (submitAction.kind === "goal") {
         if (
@@ -1984,22 +2124,9 @@ export function InputBox({
         return;
       }
       await submitThreadMessage(message);
-      if (suggestionPlaceholderFor(draftText)) {
-        // This handler holds the same attachment snapshot as PromptInput's
-        // submit. Remove those files before opting out of its text clearing.
-        for (const { id } of attachmentParts) {
-          removeAttachment(id);
-        }
-        throw new Error("Preserving a newer suggestion template draft.");
-      }
     },
     [
       abortVoiceInput,
-      attachmentParts,
-      removeAttachment,
-      suggestionPlaceholderFor,
-      rejectUnfinishedSuggestion,
-      voiceListening,
       canCreateRuns,
       canSendBusyInput,
       onBusySubmit,
@@ -2009,6 +2136,7 @@ export function InputBox({
       onPrepareThread,
       projectAttachments.length,
       conversationReferences.length,
+      draftArtifactReferences.length,
       inlineRefs.length,
       reportUploadLimitViolations,
       sidecar?.conversationQuotes.length,
@@ -2019,7 +2147,6 @@ export function InputBox({
       t.inputBox.runInputTextOnly,
       t.inputBox.runInputUnsupported,
       t.inputBox.startTurnUnavailable,
-      t.uploads.notReady,
       uploadLimits,
     ],
   );
@@ -2047,46 +2174,36 @@ export function InputBox({
     [requestFormSubmit, status, textInput],
   );
 
-  const confirmFollowupSend = useCallback(
-    (mode: "append" | "replace") => {
+  const confirmReplaceAndSend = useCallback(() => {
+    if (!pendingSuggestion) {
       setConfirmOpen(false);
-      if (!pendingSuggestion) return;
+      return;
+    }
+    textInput.setInput(pendingSuggestion);
+    setFollowupsHidden(true);
+    setConfirmOpen(false);
+    setPendingSuggestion(null);
+    setTimeout(() => requestFormSubmit(), 0);
+  }, [pendingSuggestion, requestFormSubmit, textInput]);
 
-      const draft = textInput.value;
-      const current = mode === "append" ? draft.trim() : "";
-      const leadingWhitespace = draft.length - draft.trimStart().length;
-      const next = current
-        ? `${current}\n${pendingSuggestion}`
-        : pendingSuggestion;
-      setSuggestionPlaceholder(
-        next,
-        current
-          ? moveSuggestionTemplatePlaceholderThroughEdits(
-              suggestionPlaceholderFor(draft),
-              [{ start: 0, end: leadingWhitespace, delta: -leadingWhitespace }],
-            )
-          : undefined,
-      );
-      textInput.setInput(next);
-      setFollowupsHidden(true);
-      setPendingSuggestion(null);
-      setTimeout(() => requestFormSubmit(), 0);
-    },
-    [
-      pendingSuggestion,
-      requestFormSubmit,
-      setSuggestionPlaceholder,
-      suggestionPlaceholderFor,
-      textInput,
-    ],
-  );
+  const confirmAppendAndSend = useCallback(() => {
+    if (!pendingSuggestion) {
+      setConfirmOpen(false);
+      return;
+    }
+    const current = (textInput.value ?? "").trim();
+    const next = current
+      ? `${current}\n${pendingSuggestion}`
+      : pendingSuggestion;
+    textInput.setInput(next);
+    setFollowupsHidden(true);
+    setConfirmOpen(false);
+    setPendingSuggestion(null);
+    setTimeout(() => requestFormSubmit(), 0);
+  }, [pendingSuggestion, requestFormSubmit, textInput]);
 
   const slashCommandQuery = useMemo(
     () => getLeadingSlashCommandQuery(textInput.value ?? ""),
-    [textInput.value],
-  );
-  const goalObjectiveCounter = useMemo(
-    () => getGoalObjectiveCounter(textInput.value ?? ""),
     [textInput.value],
   );
   const commandSuggestions = useMemo(
@@ -2106,7 +2223,7 @@ export function InputBox({
   const isMockThread = isMock === true;
   const composerLocked =
     isComposerDisabled ||
-    inputLocked ||
+    inputLocked === true ||
     polishingInput ||
     mentionBusy ||
     runInputSending;
@@ -2114,14 +2231,15 @@ export function InputBox({
     !disabled &&
     !polishingInput &&
     (mentionButtonOpen || mentionQuery !== null);
+  const showIntegratedSkillPicker = homeLayout && mentionButtonOpen;
   useLayoutEffect(() => {
-    if (!showMentions) return;
+    if (!showMentions || showIntegratedSkillPicker) return;
     const place = () => {
       const box = promptRootRef.current?.getBoundingClientRect();
       if (!box) return;
       const top = box.top - 12;
       const bottom = window.innerHeight - box.bottom - 12;
-      const above = top >= bottom;
+      const above = homeLayout ? !isWelcomeMode : top >= bottom;
       setMentionPlacement({
         above,
         maxHeight: Math.max(100, above ? top : bottom),
@@ -2134,7 +2252,7 @@ export function InputBox({
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
     };
-  }, [showMentions]);
+  }, [homeLayout, isWelcomeMode, showIntegratedSkillPicker, showMentions]);
   const closeMentions = useCallback(() => {
     if (mentionInFlight.current) return;
     dismissedMention.current = `${textInput.value}:${mentionQuery?.end}`;
@@ -2152,6 +2270,14 @@ export function InputBox({
     setMentionButtonOpen(true);
     setMentionError(null);
   }, []);
+  const openAttachmentDialog = useCallback(() => {
+    const caret = inlineSkillTextRef.current
+      ? referenceCaret(inlineSkillTextRef.current)
+      : textareaRef.current?.selectionStart;
+    composerCaretRef.current =
+      caret ?? Math.min(composerCaretRef.current, textInput.value.length);
+    attachments.openFileDialog();
+  }, [attachments, textInput.value.length]);
   const updateMentionQuery = useCallback(
     (value: string, caret: number | null) => {
       if (caret !== null) composerCaretRef.current = caret;
@@ -2171,6 +2297,108 @@ export function InputBox({
     } else if (inlineSkillTextRef.current)
       focusReferenceAt(inlineSkillTextRef.current, offset);
   }, []);
+  const insertArtifactReference = useCallback(
+    (artifact: (typeof artifacts)[number]) => {
+      const originalText = textInput.value ?? "";
+      if (
+        inlineReferences(originalText).some(
+          (reference) =>
+            reference.kind === "artifact" && reference.id === artifact.handle,
+        )
+      ) {
+        return;
+      }
+      const caret = Math.min(
+        inlineSkillTextRef.current
+          ? (referenceCaret(inlineSkillTextRef.current) ??
+              composerCaretRef.current)
+          : (textareaRef.current?.selectionStart ?? originalText.length),
+        originalText.length,
+      );
+      const inserted = `${referenceToken(
+        "artifact",
+        artifact.handle,
+        artifact.display_name,
+      )} `;
+      const nextText =
+        originalText.slice(0, caret) + inserted + originalText.slice(caret);
+      flushSync(() => {
+        textInput.setInput(nextText);
+        setInlineEditorActive(true);
+      });
+      focusComposerAt(caret + inserted.length);
+    },
+    [artifacts, focusComposerAt, textInput],
+  );
+  useEffect(() => {
+    const handleArtifactReferenceRequest = (event: Event) => {
+      if (composerLocked) return;
+      const detail = (event as CustomEvent<ArtifactReferenceRequest>).detail;
+      if (detail?.threadId !== threadId) return;
+      const artifact = artifacts.find(
+        (item) => item.handle === detail.artifactHandle,
+      );
+      if (artifact) insertArtifactReference(artifact);
+    };
+    window.addEventListener(
+      ARTIFACT_REFERENCE_REQUEST_EVENT,
+      handleArtifactReferenceRequest,
+    );
+    return () =>
+      window.removeEventListener(
+        ARTIFACT_REFERENCE_REQUEST_EVENT,
+        handleArtifactReferenceRequest,
+      );
+  }, [artifacts, composerLocked, insertArtifactReference, threadId]);
+  useEffect(() => {
+    if (!homeLayout) {
+      return;
+    }
+    const originalText = textInput.value ?? "";
+    const attachmentReferences = inlineReferences(originalText).filter(
+      (reference) => reference.kind === "attachment",
+    );
+    const availableIds = new Set(
+      inlineAttachmentItems.map((attachment) => attachment.id),
+    );
+    let nextText = originalText;
+    for (const reference of attachmentReferences.reverse()) {
+      if (!availableIds.has(reference.id)) {
+        nextText =
+          nextText.slice(0, reference.start) + nextText.slice(reference.end);
+      }
+    }
+    const existingIds = new Set(
+      inlineReferences(nextText)
+        .filter((reference) => reference.kind === "attachment")
+        .map((reference) => reference.id),
+    );
+    const missing = inlineAttachmentItems.filter(
+      (attachment) => !existingIds.has(attachment.id),
+    );
+    if (missing.length === 0 && nextText === originalText) {
+      return;
+    }
+    const caret = Math.min(composerCaretRef.current, nextText.length);
+    const inserted = missing.length
+      ? `${missing
+          .map((attachment) =>
+            referenceToken("attachment", attachment.id, attachment.label),
+          )
+          .join(" ")} `
+      : "";
+    nextText = nextText.slice(0, caret) + inserted + nextText.slice(caret);
+    textInput.setInput(nextText);
+    setInlineEditorActive(true);
+    scheduleDraftSave({ text: nextText, skillName: null });
+    requestAnimationFrame(() => focusComposerAt(caret + inserted.length));
+  }, [
+    focusComposerAt,
+    homeLayout,
+    inlineAttachmentItems,
+    scheduleDraftSave,
+    textInput,
+  ]);
   const selectMention = useCallback(
     async (selection: MentionSelection) => {
       if (mentionInFlight.current || disabled || polishingInput) return;
@@ -2187,29 +2415,19 @@ export function InputBox({
             : selection.kind === "extension"
               ? extensionMentionId(selection.reference)
               : null;
-      const selected = inlineRefs.filter(
-        (ref) => ref.kind === selection.kind && ref.id === selectionId,
-      );
-      if (selected.length > 0) {
-        const removals = mentionQuery ? [...selected, mentionQuery] : selected;
-        removals.sort((a, b) => b.start - a.start);
-        let next = originalText;
-        for (const { start, end } of removals) {
-          next = next.slice(0, start) + next.slice(end);
-        }
-        const placeholder = suggestionPlaceholderFor(originalText);
-        if (placeholder) {
-          setSuggestionPlaceholder(
-            next,
-            moveSuggestionTemplatePlaceholderThroughEdits(
-              placeholder,
-              removals.map(({ start, end }) => ({
-                start,
-                end,
-                delta: start - end,
-              })),
-            ),
-          );
+      const selected =
+        selectionId &&
+        inlineReferences(originalText).some(
+          (ref) => ref.kind === selection.kind && ref.id === selectionId,
+        );
+      if (selected) {
+        let next = mentionQuery
+          ? originalText.slice(0, mentionQuery.start) +
+            originalText.slice(mentionQuery.end)
+          : originalText;
+        for (const ref of inlineReferences(next).reverse()) {
+          if (ref.kind === selection.kind && ref.id === selectionId)
+            next = next.slice(0, ref.start) + next.slice(ref.end);
         }
         if (selection.kind === "conversation")
           setConversationReferences((previous) =>
@@ -2228,7 +2446,7 @@ export function InputBox({
         token = referenceToken(
           "skill",
           selection.skill.name,
-          selection.skill.name,
+          skillDisplayName(selection.skill),
         );
       if (selection.kind === "conversation")
         token = referenceToken(
@@ -2327,10 +2545,6 @@ export function InputBox({
         // Keep the native file dialog in the user gesture for browser permission.
         attachments.openFileDialog();
       }
-      updateSuggestionPlaceholder(nextText, {
-        start: caret,
-        end: mentionQuery?.end ?? caret,
-      });
       if (
         selection.kind === "file" &&
         onReferenceFileAttached &&
@@ -2351,7 +2565,6 @@ export function InputBox({
         writeComposerDraft(storage, nextKey, {
           text: nextText,
           skillName: null,
-          suggestionPlaceholder: suggestionPlaceholderFor(nextText),
           ...(conversationReferences.length ? { conversationReferences } : {}),
         });
         invalidateDraftSaveTimer();
@@ -2376,10 +2589,6 @@ export function InputBox({
       draftAgentName,
       draftKey,
       draftThreadId,
-      inlineRefs,
-      setSuggestionPlaceholder,
-      suggestionPlaceholderFor,
-      updateSuggestionPlaceholder,
       invalidateDraftSaveTimer,
       onReferenceFileAttached,
       user?.id,
@@ -2427,102 +2636,169 @@ export function InputBox({
     !polishingInput &&
     inputPolishUndo !== null &&
     (textInput.value ?? "") === inputPolishUndo.rewrittenText;
+  const polishableInputText = homeLayout
+    ? textWithoutReferences(textInput.value ?? "")
+    : (textInput.value ?? "");
   const inputPolishDisabled =
-    voiceListening ||
     isComposerDisabled ||
     isMockThread ||
     polishingInput ||
     (!inputPolishUndoAvailable &&
       (status === "streaming" ||
         slashCommandQuery !== null ||
-        !canPolishInput(textInput.value ?? "")));
-  const toggleVoiceInput = useCallback(() => {
-    if (voiceListening) {
-      stopVoiceInput();
-      return;
-    }
-    if (composerLocked || !voiceCapability || !voiceInputSupported) return;
-    abortInputPolishRequest();
-    setInputPolishUndo(null);
-    promptHistoryIndexRef.current = null;
-    promptHistoryDraftRef.current = "";
-    voiceBaseTextRef.current = textInput.value ?? "";
-    setMentionQuery(null);
-    setMentionButtonOpen(false);
-    void startVoiceInput();
-    if (inlineSkillTextRef.current)
-      focusContentEditableEnd(inlineSkillTextRef.current);
-    else textareaRef.current?.focus();
-  }, [
-    abortInputPolishRequest,
-    composerLocked,
-    voiceCapability,
-    voiceInputSupported,
-    startVoiceInput,
-    stopVoiceInput,
-    textInput.value,
-    voiceListening,
-  ]);
+        !canPolishInput(polishableInputText)));
+  const speechRecognitionConstructor = useMemo(
+    () =>
+      typeof window === "undefined"
+        ? null
+        : getSpeechRecognitionConstructor(window),
+    [],
+  );
+  const getVoiceInputErrorMessage = useCallback(
+    (kind: SpeechRecognitionErrorKind) => {
+      switch (kind) {
+        case "permission_denied":
+          return t.inputBox.voiceInputPermissionDenied;
+        case "microphone_unavailable":
+          return t.inputBox.voiceInputMicrophoneUnavailable;
+        case "unsupported_language":
+          return t.inputBox.voiceInputUnsupportedLanguage;
+        case "network":
+          return t.inputBox.voiceInputNetworkError;
+        case "no_speech":
+          return t.inputBox.voiceInputNoSpeech;
+        case "cancelled":
+          return null;
+        default:
+          return t.inputBox.voiceInputFailed;
+      }
+    },
+    [t],
+  );
 
-  const cancelVoiceInput = useCallback(() => {
-    abortVoiceInput();
-    if (inlineSkillTextRef.current)
-      focusContentEditableEnd(inlineSkillTextRef.current);
-    else textareaRef.current?.focus();
-  }, [abortVoiceInput]);
+  const startVoiceRecognition = useCallback(
+    (options: VoiceRecognitionStartOptions = {}) => {
+      if (composerLocked || !speechRecognitionConstructor) {
+        return false;
+      }
 
-  const handleVoiceKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLDivElement>) => {
-      if (
-        !voiceCapability ||
-        !voiceInputSupported ||
-        !(event.target instanceof Node) ||
-        !event.currentTarget.contains(event.target) ||
-        isIMEComposing(event) ||
-        event.repeat
-      )
-        return;
-      if (
-        event.ctrlKey &&
-        !event.metaKey &&
-        !event.altKey &&
-        !event.shiftKey &&
-        event.key.toLowerCase() === "m"
-      ) {
-        event.preventDefault();
-        event.stopPropagation();
-        toggleVoiceInput();
-      } else if (voiceListening && event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        cancelVoiceInput();
-      } else if (
-        voiceListening &&
-        event.key === "Enter" &&
-        !event.shiftKey &&
-        (event.target === textareaRef.current ||
-          inlineSkillTextRef.current?.contains(event.target))
-      ) {
-        event.preventDefault();
-        event.stopPropagation();
-        stopVoiceInput();
+      const recognition = new speechRecognitionConstructor();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.lang = getSpeechRecognitionLanguage(locale);
+      recognition.maxAlternatives = 1;
+      voiceLastErrorKindRef.current = null;
+      voiceLatestTextRef.current = voiceBaseTextRef.current;
+      voiceRecognitionRef.current = recognition;
+
+      recognition.onresult = (event) => {
+        if (voiceRecognitionRef.current !== recognition) {
+          return;
+        }
+        const transcript = readSpeechRecognitionTranscript(event.results).text;
+        const nextValue = appendSpeechTranscript(
+          voiceBaseTextRef.current,
+          transcript,
+        );
+        voiceLatestTextRef.current = nextValue;
+        textInput.setInput(nextValue);
+      };
+      recognition.onerror = (event) => {
+        const errorKind = mapSpeechRecognitionError(event.error);
+        voiceLastErrorKindRef.current = errorKind;
+        if (
+          !voiceStopRequestedRef.current &&
+          shouldRestartSpeechRecognition(errorKind)
+        ) {
+          return;
+        }
+
+        const message = getVoiceInputErrorMessage(errorKind);
+        if (message) {
+          toast.error(message);
+        }
+      };
+      recognition.onend = () => {
+        const shouldRestart =
+          voiceRecognitionRef.current === recognition &&
+          !voiceStopRequestedRef.current &&
+          shouldRestartSpeechRecognition(voiceLastErrorKindRef.current);
+        if (shouldRestart) {
+          voiceBaseTextRef.current = voiceLatestTextRef.current;
+          cleanupVoiceRecognition(recognition, { keepListening: true });
+          voiceRestartTimerRef.current = setTimeout(() => {
+            voiceRestartTimerRef.current = null;
+            if (voiceStopRequestedRef.current) {
+              cleanupVoiceRecognition(null);
+              return;
+            }
+            const restarted = startVoiceRecognitionRef.current?.() ?? false;
+            if (!restarted) {
+              cleanupVoiceRecognition(null);
+            }
+          }, 150);
+          return;
+        }
+        cleanupVoiceRecognition(recognition);
+      };
+
+      setVoiceListening(true);
+      try {
+        recognition.start();
+        if (options.focusAfterStart) {
+          requestAnimationFrame(() => {
+            if (inlineSkillTextRef.current) {
+              focusContentEditableEnd(inlineSkillTextRef.current);
+            } else {
+              textareaRef.current?.focus();
+            }
+          });
+        }
+        return true;
+      } catch {
+        cleanupVoiceRecognition(recognition);
+        toast.error(t.inputBox.voiceInputFailed);
+        return false;
       }
     },
     [
-      cancelVoiceInput,
-      stopVoiceInput,
-      toggleVoiceInput,
-      voiceListening,
-      voiceCapability,
-      voiceInputSupported,
+      cleanupVoiceRecognition,
+      composerLocked,
+      getVoiceInputErrorMessage,
+      locale,
+      speechRecognitionConstructor,
+      t.inputBox.voiceInputFailed,
+      textInput,
     ],
   );
 
   useEffect(() => {
-    if (composerLocked && voiceListening) {
-      abortVoiceInput();
+    startVoiceRecognitionRef.current = startVoiceRecognition;
+  }, [startVoiceRecognition]);
+
+  const stopVoiceInput = useCallback(() => {
+    const recognition = voiceRecognitionRef.current;
+    voiceStopRequestedRef.current = true;
+    if (!recognition) {
+      cleanupVoiceRecognition(null);
+      return;
     }
-  }, [abortVoiceInput, composerLocked, voiceListening]);
+    try {
+      recognition.stop();
+    } catch {
+      cleanupVoiceRecognition(recognition);
+    }
+  }, [cleanupVoiceRecognition]);
+
+  useEffect(() => {
+    if (composerLocked && voiceListening) {
+      stopVoiceInput();
+    }
+  }, [composerLocked, stopVoiceInput, voiceListening]);
+
+  useEffect(() => {
+    return () => abortVoiceInput();
+  }, [abortVoiceInput, threadId]);
 
   useEffect(() => {
     setCommandSuggestionIndex(0);
@@ -2597,8 +2873,7 @@ export function InputBox({
   );
 
   const setPromptHistoryValue = useCallback(
-    (value: string, placeholder?: SuggestionTemplatePlaceholder) => {
-      setSuggestionPlaceholder(value, placeholder);
+    (value: string) => {
       textInput.setInput(value);
       requestAnimationFrame(() => {
         if (inlineSkillTextRef.current)
@@ -2610,7 +2885,7 @@ export function InputBox({
         }
       });
     },
-    [setSuggestionPlaceholder, textInput],
+    [textInput],
   );
 
   const handlePolishInput = useCallback(async () => {
@@ -2642,7 +2917,7 @@ export function InputBox({
         inputPolishRequestRef.current.controller === controller &&
         inputPolishRequestRef.current.sequence === sequence &&
         !controller.signal.aborted;
-      if (!isCurrentRequest) {
+      if (!isCurrentRequest || (textInput.value ?? "") !== originalText) {
         return;
       }
 
@@ -2650,27 +2925,9 @@ export function InputBox({
         originalText,
         result.rewritten_text.trim(),
       );
-      if (!rewrittenText || rewrittenText === originalText || !result.changed) {
+      if (!rewrittenText || !result.changed) {
         toast.info(t.inputBox.inputPolishNoChanges);
         return;
-      }
-      const originalPlaceholder = suggestionPlaceholderFor(originalText);
-      let rewrittenPlaceholder: SuggestionTemplatePlaceholder | undefined;
-      if (originalPlaceholder) {
-        const { text } = originalPlaceholder;
-        const start = findUniqueTextOutsideReferences(rewrittenText, text);
-        // A rewrite can reorder the text. Carry the field forward only when
-        // its occurrence is unambiguous in both versions.
-        if (
-          start === undefined ||
-          findUniqueTextOutsideReferences(originalText, text) !==
-            originalPlaceholder.start
-        ) {
-          toast.warning(t.inputBox.suggestionPlaceholderRequired);
-          focusSuggestionPlaceholder(originalText);
-          return;
-        }
-        rewrittenPlaceholder = { text, start, end: start + text.length };
       }
 
       // Applying the rewrite replaces the draft outside the textarea change
@@ -2678,12 +2935,11 @@ export function InputBox({
       // stale index would let the next ArrowDown overwrite the rewrite.
       promptHistoryIndexRef.current = null;
       promptHistoryDraftRef.current = "";
+      setPromptHistoryValue(rewrittenText);
       setInputPolishUndo({
         originalText,
         rewrittenText,
-        suggestionPlaceholder: originalPlaceholder,
       });
-      setPromptHistoryValue(rewrittenText, rewrittenPlaceholder);
     } catch (error) {
       const isCurrentRequest =
         inputPolishRequestRef.current.controller === controller &&
@@ -2704,14 +2960,11 @@ export function InputBox({
       }
     }
   }, [
-    focusSuggestionPlaceholder,
     inputPolishDisabled,
     locale,
     setPromptHistoryValue,
-    suggestionPlaceholderFor,
     t.inputBox.inputPolishFailed,
     t.inputBox.inputPolishNoChanges,
-    t.inputBox.suggestionPlaceholderRequired,
     textInput,
     threadId,
   ]);
@@ -2722,10 +2975,7 @@ export function InputBox({
     }
     promptHistoryIndexRef.current = null;
     promptHistoryDraftRef.current = "";
-    setPromptHistoryValue(
-      inputPolishUndo.originalText,
-      inputPolishUndo.suggestionPlaceholder,
-    );
+    setPromptHistoryValue(inputPolishUndo.originalText);
     setInputPolishUndo(null);
   }, [inputPolishUndo, inputPolishUndoAvailable, setPromptHistoryValue]);
 
@@ -2836,7 +3086,7 @@ export function InputBox({
   );
 
   const updateInlineSkillTextInput = useCallback(
-    (element: HTMLElement, selection?: { start: number; end: number }) => {
+    (element: HTMLElement) => {
       acceptedDraftRef.current = null;
       pendingDraftSubmissionRef.current = null;
       if (voiceListening) {
@@ -2845,8 +3095,15 @@ export function InputBox({
       promptHistoryIndexRef.current = null;
       promptHistoryDraftRef.current = "";
       const nextText = readReferenceEditor(element);
-      updateSuggestionPlaceholder(nextText, selection);
       const refs = inlineReferences(nextText);
+      const attachmentIds = new Set(
+        refs.filter((ref) => ref.kind === "attachment").map((ref) => ref.id),
+      );
+      for (const attachment of attachmentParts) {
+        if (!attachmentIds.has(`local:${attachment.id}`)) {
+          attachments.remove(attachment.id);
+        }
+      }
       setConversationReferences((previous) => {
         const known = new Map(conversationReferenceCache.current);
         for (const reference of previous)
@@ -2863,7 +3120,11 @@ export function InputBox({
           refs.filter((ref) => ref.kind === "file").map((ref) => ref.id),
         );
         return [
-          ...previous.filter((file) => !file.source_document_id),
+          ...previous.filter(
+            (file) =>
+              !file.source_document_id &&
+              attachmentIds.has(`project:${file.virtual_path}`),
+          ),
           ...[...ids].flatMap((id) => {
             const file = projectReferenceCache.current.get(id);
             return file ? [file] : [];
@@ -2886,13 +3147,14 @@ export function InputBox({
     [
       conversationCapability,
       threadId,
+      attachmentParts,
+      attachments,
       abortVoiceInput,
       abortInputPolishRequest,
       setProjectAttachments,
       scheduleDraftSave,
       textInput,
       updateMentionQuery,
-      updateSuggestionPlaceholder,
       voiceListening,
     ],
   );
@@ -2900,53 +3162,44 @@ export function InputBox({
   useLayoutEffect(() => {
     if (hasInlineReferences) setInlineEditorActive(true);
     const element = inlineSkillTextRef.current;
-    if (element && !inlineSkillComposingRef.current)
-      renderReferenceEditor(element, textInput.value);
-  }, [hasInlineReferences, textInput.value]);
+    let focusFrame: number | null = null;
+    if (element && !inlineSkillComposingRef.current) {
+      renderReferenceEditor(
+        element,
+        textInput.value,
+        resolveInlineReferenceImagePreview,
+      );
+      if (focusAfterDraftHydrationRef.current) {
+        if (autoFocus && !composerLocked) {
+          focusFrame = window.requestAnimationFrame(() => {
+            if (
+              focusAfterDraftHydrationRef.current &&
+              inlineSkillTextRef.current === element &&
+              element.isConnected
+            ) {
+              focusAfterDraftHydrationRef.current = false;
+              focusContentEditableEnd(element);
+            }
+          });
+        } else {
+          focusAfterDraftHydrationRef.current = false;
+        }
+      }
+    }
+    return () => {
+      if (focusFrame !== null) window.cancelAnimationFrame(focusFrame);
+    };
+  }, [
+    autoFocus,
+    composerLocked,
+    hasInlineReferences,
+    resolveInlineReferenceImagePreview,
+    textInput.value,
+  ]);
 
   const handleInlineSkillInput = useCallback(
     (event: FormEvent<HTMLSpanElement>) => {
       updateInlineSkillTextInput(event.currentTarget);
-    },
-    [updateInlineSkillTextInput],
-  );
-
-  const insertInlineSkillText = useCallback(
-    (element: HTMLElement, text: string) => {
-      const selection = referenceSelection(element);
-      if (selection && element.ownerDocument.activeElement === element) {
-        // Keep pasted text and line breaks in native undo history. Serialize
-        // only plain text, with explicit breaks for the reference editor.
-        const plainText = text.replace(/\r\n?/g, "\n");
-        const escaped = element.ownerDocument.createElement("div");
-        escaped.textContent = plainText;
-        let html = escaped.innerHTML.replace(/\n/g, "<br>");
-        const trailingBreak =
-          plainText.endsWith("\n") &&
-          selection.end === readReferenceEditor(element).length;
-        if (trailingBreak) {
-          // A terminal BR is a caret placeholder in Chromium. Give the real
-          // newline a separate placeholder that stays out of the draft text.
-          html += `<br ${REFERENCE_TRAILING_BREAK_ATTRIBUTE}>`;
-        }
-        beforeSuggestionEditRef.current = selection;
-        const inserted = element.ownerDocument.execCommand?.(
-          "insertHTML",
-          false,
-          html,
-        );
-        beforeSuggestionEditRef.current = undefined;
-        if (inserted) {
-          const end = selection.start + plainText.length;
-          if (trailingBreak && referenceCaret(element) !== end) {
-            focusReferenceAt(element, end);
-          }
-          return;
-        }
-      }
-      if (insertPlainTextAtSelection(element, text)) {
-        updateInlineSkillTextInput(element, selection);
-      }
     },
     [updateInlineSkillTextInput],
   );
@@ -2972,15 +3225,48 @@ export function InputBox({
         return;
       }
 
-      const text = event.clipboardData.getData("text/plain");
+      const text =
+        readReferenceClipboard(event.clipboardData) ??
+        event.clipboardData.getData("text/plain");
       if (!text) {
         return;
       }
 
       event.preventDefault();
-      insertInlineSkillText(event.currentTarget, text);
+      if (insertPlainTextAtSelection(event.currentTarget, text)) {
+        updateInlineSkillTextInput(event.currentTarget);
+      }
     },
-    [attachments, insertInlineSkillText],
+    [attachments, updateInlineSkillTextInput],
+  );
+
+  const handleInlineSkillCopy = useCallback(
+    (event: ClipboardEvent<HTMLSpanElement>) => {
+      const text = selectedReferenceEditorText(event.currentTarget);
+      if (!text) return;
+      event.preventDefault();
+      writeReferenceClipboard(event.clipboardData, text);
+    },
+    [],
+  );
+
+  const handleInlineSkillCut = useCallback(
+    (event: ClipboardEvent<HTMLSpanElement>) => {
+      const root = event.currentTarget;
+      const text = selectedReferenceEditorText(root);
+      const selection = window.getSelection();
+      if (!text || !selection?.rangeCount) return;
+
+      event.preventDefault();
+      writeReferenceClipboard(event.clipboardData, text);
+      const range = selection.getRangeAt(0);
+      range.deleteContents();
+      range.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      updateInlineSkillTextInput(root);
+    },
+    [updateInlineSkillTextInput],
   );
 
   const handleInlineSkillKeyDown = useCallback(
@@ -2993,6 +3279,20 @@ export function InputBox({
       // over Enter-to-submit. Skip it mid-composition, where Enter belongs to
       // the IME candidate rather than the list.
       if (!isIMEComposing(event, inlineSkillComposingRef.current)) {
+        if (
+          !event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.shiftKey &&
+          (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
+          moveReferenceCaretAcrossChip(
+            event.currentTarget,
+            event.key === "ArrowLeft" ? "left" : "right",
+          )
+        ) {
+          event.preventDefault();
+          return;
+        }
         if (
           !composerLocked &&
           !event.altKey &&
@@ -3025,7 +3325,9 @@ export function InputBox({
       event.preventDefault();
 
       if (event.shiftKey) {
-        insertInlineSkillText(event.currentTarget, "\n");
+        if (insertPlainTextAtSelection(event.currentTarget, "\n")) {
+          updateInlineSkillTextInput(event.currentTarget);
+        }
         return;
       }
 
@@ -3036,7 +3338,7 @@ export function InputBox({
       showMentions,
       handlePromptHistoryKeyDown,
       handleCommandSuggestionKeyDown,
-      insertInlineSkillText,
+      updateInlineSkillTextInput,
     ],
   );
 
@@ -3162,137 +3464,139 @@ export function InputBox({
     threadId,
   ]);
 
-  const handleSuggestionEdit = (event: FormEvent<HTMLDivElement>) => {
-    const tracked = suggestionPlaceholderRef.current;
-    let entry = suggestionEditHistoryRef.current;
-    const selectionBefore = beforeSuggestionEditRef.current;
-    beforeSuggestionEditRef.current = undefined;
-    if (!tracked && !entry) return;
-
-    const textarea = textareaRef.current;
-    const inlineEditor = inlineSkillTextRef.current;
-    const editor = event.target;
-    if (
-      !(editor instanceof HTMLElement) ||
-      (editor !== textarea && editor !== inlineEditor)
-    )
-      return;
-    const text =
-      editor === textarea ? textarea.value : readReferenceEditor(editor);
-    if (entry?.editor !== editor) {
-      if (!tracked) {
-        suggestionEditHistoryRef.current = null;
-        return;
-      }
-      entry = {
-        editor,
-        history: new SuggestionTemplateEditHistory(tracked.draft),
-      };
-      suggestionEditHistoryRef.current = entry;
-    }
-
-    const inputType =
-      event.nativeEvent instanceof InputEvent
-        ? event.nativeEvent.inputType
-        : undefined;
-    const undo = inputType === "historyUndo";
-    const before = entry.history.draft;
-    const selectionAfter = composerSelection(editor);
-    let placeholder = tracked?.placeholder;
-    if (undo || inputType === "historyRedo") {
-      const restored = entry.history.restore(text, undo, selectionAfter);
-      if (restored) {
-        placeholder = restored.placeholder;
-      } else {
-        // After a programmatic change the browser may still restore an older
-        // edit. Move any current field through the observed text change.
-        suggestionEditHistoryRef.current = null;
-        if (placeholder) {
-          const delta = text.length - before.length;
-          const start =
-            selectionAfter &&
-            (delta > 0 ? selectionAfter.end - delta : selectionAfter.start);
-          const selection =
-            start !== undefined && start >= 0 && delta !== 0
-              ? { start, end: start + Math.max(0, -delta) }
-              : undefined;
-          placeholder = moveSuggestionTemplatePlaceholder(
-            placeholder,
-            before,
-            text,
-            selection,
-          );
+  const contextUsageControl =
+    homeLayout && !isWelcomeMode ? (
+      <RunTokenUsageRing
+        threadId={isWelcomeMode ? undefined : threadId}
+        ownerId={user?.id}
+        running={
+          thread.isLoading || status === "streaming" || status === "submitted"
         }
-      }
-    } else {
-      placeholder = entry.history.record(text, placeholder, {
-        inputType,
-        selectionBefore,
-        selectionAfter,
-      });
-    }
-
-    suggestionPlaceholderRef.current = placeholder
-      ? { draft: text, placeholder }
-      : null;
-    if (undo && placeholder) {
-      // A restored template is a new draft even when an earlier send used
-      // the same text.
-      acceptedDraftRef.current = null;
-      pendingDraftSubmissionRef.current = null;
-    }
-    if (
-      (undo && placeholder) ||
-      (text === before && placeholder !== tracked?.placeholder)
-    ) {
-      // A same-text edit can skip the normal draft save in onChange.
-      scheduleDraftSave({ text, skillName: null });
-    }
-  };
-
-  const onSelectPlaceholder = useCallback(
-    (newText: string) => {
-      // Choosing a template starts a fresh draft even when the text matches.
-      abortInputPolishRequest();
-      setInputPolishUndo(null);
-      const range = findSuggestionTemplatePlaceholder(newText);
-      setSuggestionPlaceholder(
-        newText,
-        range
-          ? { ...range, text: newText.slice(range.start, range.end) }
-          : undefined,
-      );
-      acceptedDraftRef.current = null;
-      pendingDraftSubmissionRef.current = null;
-      // Commit the template before selecting, so later caret moves win.
-      flushSync(() => setTextInput(newText));
-      scheduleDraftSave({ text: newText, skillName: null });
-      if (range) focusSuggestionPlaceholder(newText, "immediate");
-    },
-    [
-      abortInputPolishRequest,
-      focusSuggestionPlaceholder,
-      scheduleDraftSave,
-      setSuggestionPlaceholder,
-      setTextInput,
-    ],
+        submitting={status === "submitted"}
+        submissionKey={runUsageSubmissionKey}
+        enabled={!isMock}
+      />
+    ) : null;
+  const modeMenu = (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <PromptInputButton
+          aria-label="选择任务模式"
+          title={homeLayout ? selectedModeOption?.label : undefined}
+          className={cn(
+            "h-7 gap-1 rounded-lg border border-[#e7ebf3] bg-[#fafbfe] px-2.5! text-xs text-[#5a6478] shadow-none hover:border-[#4f8bff] hover:bg-[#f2f6ff] hover:text-[#2563eb]",
+            homeLayout &&
+              "cecemate-mode-trigger border-0 bg-transparent text-sm text-[#282b2e]",
+            resolvedMode === "pro" &&
+              !homeLayout &&
+              "border-[#c9dcfb] bg-[#edf3ff] text-[#2563eb]",
+          )}
+          disabled={composerLocked}
+        >
+          {!homeLayout && <GaugeIcon className="size-3.5" />}
+          {selectedModeOption?.label ?? "思考模式"}
+          {homeLayout && (
+            <ComposerAssetIcon
+              className="cecemate-mode-chevron"
+              name="chevron-down.svg"
+              size={12}
+            />
+          )}
+        </PromptInputButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align={homeLayout ? "end" : "start"}
+        className={cn(
+          "w-60 rounded-xl border-[#dde6fa] bg-white p-1.5 shadow-[0_8px_24px_rgb(20_32_64_/_0.12)]",
+          homeLayout && "cecemate-mode-menu w-[292px]",
+        )}
+        side={homeLayout ? (isWelcomeMode ? "bottom" : "top") : undefined}
+        sideOffset={6}
+      >
+        {CECE_MATE_MODE_OPTIONS.map((option) => (
+          <DropdownMenuItem
+            key={option.value}
+            className={cn(
+              "flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-[#3f4a5e] focus:bg-[#f2f6ff] focus:text-[#2563eb]",
+              homeLayout && "cecemate-mode-option",
+            )}
+            data-current-mode={
+              option.value === resolvedMode ? "true" : undefined
+            }
+            onSelect={() => handleModeSelect(option.value)}
+          >
+            {homeLayout ? (
+              <span
+                aria-hidden="true"
+                className="cecemate-mode-option-icon"
+                style={{
+                  WebkitMaskImage: `url(${CECE_COMPOSER_ASSET_ROOT}/${option.icon})`,
+                  maskImage: `url(${CECE_COMPOSER_ASSET_ROOT}/${option.icon})`,
+                }}
+              />
+            ) : (
+              <GaugeIcon className="size-4 shrink-0" />
+            )}
+            <span className="cecemate-mode-option-copy min-w-0 flex-1">
+              <span className="cecemate-mode-option-label block">
+                {option.label}
+              </span>
+              <span className="cecemate-mode-option-description block">
+                {option.description}
+              </span>
+            </span>
+            {option.value === resolvedMode ? (
+              homeLayout ? (
+                <ComposerAssetIcon name="composer-check.svg" size={14} />
+              ) : (
+                <CheckIcon className="size-4 shrink-0 text-[#2563eb]" />
+              )
+            ) : null}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
-
+  const placeholder = homeLayout
+    ? "请描述你的需求，@调用技能，支持shift+回车换行"
+    : t.inputBox.placeholder;
+  const ComposerHeader = homeLayout ? "div" : PromptInputHeader;
+  const ComposerFooter = homeLayout ? "div" : PromptInputFooter;
+  const mentionPicker = (
+    <MentionPicker
+      ceceMate={homeLayout}
+      selectedExtensions={inlineReferences(textInput.value)
+        .filter((ref) => ref.kind === "extension")
+        .map((ref) => ref.id)}
+      ref={mentionPickerRef}
+      listId={mentionListId}
+      query={mentionQuery?.query ?? ""}
+      searchInput={mentionButtonOpen}
+      skillsOnly={homeLayout || mentionButtonOpen}
+      skills={mentionSkills}
+      selectedSkills={inlineRefs
+        .filter((ref) => ref.kind === "skill")
+        .map((ref) => ref.id)}
+      references={reconciledConversations.references}
+      capability={conversationCapability}
+      skillsLoading={skillsLoading || skillsFetching}
+      skillsError={skillsError}
+      onRetrySkills={refetchSkills}
+      onActiveOptionChange={setActiveMentionOption}
+      threadId={threadId}
+      projectId={projectId}
+      busy={mentionBusy}
+      error={mentionError}
+      onSelect={(selection) => void selectMention(selection)}
+      onClose={() => {
+        closeMentions();
+        focusComposerAt(mentionQuery?.end ?? textInput.value.length);
+      }}
+    />
+  );
   return (
     <div
       ref={promptRootRef}
-      onDragEndCapture={() =>
-        suggestionEditHistoryRef.current?.history.endDrag()
-      }
-      onInputCapture={handleSuggestionEdit}
-      onKeyDownCapture={handleVoiceKeyDown}
-      onSubmitCapture={(event) => {
-        // PromptInput captures the text before resolving attachments. Capture
-        // its validation state in the same event so later edits stay separate.
-        if (suggestionPlaceholderFor(textInput.value)) {
-          unfinishedSuggestionSubmissions.current.add(event.nativeEvent);
-        }
-      }}
       className={cn(
         "relative flex min-w-0 flex-col",
         isWelcomeMode ? "gap-4" : "gap-2",
@@ -3300,24 +3604,55 @@ export function InputBox({
     >
       {showFollowups && (
         <div className="flex items-center justify-center pb-1">
-          <div className="flex items-center gap-2">
+          <div
+            className={cn(
+              "flex items-center gap-2",
+              homeLayout &&
+                !isWelcomeMode &&
+                !followupsLoading &&
+                "cecemate-chat-followups",
+            )}
+          >
             {followupsLoading ? (
-              <div className="text-muted-foreground bg-background/80 rounded-full border px-4 py-1.5 text-xs backdrop-blur-sm">
+              <div className="text-muted-foreground rounded-full border bg-white/80 px-4 py-1.5 text-xs backdrop-blur-sm">
                 {t.inputBox.followupLoading}
               </div>
             ) : (
-              <Suggestions className="w-fit items-center">
-                {followups.map((s) => (
-                  <Suggestion
-                    key={s}
-                    className="py-1.5"
-                    suggestion={s}
-                    onClick={() => handleFollowupClick(s)}
-                  />
-                ))}
+              <>
+                <div
+                  className={cn(
+                    "min-w-0",
+                    homeLayout &&
+                      !isWelcomeMode &&
+                      "cecemate-chat-followups-scroll",
+                  )}
+                >
+                  <Suggestions
+                    className={cn(
+                      "w-fit items-center",
+                      homeLayout &&
+                        !isWelcomeMode &&
+                        "cecemate-chat-followups-list",
+                    )}
+                  >
+                    {followups.map((s) => (
+                      <Suggestion
+                        key={s}
+                        className="py-1.5"
+                        suggestion={s}
+                        onClick={() => handleFollowupClick(s)}
+                      />
+                    ))}
+                  </Suggestions>
+                </div>
                 <Button
                   aria-label={t.common.close}
-                  className="text-muted-foreground h-auto cursor-pointer rounded-full px-2.5 py-1.5 text-xs font-normal"
+                  className={cn(
+                    "text-muted-foreground h-auto cursor-pointer rounded-full px-2.5 py-1.5 text-xs font-normal",
+                    homeLayout &&
+                      !isWelcomeMode &&
+                      "cecemate-chat-followups-close",
+                  )}
                   variant="outline"
                   size="sm"
                   type="button"
@@ -3325,49 +3660,24 @@ export function InputBox({
                 >
                   <XIcon className="size-4" />
                 </Button>
-              </Suggestions>
+              </>
             )}
           </div>
         </div>
       )}
-      {showMentions && (
-        <div
-          className={cn(
-            "absolute right-0 left-0 z-50 overflow-y-auto px-1",
-            mentionPlacement.above ? "bottom-full mb-2" : "top-full mt-2",
-          )}
-          style={{ maxHeight: mentionPlacement.maxHeight }}
-        >
-          <MentionPicker
-            selectedExtensions={inlineReferences(textInput.value)
-              .filter((ref) => ref.kind === "extension")
-              .map((ref) => ref.id)}
-            ref={mentionPickerRef}
-            listId={mentionListId}
-            query={mentionQuery?.query ?? ""}
-            searchInput={mentionButtonOpen}
-            skills={mentionSkills}
-            selectedSkills={inlineRefs
-              .filter((ref) => ref.kind === "skill")
-              .map((ref) => ref.id)}
-            references={reconciledConversations.references}
-            capability={conversationCapability}
-            skillsLoading={skillsLoading || skillsFetching}
-            skillsError={skillsError}
-            onRetrySkills={refetchSkills}
-            onActiveOptionChange={setActiveMentionOption}
-            threadId={threadId}
-            projectId={projectId}
-            busy={mentionBusy}
-            error={mentionError}
-            onSelect={(selection) => void selectMention(selection)}
-            onClose={() => {
-              closeMentions();
-              focusComposerAt(mentionQuery?.end ?? textInput.value.length);
-            }}
-          />
-        </div>
-      )}
+      {showMentions &&
+        !showIntegratedSkillPicker &&
+        !(homeLayout && isWelcomeMode) && (
+          <div
+            className={cn(
+              "absolute right-0 left-0 z-50 overflow-y-auto px-1",
+              mentionPlacement.above ? "bottom-full mb-2" : "top-full mt-2",
+            )}
+            style={{ maxHeight: mentionPlacement.maxHeight }}
+          >
+            {mentionPicker}
+          </div>
+        )}
       {showCommandSuggestions && !showMentions && (
         <div className="absolute right-0 bottom-full left-0 z-40 mb-2 px-1">
           <div
@@ -3412,23 +3722,25 @@ export function InputBox({
       )}
       <PromptInput
         className={cn(
-          "bg-background/85 relative z-10 rounded-2xl backdrop-blur-sm transition-all duration-300 ease-out *:data-[slot='input-group']:rounded-2xl",
-          polishingInput &&
-            "shadow-primary/10 ring-primary/25 shadow-lg ring-1",
+          "cecemate-composer relative z-10 rounded-[14px] border-[1.5px] border-[#dde6fa] bg-white p-[8px_12px_6px] shadow-[0_4px_18px_rgb(20_32_64_/_0.07)] transition-colors duration-200 focus-within:border-[#4f8bff] *:data-[slot='input-group']:rounded-xl",
           className,
         )}
         disabled={composerLocked}
+        data-skill-picker-placement={
+          homeLayout && isWelcomeMode && showMentions
+            ? "bottom"
+            : showIntegratedSkillPicker
+              ? isWelcomeMode
+                ? "bottom"
+                : "top"
+              : undefined
+        }
         globalDrop
         multiple
         onSubmit={handleSubmit}
         {...props}
       >
-        {polishingInput && (
-          <div
-            aria-hidden="true"
-            className="border-primary/30 bg-primary/5 pointer-events-auto absolute inset-0 z-20 animate-pulse cursor-wait rounded-2xl border opacity-80"
-          />
-        )}
+        {showIntegratedSkillPicker && !isWelcomeMode && mentionPicker}
         {extraHeader && (
           <div className="absolute top-0 right-0 left-0 z-10">
             <div className="absolute right-0 bottom-0 left-0 flex items-center justify-center">
@@ -3436,10 +3748,10 @@ export function InputBox({
             </div>
           </div>
         )}
-        <PromptInputHeader className="flex-wrap px-3 pt-3 pb-0 empty:hidden">
+        <ComposerHeader className="cecemate-composer-header block px-0 py-0 empty:hidden">
           {!!conversationCapability.error &&
             inlineRefs.some((ref) => ref.kind === "conversation") && (
-              <div role="alert" className="w-full text-xs">
+              <div role="alert" className="mb-2 w-full text-xs">
                 {t.inputBox.mentionFailed}{" "}
                 <button
                   type="button"
@@ -3451,86 +3763,116 @@ export function InputBox({
                 </button>
               </div>
             )}
-          <PromptInputAttachments className="contents p-0">
-            {(attachment) => (
-              <div className="max-w-60">
-                <InputAttachment
-                  data={attachment}
-                  uploadSession={attachmentUploads}
-                />
-              </div>
+          <div
+            className="flex max-h-24 flex-wrap items-center gap-1.5 overflow-y-auto rounded-[10px] border border-[#e7ebf3] bg-[#fafbfe] px-2 py-1.5 empty:hidden"
+            data-testid="composer-attachment-tray"
+          >
+            {!homeLayout && (
+              <PromptInputAttachments className="contents p-0">
+                {(attachment) => (
+                  <div className="max-w-60">
+                    <PromptInputAttachment
+                      data={attachment}
+                      onClick={() =>
+                        openComposerAttachmentPreview({
+                          id: `local:${attachment.id}`,
+                          filename: attachment.filename ?? "附件",
+                          url: attachment.url,
+                          mediaType: attachment.mediaType,
+                          file: attachment.file,
+                        })
+                      }
+                    />
+                  </div>
+                )}
+              </PromptInputAttachments>
             )}
-          </PromptInputAttachments>
-          {projectAttachments
-            .filter((attachment) => !attachment.source_document_id)
-            .map((attachment) => (
+            {!homeLayout &&
+              projectAttachments
+                .filter((attachment) => !attachment.source_document_id)
+                .map((attachment) => (
+                  <div
+                    key={attachment.virtual_path}
+                    className="flex h-7 max-w-full items-center gap-1.5 rounded-md border border-[#dfe7f6] bg-white py-0 pr-1 pl-2 text-xs font-medium text-[#4d5a70] shadow-[0_1px_1px_rgb(20_32_64_/_0.03)]"
+                    data-testid="project-attachment-chip"
+                  >
+                    <button
+                      className="flex min-w-0 cursor-pointer items-center gap-1.5"
+                      onClick={() =>
+                        openComposerAttachmentPreview({
+                          id: `project:${attachment.virtual_path}`,
+                          filename: attachment.filename,
+                          url: attachment.artifact_url,
+                          filepath: attachment.virtual_path,
+                        })
+                      }
+                      type="button"
+                    >
+                      <PaperclipIcon className="size-3 shrink-0 text-[#4f8bff]" />
+                      <span className="max-w-40 truncate">
+                        {attachment.filename}
+                      </span>
+                    </button>
+                    <button
+                      aria-label={t.inputBox.removeProjectAttachment}
+                      className="focus-visible:ring-primary/40 -mr-0.5 ml-0.5 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm transition-colors hover:bg-[#edf3ff] focus-visible:ring-2 focus-visible:outline-none"
+                      type="button"
+                      onClick={() =>
+                        setProjectAttachments((previous) =>
+                          previous.filter(
+                            (candidate) =>
+                              candidate.virtual_path !==
+                              attachment.virtual_path,
+                          ),
+                        )
+                      }
+                    >
+                      <XIcon className="size-3" />
+                    </button>
+                  </div>
+                ))}
+            {polishingInput && !homeLayout && (
               <div
-                key={attachment.virtual_path}
-                className="bg-muted text-muted-foreground flex h-7 items-center gap-1.5 rounded-full border py-0 pr-1 pl-2.5 text-xs font-medium"
-                data-testid="project-attachment-chip"
+                aria-live="polite"
+                className="text-primary bg-primary/10 border-primary/20 relative z-30 flex h-7 items-center gap-1.5 rounded-md border py-0 pr-1 pl-2 text-xs font-medium"
+                role="status"
               >
-                <PaperclipIcon className="size-3" />
-                <span className="max-w-40 truncate">{attachment.filename}</span>
+                <Loader2Icon className="size-3 animate-spin" />
+                {t.inputBox.inputPolishing}
                 <button
-                  aria-label={t.inputBox.removeProjectAttachment}
-                  className="hover:bg-primary/20 focus-visible:ring-primary/40 -mr-0.5 ml-0.5 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:outline-none"
+                  aria-label={t.inputBox.inputPolishCancel}
+                  className="hover:bg-primary/20 focus-visible:ring-primary/40 -mr-0.5 ml-0.5 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm transition-colors focus-visible:ring-2 focus-visible:outline-none"
+                  data-testid="cancel-polish-input-button"
+                  onClick={abortInputPolishRequest}
                   type="button"
-                  onClick={() =>
-                    setProjectAttachments((previous) =>
-                      previous.filter(
-                        (candidate) =>
-                          candidate.virtual_path !== attachment.virtual_path,
-                      ),
-                    )
-                  }
                 >
                   <XIcon className="size-3" />
                 </button>
               </div>
-            ))}
-          {polishingInput && (
+            )}
+            {sidecar && sidecar.conversationQuotes.length > 0 && (
+              <ReferenceAttachmentSummary
+                compact
+                references={sidecar.conversationQuotes}
+                testId="conversation-quote-attachment"
+                onClear={() => sidecar.clearConversationQuotes()}
+              />
+            )}
+          </div>
+        </ComposerHeader>
+        <div className="cecemate-composer-body max-h-[150px] min-h-6 w-full min-w-0 px-0 py-0">
+          {homeLayout || hasInlineReferences || inlineEditorActive ? (
             <div
-              aria-live="polite"
-              className="text-primary bg-primary/10 border-primary/20 relative z-30 flex h-7 items-center gap-1.5 rounded-full border py-0 pr-1 pl-2.5 text-xs font-medium"
-              role="status"
-            >
-              <Loader2Icon className="size-3 animate-spin" />
-              {t.inputBox.inputPolishing}
-              <button
-                aria-label={t.inputBox.inputPolishCancel}
-                className="hover:bg-primary/20 focus-visible:ring-primary/40 -mr-0.5 ml-0.5 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:outline-none"
-                data-testid="cancel-polish-input-button"
-                onClick={abortInputPolishRequest}
-                type="button"
-              >
-                <XIcon className="size-3" />
-              </button>
-            </div>
-          )}
-          {sidecar && sidecar.conversationQuotes.length > 0 && (
-            <ReferenceAttachmentSummary
-              references={sidecar.conversationQuotes}
-              testId="conversation-quote-attachment"
-              onClear={() => sidecar.clearConversationQuotes()}
-            />
-          )}
-        </PromptInputHeader>
-        <div className="min-h-16 w-full min-w-0 px-3 py-3">
-          {hasInlineReferences || inlineEditorActive ? (
-            <div
-              className="max-h-48 min-h-6 w-full min-w-0 cursor-text overflow-y-auto text-base leading-7 break-words whitespace-pre-wrap md:text-sm"
-              onClick={(event) => {
-                if (event.target === event.currentTarget) {
-                  focusContentEditableEnd(inlineSkillTextRef.current);
-                }
-              }}
+              className="cecemate-inline-editor max-h-[150px] min-h-6 w-full min-w-0 cursor-text overflow-y-auto text-[13.5px] leading-[1.85] break-words whitespace-pre-wrap"
+              onClick={handleInlineEditorClick}
             >
               <span
-                aria-label={t.inputBox.placeholder}
+                aria-label={placeholder}
                 aria-multiline="true"
+                autoFocus={autoFocus}
                 contentEditable={!composerLocked}
                 data-empty={textInput.value.length === 0}
-                data-placeholder={t.inputBox.placeholder}
+                data-placeholder={placeholder}
                 data-slot="input-group-control"
                 onBlur={() => setTextareaFocused(false)}
                 onCompositionEnd={() => {
@@ -3540,6 +3882,8 @@ export function InputBox({
                 onCompositionStart={() => {
                   inlineSkillComposingRef.current = true;
                 }}
+                onCopy={handleInlineSkillCopy}
+                onCut={handleInlineSkillCut}
                 onFocus={() => setTextareaFocused(true)}
                 aria-controls={showMentions ? mentionListId : undefined}
                 aria-activedescendant={
@@ -3565,24 +3909,71 @@ export function InputBox({
                 onInput={handleInlineSkillInput}
                 onKeyDown={handleInlineSkillKeyDown}
                 onPaste={handleInlineSkillPaste}
-                aria-placeholder={t.inputBox.placeholder}
+                aria-placeholder={placeholder}
                 ref={inlineSkillTextRef}
                 role="textbox"
                 suppressContentEditableWarning
                 className={cn(
-                  "block min-h-6 outline-none",
+                  "inline min-h-6 outline-none",
                   "before:text-muted-foreground before:pointer-events-none",
                   "data-[empty=true]:before:content-[attr(data-placeholder)]",
+                  textInput.value.length === 0 && "inline-block min-w-full",
                   composerLocked && "cursor-not-allowed opacity-50",
                 )}
                 tabIndex={composerLocked ? -1 : 0}
               />
+              {homeLayout &&
+                (polishingInput ||
+                  canPolishInput(polishableInputText) ||
+                  inputPolishUndoAvailable) &&
+                (polishingInput ? (
+                  <Loader2Icon
+                    aria-label="正在润色"
+                    className="cecemate-inline-polish-loading animate-spin"
+                  />
+                ) : (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        aria-label={
+                          inputPolishUndoAvailable ? "撤回润色" : "AI润色"
+                        }
+                        className="cecemate-inline-polish"
+                        data-testid="polish-input-button"
+                        disabled={inputPolishDisabled}
+                        onClick={
+                          inputPolishUndoAvailable
+                            ? handleUndoInputPolish
+                            : handlePolishInput
+                        }
+                        onMouseDown={(event) => event.preventDefault()}
+                        type="button"
+                      >
+                        <ComposerAssetIcon
+                          name={
+                            inputPolishUndoAvailable
+                              ? "composer-polish-undo.svg"
+                              : "composer-polish.svg"
+                          }
+                          size={18}
+                        />
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent
+                      className="home-nav-tooltip"
+                      side="right"
+                      sideOffset={8}
+                    >
+                      {inputPolishUndoAvailable ? "撤回润色" : "AI润色"}
+                    </TooltipContent>
+                  </Tooltip>
+                ))}
             </div>
           ) : (
             <PromptInputTextarea
-              className="min-h-6! w-full min-w-0 p-0! leading-6!"
+              className="max-h-[150px] min-h-6! w-full min-w-0 p-0! text-[13.5px]! leading-[1.85]!"
               disabled={composerLocked}
-              placeholder={t.inputBox.placeholder}
+              placeholder={placeholder}
               autoFocus={autoFocus}
               defaultValue={initialValue}
               onBlur={() => setTextareaFocused(false)}
@@ -3607,311 +3998,174 @@ export function InputBox({
             />
           )}
         </div>
-        <VoiceInputStatus phase={voicePhase} onCancel={cancelVoiceInput} />
-        <PromptInputFooter className="flex flex-col gap-2 sm:flex-row sm:flex-nowrap">
-          <PromptInputTools className="w-full min-w-0 flex-wrap sm:w-auto sm:flex-1">
-            <Tooltip content={t.inputBox.mentionPicker}>
-              <PromptInputButton
-                aria-label={t.inputBox.mentionPicker}
-                data-testid="mention-button"
-                disabled={composerLocked}
-                onClick={openMentions}
-              >
-                <AtSignIcon className="size-4" />
-              </PromptInputButton>
-            </Tooltip>
-            <AddAttachmentsButton
-              className="px-2!"
-              disabled={composerLocked}
-              uploadLimits={uploadLimits}
-            />
-            <Tooltip
-              content={
-                polishingInput
-                  ? t.inputBox.inputPolishing
-                  : inputPolishUndoAvailable
-                    ? t.inputBox.inputPolishUndo
-                    : t.inputBox.inputPolish
-              }
-            >
-              <PromptInputButton
-                aria-label={
-                  inputPolishUndoAvailable
-                    ? t.inputBox.inputPolishUndo
-                    : t.inputBox.inputPolish
-                }
-                className="px-2!"
-                data-testid="polish-input-button"
-                disabled={inputPolishDisabled}
-                onClick={
-                  inputPolishUndoAvailable
-                    ? handleUndoInputPolish
-                    : handlePolishInput
-                }
-              >
-                {polishingInput ? (
-                  <Loader2Icon className="size-3 animate-spin" />
-                ) : inputPolishUndoAvailable ? (
-                  <Undo2Icon className="size-3" />
-                ) : (
-                  <SparklesIcon className="size-3" />
-                )}
-              </PromptInputButton>
-            </Tooltip>
-            <ToolApprovalMode
-              value={context.tool_approval_mode}
-              onChange={(mode) =>
-                onContextChange?.({ tool_approval_mode: mode })
-              }
-              threadId={isWelcomeMode ? undefined : threadId}
-              disabled={composerLocked}
-            />
-            <PromptInputActionMenu>
-              <ModeHoverGuide
-                mode={
-                  context.mode === "flash" ||
-                  context.mode === "thinking" ||
-                  context.mode === "pro" ||
-                  context.mode === "ultra"
-                    ? context.mode
-                    : "flash"
-                }
-              >
-                <PromptInputActionMenuTrigger
-                  className="max-w-28 gap-1! px-2! sm:max-w-none"
-                  disabled={composerLocked}
-                >
-                  <div>
-                    {context.mode === "flash" && <ZapIcon className="size-3" />}
-                    {context.mode === "thinking" && (
-                      <LightbulbIcon className="size-3" />
-                    )}
-                    {context.mode === "pro" && (
-                      <GraduationCapIcon className="size-3" />
-                    )}
-                    {context.mode === "ultra" && (
-                      <RocketIcon className="size-3 text-[#dabb5e]" />
-                    )}
-                  </div>
-                  <div
-                    className={cn(
-                      "truncate text-xs font-normal",
-                      context.mode === "ultra" ? "golden-text" : "",
-                    )}
-                  >
-                    {(context.mode === "flash" && t.inputBox.flashMode) ||
-                      (context.mode === "thinking" &&
-                        t.inputBox.reasoningMode) ||
-                      (context.mode === "pro" && t.inputBox.proMode) ||
-                      (context.mode === "ultra" && t.inputBox.ultraMode)}
-                  </div>
-                </PromptInputActionMenuTrigger>
-              </ModeHoverGuide>
-              <PromptInputActionMenuContent className="w-80">
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel className="text-muted-foreground text-xs">
-                    {t.inputBox.mode}
-                  </DropdownMenuLabel>
-                  <PromptInputActionMenu>
-                    {!thinkingRequired && (
-                      <PromptInputActionMenuItem
-                        className={cn(
-                          context.mode === "flash"
-                            ? "text-accent-foreground"
-                            : "text-muted-foreground/65",
-                        )}
-                        onSelect={() => handleModeSelect("flash")}
-                      >
-                        <div className="flex flex-col gap-2">
-                          <div className="flex items-center gap-1 font-bold">
-                            <ZapIcon
-                              className={cn(
-                                "mr-2 size-4",
-                                context.mode === "flash" &&
-                                  "text-accent-foreground",
-                              )}
-                            />
-                            {t.inputBox.flashMode}
-                          </div>
-                          <div className="pl-7 text-xs">
-                            {t.inputBox.flashModeDescription}
-                          </div>
-                        </div>
-                        {context.mode === "flash" ? (
-                          <CheckIcon className="ml-auto size-4" />
-                        ) : (
-                          <div className="ml-auto size-4" />
-                        )}
-                      </PromptInputActionMenuItem>
-                    )}
-                    {supportThinking && (
-                      <PromptInputActionMenuItem
-                        className={cn(
-                          context.mode === "thinking"
-                            ? "text-accent-foreground"
-                            : "text-muted-foreground/65",
-                        )}
-                        onSelect={() => handleModeSelect("thinking")}
-                      >
-                        <div className="flex flex-col gap-2">
-                          <div className="flex items-center gap-1 font-bold">
-                            <LightbulbIcon
-                              className={cn(
-                                "mr-2 size-4",
-                                context.mode === "thinking" &&
-                                  "text-accent-foreground",
-                              )}
-                            />
-                            {t.inputBox.reasoningMode}
-                          </div>
-                          <div className="pl-7 text-xs">
-                            {t.inputBox.reasoningModeDescription}
-                          </div>
-                        </div>
-                        {context.mode === "thinking" ? (
-                          <CheckIcon className="ml-auto size-4" />
-                        ) : (
-                          <div className="ml-auto size-4" />
-                        )}
-                      </PromptInputActionMenuItem>
-                    )}
-                    <PromptInputActionMenuItem
-                      className={cn(
-                        context.mode === "pro"
-                          ? "text-accent-foreground"
-                          : "text-muted-foreground/65",
-                      )}
-                      onSelect={() => handleModeSelect("pro")}
-                    >
-                      <div className="flex flex-col gap-2">
-                        <div className="flex items-center gap-1 font-bold">
-                          <GraduationCapIcon
-                            className={cn(
-                              "mr-2 size-4",
-                              context.mode === "pro" &&
-                                "text-accent-foreground",
-                            )}
-                          />
-                          {t.inputBox.proMode}
-                        </div>
-                        <div className="pl-7 text-xs">
-                          {t.inputBox.proModeDescription}
-                        </div>
-                      </div>
-                      {context.mode === "pro" ? (
-                        <CheckIcon className="ml-auto size-4" />
-                      ) : (
-                        <div className="ml-auto size-4" />
-                      )}
-                    </PromptInputActionMenuItem>
-                    <PromptInputActionMenuItem
-                      className={cn(
-                        context.mode === "ultra"
-                          ? "text-accent-foreground"
-                          : "text-muted-foreground/65",
-                      )}
-                      onSelect={() => handleModeSelect("ultra")}
-                    >
-                      <div className="flex flex-col gap-2">
-                        <div className="flex items-center gap-1 font-bold">
-                          <RocketIcon
-                            className={cn(
-                              "mr-2 size-4",
-                              context.mode === "ultra" && "text-[#dabb5e]",
-                            )}
-                          />
-                          <div
-                            className={cn(
-                              context.mode === "ultra" && "golden-text",
-                            )}
-                          >
-                            {t.inputBox.ultraMode}
-                          </div>
-                        </div>
-                        <div className="pl-7 text-xs">
-                          {t.inputBox.ultraModeDescription}
-                        </div>
-                      </div>
-                      {context.mode === "ultra" ? (
-                        <CheckIcon className="ml-auto size-4" />
-                      ) : (
-                        <div className="ml-auto size-4" />
-                      )}
-                    </PromptInputActionMenuItem>
-                  </PromptInputActionMenu>
-                </DropdownMenuGroup>
-              </PromptInputActionMenuContent>
-            </PromptInputActionMenu>
-            {knowledgeScopeControl}
-            {supportReasoningEffort && thinkingForRun && (
-              <PromptInputActionMenu>
-                <PromptInputActionMenuTrigger
-                  className="hidden gap-1! px-2! sm:inline-flex"
-                  disabled={composerLocked}
-                >
-                  <div className="text-xs font-normal">
-                    {t.inputBox.reasoningEffort}:{" "}
-                    {reasoningEffortLabel(effectiveReasoningEffort)}
-                  </div>
-                </PromptInputActionMenuTrigger>
-                <PromptInputActionMenuContent className="w-70">
-                  <DropdownMenuGroup>
-                    <DropdownMenuLabel className="text-muted-foreground text-xs">
-                      {t.inputBox.reasoningEffort}
-                    </DropdownMenuLabel>
-                    <PromptInputActionMenu>
-                      {reasoningEffortOptions.map((effort) => (
-                        <PromptInputActionMenuItem
-                          key={effort}
-                          className={cn(
-                            effectiveReasoningEffort === effort
-                              ? "text-accent-foreground"
-                              : "text-muted-foreground/65",
-                          )}
-                          onSelect={() => handleReasoningEffortSelect(effort)}
-                        >
-                          <div className="flex flex-col gap-2">
-                            <div className="flex items-center gap-1 font-bold">
-                              {reasoningEffortLabel(effort)}
-                            </div>
-                            {reasoningEffortDescription(effort) && (
-                              <div className="pl-2 text-xs">
-                                {reasoningEffortDescription(effort)}
-                              </div>
-                            )}
-                          </div>
-                          {effectiveReasoningEffort === effort ? (
-                            <CheckIcon className="ml-auto size-4" />
-                          ) : (
-                            <div className="ml-auto size-4" />
-                          )}
-                        </PromptInputActionMenuItem>
-                      ))}
-                    </PromptInputActionMenu>
-                  </DropdownMenuGroup>
-                </PromptInputActionMenuContent>
-              </PromptInputActionMenu>
-            )}
-          </PromptInputTools>
-          <PromptInputTools className="w-full min-w-0 justify-end sm:w-auto">
-            {goalObjectiveCounter && (
+        {homeLayout && draftArtifactReferences.length > 0 && (
+          <div className="cecemate-composer-starter-references">
+            <span className="cecemate-composer-reference-label">参考</span>
+            {draftArtifactReferences.map((reference) => (
               <span
-                aria-label={t.inputBox.goalLengthCounter
-                  .replace("{length}", () =>
-                    String(goalObjectiveCounter.length),
-                  )
-                  .replace("{max}", () => String(goalObjectiveCounter.max))}
-                className={cn(
-                  "shrink-0 text-xs tabular-nums",
-                  goalObjectiveCounter.overLimit
-                    ? "text-destructive font-medium"
-                    : "text-muted-foreground",
-                )}
-                data-testid="goal-length-counter"
+                className="cecemate-reference-chip inline-flex items-center"
+                data-removable="true"
+                key={reference.id}
               >
-                {goalObjectiveCounter.length}/{goalObjectiveCounter.max}
+                <ComposerAssetIcon
+                  className="cecemate-reference-chip-icon"
+                  name={composerFileIcon(reference.label)}
+                  size={16}
+                />
+                <button
+                  aria-label={`移除${reference.label}`}
+                  className="cecemate-reference-chip-remove"
+                  onClick={() =>
+                    setDraftArtifactReferences((previous) =>
+                      previous.filter((item) => item.id !== reference.id),
+                    )
+                  }
+                  type="button"
+                >
+                  <ComposerAssetIcon name="chip-remove.svg" size={12} />
+                </button>
+                <span className="cecemate-reference-chip-label">
+                  {reference.label}
+                </span>
               </span>
+            ))}
+          </div>
+        )}
+        <ComposerFooter className="cecemate-composer-footer mt-1 flex flex-col gap-1 border-t border-[#f0f3fa] px-0! pt-1.5 pb-0! sm:flex-row sm:flex-nowrap">
+          <PromptInputTools className="w-full min-w-0 flex-wrap gap-1.5 sm:w-auto sm:flex-1">
+            {homeLayout ? (
+              <>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <PromptInputButton
+                      aria-label="添加"
+                      className="cecemate-add-trigger"
+                      disabled={composerLocked}
+                    >
+                      <ComposerAssetIcon name="composer-add.svg" size={20} />
+                    </PromptInputButton>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="start"
+                    className="cecemate-add-menu w-[220px]"
+                    side={isWelcomeMode ? "bottom" : "top"}
+                    sideOffset={8}
+                  >
+                    <p className="cecemate-add-menu-title">添加</p>
+                    <DropdownMenuItem
+                      className="cecemate-add-menu-item"
+                      onSelect={openAttachmentDialog}
+                    >
+                      <ComposerAssetIcon name="composer-upload.svg" size={16} />
+                      上传文件或图片
+                    </DropdownMenuItem>
+                    <DropdownMenuSub>
+                      <DropdownMenuSubTrigger
+                        className="cecemate-add-menu-item"
+                        disabled={artifacts.length === 0}
+                        title={
+                          artifacts.length === 0
+                            ? "没有产物可以引用"
+                            : undefined
+                        }
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="cecemate-artifact-trigger-icon"
+                          style={{
+                            WebkitMaskImage: `url(${CECE_COMPOSER_ASSET_ROOT}/composer-artifact.svg)`,
+                            maskImage: `url(${CECE_COMPOSER_ASSET_ROOT}/composer-artifact.svg)`,
+                          }}
+                        />
+                        引用产物
+                      </DropdownMenuSubTrigger>
+                      <DropdownMenuSubContent className="cecemate-artifact-menu min-w-[292px]">
+                        <p className="cecemate-artifact-menu-title">
+                          当前任务的产物文件
+                        </p>
+                        {artifacts.map((artifact) => (
+                          <DropdownMenuItem
+                            className="cecemate-artifact-menu-item"
+                            key={artifact.handle}
+                            onSelect={() => insertArtifactReference(artifact)}
+                          >
+                            <ComposerAssetIcon
+                              name={composerFileIcon(artifact.display_name)}
+                              size={18}
+                            />
+                            <span className="min-w-0 flex-1 truncate">
+                              {artifact.display_name}
+                            </span>
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+                    <DropdownMenuItem
+                      className="cecemate-add-menu-item"
+                      onSelect={openMentions}
+                    >
+                      <ComposerAssetIcon name="composer-skill.svg" size={16} />
+                      技能
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </>
+            ) : (
+              <>
+                <AddAttachmentsButton
+                  className="h-7 rounded-lg border border-[#e7ebf3] bg-[#fafbfe] px-2.5! text-xs text-[#5a6478] shadow-none hover:border-[#4f8bff] hover:bg-[#f2f6ff] hover:text-[#2563eb]"
+                  disabled={composerLocked}
+                  uploadLimits={uploadLimits}
+                />
+                <PromptInputButton
+                  aria-label="技能"
+                  className="h-7 gap-1 rounded-lg border border-[#e7ebf3] bg-[#fafbfe] px-2.5 text-xs text-[#5a6478] shadow-none hover:border-[#4f8bff] hover:bg-[#f2f6ff] hover:text-[#2563eb]"
+                  data-cecemate-skill-button="true"
+                  data-testid="mention-button"
+                  disabled={composerLocked}
+                  onClick={openMentions}
+                  title={t.inputBox.mentionPicker}
+                >
+                  <SparklesIcon className="size-4" />
+                  <span className="text-xs">技能</span>
+                </PromptInputButton>
+                <PromptInputButton
+                  aria-label={
+                    inputPolishUndoAvailable
+                      ? t.inputBox.inputPolishUndo
+                      : t.inputBox.inputPolish
+                  }
+                  className="size-6 rounded-full border border-[#e7ebf3] bg-white p-0! text-[#5a6478] shadow-none hover:border-[#4f8bff] hover:bg-[#f2f6ff] hover:text-[#2563eb]"
+                  data-testid="polish-input-button"
+                  disabled={inputPolishDisabled}
+                  onClick={
+                    inputPolishUndoAvailable
+                      ? handleUndoInputPolish
+                      : handlePolishInput
+                  }
+                  title={
+                    polishingInput
+                      ? t.inputBox.inputPolishing
+                      : inputPolishUndoAvailable
+                        ? t.inputBox.inputPolishUndo
+                        : t.inputBox.inputPolish
+                  }
+                >
+                  {polishingInput ? (
+                    <Loader2Icon className="size-3 animate-spin" />
+                  ) : inputPolishUndoAvailable ? (
+                    <Undo2Icon className="size-3" />
+                  ) : (
+                    <SparklesIcon className="size-3" />
+                  )}
+                </PromptInputButton>
+              </>
             )}
+            {!homeLayout && modeMenu}
+            {knowledgeScopeControl}
+          </PromptInputTools>
+          <PromptInputTools className="w-full min-w-0 justify-end gap-1.5 sm:ml-auto sm:w-auto">
+            {contextUsageControl}
             <ModelPicker
               open={modelDialogOpen}
               onOpenChange={setModelDialogOpen}
@@ -3919,17 +4173,35 @@ export function InputBox({
               <ModelPickerTrigger asChild>
                 <PromptInputButton
                   className={cn(
-                    "max-w-40 min-w-0 sm:max-w-56",
+                    "h-7 max-w-40 min-w-0 rounded-lg border px-2.5 shadow-none sm:max-w-56",
+                    homeLayout
+                      ? "cecemate-model-trigger max-w-[220px] border-0 shadow-none"
+                      : "border-[#e7ebf3] !bg-[#fafbfe] text-[#5a6478] hover:border-[#4f8bff] hover:!bg-[#f2f6ff] hover:text-[#2563eb] data-[state=open]:!bg-[#f2f6ff]",
                     status === "streaming" &&
                       canSendBusyInput &&
                       "max-sm:max-w-28",
                   )}
                   disabled={composerLocked}
                 >
-                  <div className="flex min-w-0 flex-col text-left">
-                    <span className="flex-1 truncate text-left text-xs font-normal">
-                      {selectedModel?.display_name}
+                  <div className="flex min-w-0 items-center gap-1 text-left">
+                    {homeLayout ? (
+                      <ComposerAssetIcon
+                        name={composerModelIcon(selectedModel)}
+                        size={16}
+                      />
+                    ) : (
+                      <CpuIcon className="size-3.5 shrink-0" />
+                    )}
+                    <span className="cecemate-model-trigger-label flex-1 truncate text-left font-normal">
+                      {selectedModel?.display_name ?? "模型"}
                     </span>
+                    {homeLayout && (
+                      <ComposerAssetIcon
+                        className="cecemate-model-chevron"
+                        name="chevron-down.svg"
+                        size={12}
+                      />
+                    )}
                   </div>
                 </PromptInputButton>
               </ModelPickerTrigger>
@@ -3938,124 +4210,86 @@ export function InputBox({
                 models={models}
                 selectedModelName={selectedModel?.name}
                 onModelSelect={handleModelSelect}
+                side={isWelcomeMode ? "bottom" : "top"}
+                variant={homeLayout ? "cecemate" : "default"}
               />
             </ModelPicker>
-            {status === "streaming" && canSendBusyInput && (
-              <>
-                <PromptInputActionMenu>
-                  <PromptInputActionMenuTrigger
-                    aria-label={t.inputBox.runInputMode}
-                    disabled={composerLocked}
-                  >
-                    {runInputMode === "queue"
-                      ? t.inputBox.queueMode
-                      : t.inputBox.steerMode}
-                    <ChevronDownIcon className="ml-1 size-3" aria-hidden />
-                  </PromptInputActionMenuTrigger>
-                  <PromptInputActionMenuContent>
-                    <PromptInputActionMenuItem
-                      onSelect={() => setRunInputMode("queue")}
-                    >
-                      <div>
-                        <div>{t.inputBox.queueMode}</div>
-                        <div className="text-muted-foreground text-xs">
-                          {t.inputBox.queueModeHelp}
-                        </div>
-                      </div>
-                      {runInputMode === "queue" && (
-                        <CheckIcon className="ml-auto size-4" />
-                      )}
-                    </PromptInputActionMenuItem>
-                    <PromptInputActionMenuItem
-                      onSelect={() => setRunInputMode("steer")}
-                    >
-                      <div>
-                        <div>{t.inputBox.steerMode}</div>
-                        <div className="text-muted-foreground text-xs">
-                          {t.inputBox.steerModeHelp}
-                        </div>
-                      </div>
-                      {runInputMode === "steer" && (
-                        <CheckIcon className="ml-auto size-4" />
-                      )}
-                    </PromptInputActionMenuItem>
-                  </PromptInputActionMenuContent>
-                </PromptInputActionMenu>
+            {homeLayout && modeMenu}
+
+            {status === "streaming" &&
+              canSendBusyInput &&
+              Boolean(textInput.value.trim()) && (
                 <PromptInputSubmit
                   aria-label={t.inputBox.runInputSend}
-                  title={
-                    runInputMode === "queue"
-                      ? t.inputBox.queueModeHelp
-                      : t.inputBox.steerModeHelp
-                  }
-                  className="rounded-full"
-                  variant="outline"
+                  className={cn(
+                    "size-8 rounded-full border-0 bg-linear-to-br from-[#2563eb] to-[#7b5cff] text-white shadow-[0_3px_10px_rgb(57_110_255_/_0.38)] hover:from-[#1d4ed8] hover:to-[#6844ed]",
+                    homeLayout &&
+                      "cecemate-submit bg-transparent p-0 shadow-none hover:bg-transparent",
+                  )}
                   status={runInputSending ? "submitted" : "ready"}
-                  disabled={
-                    composerLocked ||
-                    voiceListening ||
-                    (!textInput.value.trim() &&
-                      (runInputMode !== "queue" || !attachmentParts.length))
-                  }
+                  variant="outline"
+                  disabled={composerLocked || !textInput.value.trim()}
                 />
-              </>
-            )}
-            {voiceCapability && (
-              <VoiceInputButton
-                disabled={composerLocked && !voiceListening}
-                phase={voicePhase}
-                supported={voiceInputSupported}
-                onToggle={toggleVoiceInput}
+              )}
+            {!(
+              status === "streaming" &&
+              canSendBusyInput &&
+              Boolean(textInput.value.trim())
+            ) && (
+              <PromptInputSubmit
+                className={cn(
+                  "size-8 rounded-full border-0 bg-linear-to-br from-[#2563eb] to-[#7b5cff] text-white shadow-[0_3px_10px_rgb(57_110_255_/_0.38)] hover:from-[#1d4ed8] hover:to-[#6844ed]",
+                  homeLayout &&
+                    "cecemate-submit bg-transparent p-0 shadow-none hover:bg-transparent",
+                )}
+                disabled={
+                  (status !== "streaming" && composerLocked) ||
+                  stopDenied ||
+                  sendDenied ||
+                  (status !== "streaming" &&
+                    !(textInput.value ?? "").trim() &&
+                    attachmentParts.length === 0 &&
+                    projectAttachments.length === 0 &&
+                    inlineRefs.length === 0) ||
+                  (status !== "streaming" && conversationReferencesUnavailable)
+                }
+                variant="outline"
+                status={status}
+                aria-label={submitTitle ?? t.inputBox.send}
+                title={submitTitle}
+                onClick={(e) => {
+                  if (status === "streaming") {
+                    e.preventDefault();
+                    handleStopStreaming();
+                  }
+                }}
               />
             )}
-            <PromptInputSubmit
-              className="rounded-full"
-              disabled={
-                (status === "streaming"
-                  ? isComposerDisabled ||
-                    polishingInput ||
-                    mentionBusy ||
-                    runInputSending
-                  : composerLocked || voiceListening) ||
-                stopDenied ||
-                sendDenied ||
-                (status !== "streaming" && conversationReferencesUnavailable)
-              }
-              variant="outline"
-              status={status}
-              aria-label={submitTitle ?? t.inputBox.send}
-              title={submitTitle}
-              onClick={(e) => {
-                if (status === "streaming") {
-                  e.preventDefault();
-                  handleStopStreaming();
-                }
-              }}
-            />
           </PromptInputTools>
-        </PromptInputFooter>
+        </ComposerFooter>
       </PromptInput>
+      {homeLayout && !isWelcomeMode && (
+        <p className="cecemate-chat-disclaimer">
+          内容由 AI 生成，请核实重要信息
+        </p>
+      )}
+      {homeLayout && isWelcomeMode && showMentions && (
+        <div className="cecemate-skill-picker-overlay">{mentionPicker}</div>
+      )}
       {!isWelcomeMode && (
-        <div className="bg-background absolute right-0 -bottom-[17px] left-0 z-0 h-4"></div>
+        <div className="absolute right-0 -bottom-[17px] left-0 z-0 h-4 bg-white"></div>
       )}
 
-      {isWelcomeMode &&
-        searchParams.get("mode") !== "skill" &&
-        !showCommandSuggestions &&
-        !showMentions && (
-          <div className="flex items-center justify-center pt-2">
-            <SuggestionList onSelectPlaceholder={onSelectPlaceholder} />
-          </div>
-        )}
-
-      <p
-        className={cn(
-          "text-muted-foreground/67 z-10 px-4 text-center text-xs leading-4",
-          !isWelcomeMode && "absolute top-full right-0 left-0",
-        )}
-      >
-        {t.inputBox.disclaimer}
-      </p>
+      {!homeLayout && (
+        <p
+          className={cn(
+            "text-muted-foreground/67 z-10 px-4 text-center text-[11px] leading-4",
+            !isWelcomeMode && "absolute top-full right-0 left-0",
+          )}
+        >
+          {t.inputBox.disclaimer}
+        </p>
+      )}
 
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <DialogContent>
@@ -4069,95 +4303,16 @@ export function InputBox({
             <Button variant="outline" onClick={() => setConfirmOpen(false)}>
               {t.common.cancel}
             </Button>
-            <Button
-              variant="secondary"
-              onClick={() => confirmFollowupSend("append")}
-            >
+            <Button variant="secondary" onClick={confirmAppendAndSend}>
               {t.inputBox.followupConfirmAppend}
             </Button>
-            <Button onClick={() => confirmFollowupSend("replace")}>
+            <Button onClick={confirmReplaceAndSend}>
               {t.inputBox.followupConfirmReplace}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>
-  );
-}
-
-function SuggestionList({
-  onSelectPlaceholder,
-}: {
-  onSelectPlaceholder: (newText: string) => void;
-}) {
-  const { t } = useI18n();
-  const menuPromptRef = useRef<string | undefined>(undefined);
-  const handleSuggestionClick = useCallback(
-    (prompt: string | undefined) => {
-      if (prompt) onSelectPlaceholder(prompt);
-    },
-    [onSelectPlaceholder],
-  );
-  return (
-    <Suggestions className="min-h-16 w-full max-w-full justify-center px-4 sm:w-fit sm:px-0">
-      <ConfettiButton
-        className="text-muted-foreground cursor-pointer rounded-full px-4 text-xs font-normal"
-        variant="outline"
-        size="sm"
-        onClick={() => handleSuggestionClick(t.inputBox.surpriseMePrompt)}
-      >
-        <SparklesIcon className="size-4" /> {t.inputBox.surpriseMe}
-      </ConfettiButton>
-      {t.inputBox.suggestions.map((suggestion) => (
-        <Suggestion
-          key={suggestion.suggestion}
-          icon={suggestion.icon}
-          suggestion={suggestion.suggestion}
-          onClick={() => handleSuggestionClick(suggestion.prompt)}
-        />
-      ))}
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Suggestion icon={PlusIcon} suggestion={t.common.create} />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="start"
-          onCloseAutoFocus={(event) => {
-            const prompt = menuPromptRef.current;
-            menuPromptRef.current = undefined;
-            if (!prompt) return;
-            event.preventDefault();
-            handleSuggestionClick(prompt);
-          }}
-        >
-          <DropdownMenuGroup>
-            {t.inputBox.suggestionsCreate.map((suggestion, index) =>
-              "type" in suggestion && suggestion.type === "separator" ? (
-                <DropdownMenuSeparator key={index} />
-              ) : (
-                !("type" in suggestion) && (
-                  <DropdownMenuItem
-                    key={suggestion.suggestion}
-                    onSelect={() => {
-                      if (
-                        findSuggestionTemplatePlaceholder(suggestion.prompt)
-                      ) {
-                        menuPromptRef.current = suggestion.prompt;
-                      } else {
-                        handleSuggestionClick(suggestion.prompt);
-                      }
-                    }}
-                  >
-                    {suggestion.icon && <suggestion.icon className="size-4" />}
-                    {suggestion.suggestion}
-                  </DropdownMenuItem>
-                )
-              ),
-            )}
-          </DropdownMenuGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </Suggestions>
   );
 }
 
@@ -4180,16 +4335,16 @@ function AddAttachmentsButton({
       )
     : t.inputBox.addAttachments;
   return (
-    <Tooltip content={<span className="block max-w-80">{tooltipContent}</span>}>
-      <PromptInputButton
-        aria-label={t.inputBox.addAttachments}
-        className={cn("px-2!", className)}
-        data-testid="add-attachments-button"
-        disabled={disabled}
-        onClick={() => attachments.openFileDialog()}
-      >
-        <PaperclipIcon className="size-3" />
-      </PromptInputButton>
-    </Tooltip>
+    <PromptInputButton
+      aria-label={t.inputBox.addAttachments}
+      className={cn("px-2!", className)}
+      data-testid="add-attachments-button"
+      disabled={disabled}
+      onClick={() => attachments.openFileDialog()}
+      title={tooltipContent}
+    >
+      <PaperclipIcon className="size-3" />
+      <span className="text-xs">附件</span>
+    </PromptInputButton>
   );
 }

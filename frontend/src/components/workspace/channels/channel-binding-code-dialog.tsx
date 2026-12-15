@@ -38,12 +38,10 @@ export function ChannelBindingCodeDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[440px]">
-        {open && (
-          <ChannelBindingCode
-            provider={provider}
-            onDone={() => onOpenChange(false)}
-          />
-        )}
+        <ChannelBindingCode
+          provider={provider}
+          onDone={() => onOpenChange(false)}
+        />
       </DialogContent>
     </Dialog>
   );
@@ -68,7 +66,10 @@ function ChannelBindingCode({
     copyFailed,
     reportCopy,
     retry,
-  } = useBindingCode({ provider: provider.provider });
+  } = useBindingCode({
+    provider: provider.provider,
+    alreadyConnected: provider.connection_status === "connected",
+  });
   // The server caps unused codes per app; its English detail is not shown.
   const tooManyCodes = error instanceof GatewayApiError && error.status === 429;
   const errorDetail =
@@ -126,14 +127,8 @@ function ChannelBindingCode({
               {text.expiresAt(expiresAt)}
             </p>
             <p className="text-muted-foreground flex items-center justify-center gap-2 text-sm">
-              {binding?.attemptId ? (
-                <>
-                  <LoaderCircleIcon className="size-3.5 animate-spin" />
-                  {text.waiting(name)}
-                </>
-              ) : (
-                text.checkConnections
-              )}
+              <LoaderCircleIcon className="size-3.5 animate-spin" />
+              {text.waiting(name)}
             </p>
           </>
         ) : stage === "loading" ? (

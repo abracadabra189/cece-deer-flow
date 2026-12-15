@@ -192,10 +192,12 @@ function extractSharedArtifactPaths(
 }
 
 /**
- * Recovers artifact paths from history when the Gateway omits `artifacts`.
- * `present_files` contributes the paths of each call the backend did not
- * reject. A shared artifact also needs a confirmed handoff receipt. Returns
- * `stateArtifacts` itself if neither tool contributes paths.
+ * Adds the `/mnt/` paths passed to `present_files` in `messages` to the
+ * thread's artifact list. A reopened thread rebuilds its values from the
+ * Gateway's POST /history head, which carries messages but not `artifacts`;
+ * the backend fills `artifacts` from those same `present_files` calls, so the
+ * messages are enough to recover the list. Returns `stateArtifacts` itself
+ * when no message presents files.
  */
 export function collectThreadArtifactPaths(
   stateArtifacts: readonly string[],

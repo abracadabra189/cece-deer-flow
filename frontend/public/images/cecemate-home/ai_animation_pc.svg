@@ -1,0 +1,207 @@
+<svg width="780" height="285" viewBox="0 0 780 285" fill="none"
+  xmlns="http://www.w3.org/2000/svg"
+  xmlns:xlink="http://www.w3.org/1999/xlink">
+
+  <!--
+    Single-SVG smooth property animation.
+    Timing (total 1829 ms, all linear):
+      F1→F2  450 ms   keyTime 0.2466
+      F2→F3  475 ms   keyTime 0.5068
+      F3→F4  450 ms   keyTime 0.7534
+      F4→F1  450 ms   keyTime 1.0000
+
+    What changes per frame (from Figma exports):
+      • glow-grad  — 3 stop colours + offsets rotate
+      • dot-rg     — gradientTransform scale + stop offsets/opacities shift
+  -->
+
+  <defs>
+
+    <!-- ── Shared blur filter ── -->
+    <filter id="blur"
+      x="-10.3067" y="-26.4702" width="804.969" height="475.286"
+      filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feFlood flood-opacity="0" result="BackgroundImageFix"/>
+      <feBlend mode="normal" in="SourceGraphic" in2="BackgroundImageFix" result="shape"/>
+      <feGaussianBlur stdDeviation="60"/>
+    </filter>
+
+    <!-- ── Dot texture ── -->
+    <image id="dot-img" width="26" height="26" preserveAspectRatio="none"
+      xlink:href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABoAAAAaCAYAAACpSkzOAAAA/0lEQVR4AeyR0RGCMBBEDRVYgnagHWglagWWIHagHWAl2AF2ICXYAb5lYAYmGJLgJ86tgbu9Xe6SLJpfVVVLkIIctFHwcGgok47aCLEVKgW4gB1oY8NDRv0NxOE1LmojWnPgElJNky7hRUXClx7plBCHM8Q5OxmOoiYKae6u1SFrl2Ske7Arw5lJRsOSf85qomeA5iuA26OGGt163QEvMrrDL8FYlMaYxxjpVz0xxnwo7oHLTDVxoMWFJlpgpq9dI3EC3XvQ/aXktuJwRkdt1HYjlgGJctSx5/8KNHVLizp7RlEKnk2zkeeibNq8Onsnnpl5dZ6Lsmnz6uydeGa+AAAA//9/Nuh0AAAABklEQVQDAGV4QDVGst6RAAAAAElFTkSuQmCC"/>
+    <pattern id="dots" patternContentUnits="objectBoundingBox"
+      width="0.00818382" height="0.0046034">
+      <use xlink:href="#dot-img" transform="scale(0.000314762 0.000177054)"/>
+    </pattern>
+
+    <!-- ── Outer clip (static) ── -->
+    <mask id="outer-clip" style="mask-type:alpha"
+      maskUnits="userSpaceOnUse" x="0" y="0" width="780" height="285">
+      <rect width="780" height="285" fill="#3062F6"/>
+    </mask>
+
+    <!-- ── Bottom white fade (static) ── -->
+    <linearGradient id="bot-grad"
+      x1="1170" y1="141.345" x2="1170" y2="242" gradientUnits="userSpaceOnUse">
+      <stop stop-color="white" stop-opacity="0"/>
+      <stop offset="1" stop-color="white"/>
+    </linearGradient>
+
+    <!--
+      ── Glow ellipse gradient ──
+      3 stops, colours and offsets animate between the 4 Figma frames.
+
+      Stop 0 colours : F1=#D6B8FF  F2=#B2E9FF  F3=#B2E9FF  F4=#89BCFF
+      Stop 0 offsets : F1=0        F2=0        F3=0.1394   F4=0
+
+      Stop 1 colours : F1=#89BCFF  F2=#D6B8FF  F3=#D6B8FF  F4=#B2E9FF
+      Stop 1 offsets : F1=0.5857   F2=0.3029   F3=0.5529   F4=0.5048
+
+      Stop 2 colours : F1=#B2E9FF  F2=#B2E9FF  F3=#89BCFF  F4=#D6B8FF
+      Stop 2 offsets : F1=1        F2=0.9856   F3=1        F4=0.9663
+    -->
+    <linearGradient id="glow-grad"
+      x1="45.9713" y1="95.336" x2="222.645" y2="341.397"
+      gradientUnits="userSpaceOnUse">
+
+      <stop stop-color="#D6B8FF" offset="0">
+        <animate attributeName="stop-color"
+          values="#D6B8FF; #B2E9FF; #B2E9FF; #89BCFF; #D6B8FF"
+          keyTimes="0; 0.2466; 0.5068; 0.7534; 1"
+          dur="1829ms" calcMode="linear" repeatCount="indefinite"/>
+        <animate attributeName="offset"
+          values="0; 0; 0.139423; 0; 0"
+          keyTimes="0; 0.2466; 0.5068; 0.7534; 1"
+          dur="1829ms" calcMode="linear" repeatCount="indefinite"/>
+      </stop>
+
+      <stop stop-color="#89BCFF" offset="0.585657">
+        <animate attributeName="stop-color"
+          values="#89BCFF; #D6B8FF; #D6B8FF; #B2E9FF; #89BCFF"
+          keyTimes="0; 0.2466; 0.5068; 0.7534; 1"
+          dur="1829ms" calcMode="linear" repeatCount="indefinite"/>
+        <animate attributeName="offset"
+          values="0.585657; 0.302885; 0.552885; 0.504808; 0.585657"
+          keyTimes="0; 0.2466; 0.5068; 0.7534; 1"
+          dur="1829ms" calcMode="linear" repeatCount="indefinite"/>
+      </stop>
+
+      <stop stop-color="#B2E9FF" offset="1">
+        <animate attributeName="stop-color"
+          values="#B2E9FF; #B2E9FF; #89BCFF; #D6B8FF; #B2E9FF"
+          keyTimes="0; 0.2466; 0.5068; 0.7534; 1"
+          dur="1829ms" calcMode="linear" repeatCount="indefinite"/>
+        <animate attributeName="offset"
+          values="1; 0.985577; 1; 0.966346; 1"
+          keyTimes="0; 0.2466; 0.5068; 0.7534; 1"
+          dur="1829ms" calcMode="linear" repeatCount="indefinite"/>
+      </stop>
+
+    </linearGradient>
+
+    <!--
+      ── Dot mask radial gradient ──
+      gradientTransform expressed as matrix() for reliable SMIL interpolation.
+      Original: translate(384 125.367) rotate(±180) scale(sx sy)
+      Simplified matrix: matrix(-sx 0 0 -sy 384 125.367)
+
+        F1: scale(293,   184.509) → matrix(-293      0  0  -184.509  384 125.367)
+        F2: scale(284,   195.292) → matrix(-284      0  0  -195.292  384 125.367)
+        F3: scale(246.508,149.523)→ matrix(-246.508  0  0  -149.523  384 125.367)
+        F4: scale(246.508,140.528)→ matrix(-246.508  0  0  -140.528  384 125.367)
+
+      Stop offsets and opacities (only alpha matters for mask-type:alpha):
+
+        Stop 0 — inner boundary
+          offsets  : F1=0        F2=0.105769  F3=0.274038  F4=0.533654
+          opacities: F1=0.75     F2=0         F3=0         F4=0
+
+        Stop 1 — brightness peak
+          offsets  : F1=0.25     F2=0.293269  F3=0.485577  F4=0.692308
+          opacities: F1=0        F2=0.75      F3=0.75      F4=0.75
+
+        Stop 2 — outer fade-out
+          offsets  : F1=0.384615 F2=0.461538  F3=0.721154  F4=1
+          opacities: always 0 (no animation needed)
+    -->
+    <radialGradient id="dot-rg" cx="0" cy="0" r="1"
+      gradientUnits="userSpaceOnUse"
+      gradientTransform="matrix(-293 0 0 -184.509 384 125.367)">
+
+      <animate attributeName="gradientTransform"
+        values="matrix(-293      0  0  -184.509  384  125.367);
+                matrix(-284      0  0  -195.292  384  125.367);
+                matrix(-246.508  0  0  -149.523  384  125.367);
+                matrix(-246.508  0  0  -140.528  384  125.367);
+                matrix(-293      0  0  -184.509  384  125.367)"
+        keyTimes="0; 0.2466; 0.5068; 0.7534; 1"
+        dur="1829ms" calcMode="linear" repeatCount="indefinite"/>
+
+      <!-- Stop 0: inner boundary, bright at centre in F1, transparent elsewhere -->
+      <stop offset="0" stop-color="white" stop-opacity="0.75">
+        <animate attributeName="offset"
+          values="0; 0.105769; 0.274038; 0.533654; 0"
+          keyTimes="0; 0.2466; 0.5068; 0.7534; 1"
+          dur="1829ms" calcMode="linear" repeatCount="indefinite"/>
+        <animate attributeName="stop-opacity"
+          values="0.75; 0; 0; 0; 0.75"
+          keyTimes="0; 0.2466; 0.5068; 0.7534; 1"
+          dur="1829ms" calcMode="linear" repeatCount="indefinite"/>
+      </stop>
+
+      <!-- Stop 1: brightness peak, moves outward F2→F3→F4 -->
+      <stop offset="0.25" stop-color="white" stop-opacity="0">
+        <animate attributeName="offset"
+          values="0.25; 0.293269; 0.485577; 0.692308; 0.25"
+          keyTimes="0; 0.2466; 0.5068; 0.7534; 1"
+          dur="1829ms" calcMode="linear" repeatCount="indefinite"/>
+        <animate attributeName="stop-opacity"
+          values="0; 0.75; 0.75; 0.75; 0"
+          keyTimes="0; 0.2466; 0.5068; 0.7534; 1"
+          dur="1829ms" calcMode="linear" repeatCount="indefinite"/>
+      </stop>
+
+      <!-- Stop 2: outer fade-out, always transparent, offset expands outward -->
+      <stop offset="0.384615" stop-color="#6A6A6A" stop-opacity="0">
+        <animate attributeName="offset"
+          values="0.384615; 0.461538; 0.721154; 1; 0.384615"
+          keyTimes="0; 0.2466; 0.5068; 0.7534; 1"
+          dur="1829ms" calcMode="linear" repeatCount="indefinite"/>
+      </stop>
+
+    </radialGradient>
+
+    <!-- ── Dot mask references dot-rg ── -->
+    <mask id="dot-mask" style="mask-type:alpha"
+      maskUnits="userSpaceOnUse" x="-8" y="-78" width="794" height="469">
+      <ellipse cx="389" cy="156.433" rx="396.192" ry="233.834"
+        transform="rotate(-180 389 156.433)"
+        fill="url(#dot-rg)"/>
+    </mask>
+
+  </defs>
+
+  <g mask="url(#outer-clip)">
+    <rect width="780" height="285" fill="white"/>
+
+    <!-- Glow ellipse — gradient colour cycles smoothly -->
+    <g opacity="0.6" filter="url(#blur)">
+      <ellipse cx="285.05" cy="111.221" rx="285.05" ry="111.221"
+        transform="matrix(-0.988756 0.149537 -0.169332 -0.985559 692.857 278.162)"
+        fill="url(#glow-grad)"/>
+    </g>
+
+    <!-- Dot texture — reveal window shifts via animated mask gradient -->
+    <g mask="url(#dot-mask)">
+      <rect x="-238" y="602.25" width="794.25" height="1412"
+        transform="rotate(-90 -238 602.25)"
+        fill="url(#dots)"/>
+    </g>
+
+    <!-- Bottom white fade -->
+    <rect x="780" y="121" width="780" height="121"
+      transform="rotate(-180 780 121)"
+      fill="url(#bot-grad)"/>
+  </g>
+
+</svg>

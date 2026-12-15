@@ -73,6 +73,9 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     done; \
     UV_INDEX_URL=${UV_INDEX_URL:-https://pypi.org/simple} uv sync --locked --extra redis $extras_flags'
 
+# Refuse to build an image whose migration graph would stop Gateway at startup.
+RUN cd backend && PYTHONPATH=. uv run --no-sync python -m deerflow.persistence.migrations.check_heads
+
 # UTF-8 locale prevents UnicodeEncodeError on Chinese/emoji content in minimal
 # containers where locale configuration may be missing and the default encoding is not UTF-8.
 ENV LANG=C.UTF-8
@@ -99,6 +102,21 @@ FROM python:3.12-slim-bookworm
 ENV LANG=C.UTF-8
 ENV LC_ALL=C.UTF-8
 ENV PYTHONIOENCODING=utf-8
+
+# WeasyPrint needs Pango/HarfBuzz and a CJK font set at runtime. The public
+# CeCeMate artifact skills use it to turn the deterministic print HTML into PDF.
+# LibreOffice Writer + UNO update real page numbers in generated DOCX TOCs.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libpango-1.0-0 \
+    libpangoft2-1.0-0 \
+    libpangocairo-1.0-0 \
+    libharfbuzz0b \
+    libffi8 \
+    shared-mime-info \
+    fonts-noto-cjk \
+    libreoffice-writer \
+    python3-uno \
+    && rm -rf /var/lib/apt/lists/*
 
 # Copy Node.js runtime from builder (provides npx for MCP servers)
 COPY --from=builder /usr/bin/node /usr/bin/node

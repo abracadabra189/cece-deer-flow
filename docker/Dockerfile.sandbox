@@ -2,7 +2,7 @@
 #
 # Build with the docker/ directory as context so the repository-level
 # .dockerignore cannot exclude this Dockerfile or requirements file:
-#   docker build -t cece-aio-sandbox:base-v1 -f docker/Dockerfile.sandbox docker
+#   docker build -t cece-harness-sandbox:base-v1 -f docker/Dockerfile.sandbox docker
 #
 # Do not replace ENTRYPOINT or CMD.  The upstream image starts the HTTP API
 # consumed by DeerFlow's AioSandboxProvider.
@@ -19,6 +19,8 @@ RUN apt-get update \
         git \
         graphviz \
         jq \
+        libreoffice-writer \
+        python3-uno \
         unzip \
         zip \
     && rm -rf /var/lib/apt/lists/*

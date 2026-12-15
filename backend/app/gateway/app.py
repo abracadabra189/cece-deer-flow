@@ -34,6 +34,7 @@ from app.gateway.routers import (
     computer,
     console,
     coordination,
+    external_users,
     features,
     feedback,
     github_webhooks,
@@ -43,6 +44,7 @@ from app.gateway.routers import (
     knowledge,
     mcp,
     mcp_agent_auth,
+    mcp_platform_login,
     mcp_tasks,
     mcp_user_oauth,
     memory,
@@ -329,6 +331,36 @@ async def _shutdown_memory_backend(*, retrieval_warm_finished: bool) -> None:
                 await asyncio.to_thread(close)
             except Exception:
                 logger.exception("Failed to close memory backend on shutdown")
+
+
+async def _flush_auto_skill_queue() -> None:
+    """Drain queued auto-skill syntheses before the worker exits.
+
+    Best effort and bounded by ``auto_skill.shutdown_flush_timeout_seconds``:
+    a pending trajectory is a learning optimization, never a correctness
+    requirement, so a timeout or failure logs and lets teardown continue. Runs
+    are already drained by ``langgraph_runtime``'s exit, so no new trajectories
+    arrive during the flush.
+    """
+    try:
+        app_cfg: AppConfig = await asyncio.to_thread(get_app_config)
+        config = app_cfg.auto_skill
+        if not config.enabled:
+            return
+
+        from deerflow.skills.auto.queue import get_auto_skill_queue
+
+        queue = get_auto_skill_queue()
+        if queue.pending_count == 0:
+            return
+        timeout = config.shutdown_flush_timeout_seconds
+        drained = await await_drained(asyncio.to_thread(queue.flush, timeout=timeout))
+        if drained:
+            logger.info("Auto-skill shutdown flush synthesized %d trajectory(ies)", drained)
+        else:
+            logger.warning("Auto-skill shutdown flush did not finish within %.1fs; queued trajectories may be lost", timeout)
+    except Exception:
+        logger.warning("Failed to flush the auto-skill queue on shutdown (non-fatal)", exc_info=True)
 
 
 async def _run_startup_trash_sweep(app: FastAPI, startup_config) -> None:
@@ -1102,6 +1134,11 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         except Exception:
             logger.exception("Failed to close browser sessions")
 
+        # Drain pending auto-skill syntheses before the memory backend closes:
+        # synthesis reads config and writes skills, so it must finish while both
+        # are still live. Bounded and best effort.
+        await _flush_auto_skill_queue()
+
         # Drain the memory backend's pending-update buffer before the worker
         # exits (best-effort, bounded). IM channels and the scheduler are
         # already stopped above, so no new IM/scheduler updates arrive during
@@ -1424,6 +1461,7 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     # Runtime MCP agent credential grants (admin) at /api/mcp/agent-auth
     app.include_router(mcp_agent_auth.router)
     app.include_router(mcp.router)
+    app.include_router(mcp_platform_login.router)
     app.include_router(personal_mcp.router)
     app.include_router(mcp_user_oauth.router)
 
@@ -1502,6 +1540,10 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
 
     # Auth API is mounted at /api/v1/auth
     app.include_router(auth.router)
+    # External-user provisioning authenticates its own server-to-server
+    # request or one-time login ticket; auth middleware permits only this
+    # narrowly scoped prefix.
+    app.include_router(external_users.router)
     app.include_router(user_preferences.router)
     app.include_router(im_notification_preferences.router)
 

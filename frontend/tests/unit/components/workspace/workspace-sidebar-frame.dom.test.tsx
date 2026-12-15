@@ -80,12 +80,35 @@ function Harness({
 
 afterEach(() => {
   cleanup();
+  window.localStorage.removeItem("cecemate_sidebar_width");
   mobile.value = true;
   navigation.pathname = "/workspace/chats/new";
   document.cookie = "sidebar_state=; path=/; max-age=0";
 });
 
 describe("workspace mobile sidebar", () => {
+  it("resizes the expanded desktop sidebar within its width limits", () => {
+    mobile.value = false;
+    render(<Harness defaultOpen />);
+
+    const handle = screen.getByRole("separator", {
+      name: "调整侧边栏宽度",
+    });
+    const wrapper = handle.closest('[data-slot="sidebar-wrapper"]');
+    expect(handle.getAttribute("aria-valuenow")).toBe("230");
+
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    expect(handle.getAttribute("aria-valuenow")).toBe("240");
+    expect(
+      (wrapper as HTMLElement).style.getPropertyValue("--sidebar-width"),
+    ).toBe("240px");
+
+    fireEvent.keyDown(handle, { key: "End" });
+    expect(handle.getAttribute("aria-valuenow")).toBe("480");
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    expect(handle.getAttribute("aria-valuenow")).toBe("480");
+  });
+
   it("shows the drawer state in the sidebar header icon", async () => {
     render(
       <SidebarProvider defaultOpen={false}>
@@ -118,7 +141,7 @@ describe("workspace mobile sidebar", () => {
     await waitFor(() => expect(document.activeElement).toBe(pageTrigger));
   });
 
-  it("preserves destination focus when navigation closes the drawer", async () => {
+  it("keeps the drawer open when navigation changes", async () => {
     const view = render(<Harness />);
     fireEvent.click(screen.getByRole("button", { name: "Toggle navigation" }));
     await screen.findByRole("dialog");
@@ -127,12 +150,7 @@ describe("workspace mobile sidebar", () => {
     navigation.pathname = "/workspace/chats";
     view.rerender(<Harness />);
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await waitFor(() =>
-      expect(document.activeElement).toBe(
-        screen.getByRole("textbox", { name: "Search chats" }),
-      ),
-    );
+    expect(screen.getByRole("dialog")).toBeDefined();
   });
 
   it("uses the standard mobile drawer width with a collapsed desktop preference", async () => {
@@ -153,7 +171,7 @@ describe("workspace mobile sidebar", () => {
   });
 
   for (const defaultOpen of [false, true]) {
-    it(`closes the mobile drawer on navigation with desktop open=${defaultOpen}`, async () => {
+    it(`keeps the mobile drawer open on navigation with desktop open=${defaultOpen}`, async () => {
       const view = render(<Harness defaultOpen={defaultOpen} />);
       fireEvent.click(
         screen.getByRole("button", {
@@ -165,7 +183,7 @@ describe("workspace mobile sidebar", () => {
       navigation.pathname = "/workspace/agents";
       view.rerender(<Harness defaultOpen={defaultOpen} />);
 
-      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(screen.getByRole("dialog")).toBeDefined();
       expect(screen.getByTestId("desktop-state").textContent).toBe(
         String(defaultOpen),
       );

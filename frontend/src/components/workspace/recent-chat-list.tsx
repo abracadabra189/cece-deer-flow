@@ -1,12 +1,10 @@
 "use client";
 
 import {
-  Archive,
-  Clock3,
   Download,
   FileJson,
   FileText,
-  MessageCircleQuestionMark,
+  ListTodo,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -14,8 +12,9 @@ import {
   Share2,
   Trash2,
 } from "lucide-react";
+import Image from "next/image";
 import Link from "next/link";
-import { useParams, usePathname } from "next/navigation";
+import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -51,14 +50,8 @@ import { ConversationExtensionActions } from "@/components/workspace/conversatio
 import { getAPIClient } from "@/core/api";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { hasPermission, PERMISSIONS } from "@/core/auth/permissions";
+import { writeTextToClipboard } from "@/core/clipboard";
 import { useI18n } from "@/core/i18n/hooks";
-import type { Translations } from "@/core/i18n/locales/types";
-import { useProjects } from "@/core/projects";
-import {
-  isSidebarResult,
-  type SidebarStatus,
-} from "@/core/scheduled-tasks/sidebar-status";
-import { useLocalSettings } from "@/core/settings";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
 import { exportThread, type ThreadExportFormat } from "@/core/threads/export";
 import {
@@ -79,7 +72,6 @@ import {
   channelSourceOfThread,
   isThreadPinned,
   pathOfThread,
-  projectIdOfThread,
   titleOfThread,
 } from "@/core/threads/utils";
 import { env } from "@/env";
@@ -88,18 +80,12 @@ import { cn } from "@/lib/utils";
 
 import { MoveToProjectMenu, NewProjectDialog } from "./move-to-project-menu";
 import {
-  useSidebarSchedules,
-  useSidebarThreadStatus,
-} from "./sidebar-schedule-status";
-import {
   ThreadOriginIcon,
   ThreadUnreadDot,
   unreadLabelOfThread,
 } from "./thread-channel-source";
 import { useThreadDeleteDialog } from "./thread-delete-dialog";
 import { VirtualThreadList } from "./thread-list-virtualizer";
-import { ThreadShareDialog } from "./thread-share-dialog";
-import { useThreadArchiveAction } from "./use-thread-archive-action";
 
 /**
  * A single thread row in the sidebar: link + hover action menu (pin, rename,
@@ -111,7 +97,9 @@ export function ThreadSidebarItem({
   isActive,
   branchEntry,
   recentThreadId,
+  home = false,
 }: {
+  home?: boolean;
   thread: AgentThread;
   isActive: boolean;
   branchEntry?: ThreadBranchEntry | undefined;
@@ -123,35 +111,18 @@ export function ThreadSidebarItem({
   const requestDelete = useThreadDeleteDialog();
   const { mutate: renameThread } = useRenameThread();
   const { mutate: updatePinnedThread } = usePinThread();
+  const { mutate: moveThreadToProject } = useMoveThreadToProject();
   // The move mutation is owned here (not inside `MoveToProjectMenu`) because
   // selecting a project closes the dropdown and unmounts the menu — a
   // per-mutate `onError` registered there would be dropped before a failed
   // request settles, failing silently. This row persists, so a hook-level
   // `onError` always fires. Same ownership-hoisting precedent as the
   // `NewProjectDialog` below.
-  const { mutate: moveThreadToProject } = useMoveThreadToProject({
-    onError: (error) => {
-      toast.error(
-        error instanceof Error && error.message
-          ? error.message
-          : t.projects.moveFailed,
-      );
-    },
-  });
-
-  const handleMoveProject = useCallback(
-    (projectId: string | null) => {
-      moveThreadToProject({ threadId: thread.thread_id, projectId });
-    },
-    [moveThreadToProject, thread.thread_id],
-  );
-  const archiveAction = useThreadArchiveAction();
 
   const [renameDialogOpen, setRenameDialogOpen] = useState(false);
+  const [newTaskGroupDialogOpen, setNewTaskGroupDialogOpen] = useState(false);
   const [renameValue, setRenameValue] = useState("");
-  const [newProjectDialogOpen, setNewProjectDialogOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [shareOpen, setShareOpen] = useState(false);
 
   const handleRenameSubmit = useCallback(() => {
     if (renameValue.trim()) {
@@ -190,6 +161,46 @@ export function ThreadSidebarItem({
     );
   }, [t.chats.pinChatFailed, thread, updatePinnedThread]);
 
+  const handleMoveToTaskGroup = useCallback(
+    (projectId: string | null) => {
+      moveThreadToProject(
+        { threadId: thread.thread_id, projectId },
+        {
+          onError: (error) => {
+            toast.error(
+              error instanceof Error && error.message
+                ? error.message
+                : t.taskGroups.moveFailed,
+            );
+          },
+        },
+      );
+    },
+    [moveThreadToProject, t.taskGroups.moveFailed, thread.thread_id],
+  );
+
+  const handleShare = useCallback(async () => {
+    // Always use Vercel URL for sharing so others can access
+    const VERCEL_URL = "https://deer-flow-v2.vercel.app";
+    const isLocalhost =
+      window.location.hostname === "localhost" ||
+      window.location.hostname === "127.0.0.1";
+    // On localhost: use Vercel URL; On production: use current origin
+    const baseUrl = isLocalhost ? VERCEL_URL : window.location.origin;
+    const shareUrl = `${baseUrl}${pathOfThread(thread)}`;
+    try {
+      const didCopy = await writeTextToClipboard(shareUrl);
+      if (!didCopy) {
+        toast.error(t.clipboard.failedToCopyToClipboard);
+        return;
+      }
+
+      toast.success(t.clipboard.linkCopied);
+    } catch {
+      toast.error(t.clipboard.failedToCopyToClipboard);
+    }
+  }, [t, thread]);
+
   const handleExport = useCallback(
     async (format: ThreadExportFormat) => {
       setExporting(true);
@@ -227,44 +238,26 @@ export function ThreadSidebarItem({
   const branchLabel = parentTitle
     ? t.chats.branchLabel(title, parentTitle)
     : undefined;
-  const {
-    state: current,
-    viewed,
-    hasNextRunHere,
-  } = useSidebarThreadStatus(thread, user?.id);
+  // The open thread is being read, so it never shows the dot (the chat page
+  // clears its server-side unread state).
   const unread = thread.unread === true && !isActive;
-  const restoreClock = viewed && hasNextRunHere && !unread;
-  const status = restoreClock
-    ? "scheduled"
-    : current === "stopped" || current === "paused" || viewed
-      ? null
-      : current;
-  const statusLabel = sidebarStatusLabel(status, t);
-  const baseLabel = unread
+  const showFailureIcon = home && thread.status === "error";
+  const rowLabel = unread
     ? unreadLabelOfThread(branchLabel ?? title, t, origin)
     : branchLabel;
-  const rowLabel =
-    baseLabel && statusLabel ? `${baseLabel} · ${statusLabel}` : baseLabel;
-  const indicator =
-    status &&
-    statusLabel &&
-    (restoreClock || status !== "scheduled" || origin?.kind !== "schedule") ? (
-      <ThreadRunStatusIndicator status={status} label={statusLabel} />
-    ) : unread ? (
-      <ThreadUnreadDot />
-    ) : null;
 
   return (
     <SidebarMenuItem className="group/side-menu-item">
       <SidebarMenuButton isActive={isActive} asChild>
         <Link
           aria-label={rowLabel}
-          className="text-muted-foreground min-w-0 whitespace-nowrap md:pr-2! md:group-focus-within/side-menu-item:pr-8! md:group-hover/side-menu-item:pr-8! md:group-has-[[data-state=open]]/side-menu-item:pr-8!"
+          className="text-muted-foreground min-w-0 whitespace-nowrap group-hover/side-menu-item:overflow-hidden"
           data-unread={unread ? "true" : undefined}
           data-branch-depth={
             branchEntry && branchEntry.depth > 0 ? branchEntry.depth : undefined
           }
           data-branch-parent-id={branchEntry?.parentThread?.thread_id}
+          aria-current={isActive ? "page" : undefined}
           href={pathOfThread(thread)}
           title={branchLabel}
         >
@@ -281,14 +274,21 @@ export function ThreadSidebarItem({
             </span>
           )}
           <ThreadOriginIcon origin={origin} />
-          {pinned && (
+          {pinned && !home && (
             <Pin
               aria-hidden="true"
               className="text-muted-foreground size-3.5 shrink-0"
             />
           )}
-          <span className="min-w-0 truncate">{title}</span>
-          {(channelSource !== null || indicator) && (
+          <span
+            className={cn(
+              "min-w-0 truncate",
+              home && isActive && "home-task-active-label",
+            )}
+          >
+            {title}
+          </span>
+          {(channelSource !== null || (unread && !home)) && (
             <span className="ml-auto inline-flex shrink-0 items-center gap-1.5">
               {channelSource && (
                 <span
@@ -298,8 +298,18 @@ export function ThreadSidebarItem({
                   <span className="truncate">{channelSource.label}</span>
                 </span>
               )}
-              {indicator}
+              {unread && !home && <ThreadUnreadDot />}
             </span>
+          )}
+          {showFailureIcon && (
+            <Image
+              alt="出错"
+              className="home-task-status"
+              height={12}
+              src="/images/cecemate-home/task-error.svg"
+              title="出错"
+              width={12}
+            />
           )}
         </Link>
       </SidebarMenuButton>
@@ -308,107 +318,149 @@ export function ThreadSidebarItem({
           <DropdownMenuTrigger asChild>
             <SidebarMenuAction
               showOnHover
-              className="bg-background/50 hover:bg-background after:left-0!"
+              className={cn(
+                "bg-background/50 hover:bg-background after:left-0!",
+                home && "home-task-more-action",
+              )}
             >
-              <MoreHorizontal />
+              {home ? (
+                <span aria-hidden="true" className="home-task-more-icon" />
+              ) : (
+                <MoreHorizontal />
+              )}
               <span className="sr-only">{t.common.more}</span>
             </SidebarMenuAction>
           </DropdownMenuTrigger>
           <DropdownMenuContent
-            className="w-48 rounded-lg"
+            className={
+              home
+                ? "home-task-menu"
+                : "w-48 rounded-lg border-[#dfe6f3] bg-white text-[#26324a] shadow-[0_8px_24px_rgb(20_32_64_/_0.12)] [&_[data-slot=dropdown-menu-item]:focus]:bg-[#eef3ff] [&_[data-slot=dropdown-menu-item]:focus]:text-[#2563eb] [&_[data-slot=dropdown-menu-sub-content]]:border-[#dfe6f3] [&_[data-slot=dropdown-menu-sub-content]]:bg-white [&_[data-slot=dropdown-menu-sub-content]]:text-[#26324a] [&_[data-slot=dropdown-menu-sub-trigger]:focus]:bg-[#eef3ff] [&_[data-slot=dropdown-menu-sub-trigger]:focus]:text-[#2563eb]"
+            }
             side={"right"}
             align={"start"}
+            sideOffset={home ? 8 : undefined}
           >
-            <ConversationExtensionActions
-              context={{ thread }}
-              placement="menu"
-            />
-            <DropdownMenuItem onSelect={handleTogglePin}>
-              {pinned ? (
-                <PinOff className="text-muted-foreground" />
-              ) : (
-                <Pin className="text-muted-foreground" />
-              )}
-              <span>{pinned ? t.chats.unpinChat : t.chats.pinChat}</span>
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={() => {
-                setRenameValue(titleOfThread(thread, t.pages.untitled));
-                setRenameDialogOpen(true);
-              }}
-            >
-              <Pencil className="text-muted-foreground" />
-              <span>{t.common.rename}</span>
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={
-                isStaticWebsiteOnly() ||
-                !hasPermission(user, PERMISSIONS.THREADS_WRITE) ||
-                !hasPermission(user, PERMISSIONS.RUNS_READ)
-              }
-              onSelect={() => setShareOpen(true)}
-            >
-              <Share2 className="text-muted-foreground" />
-              <span>{t.common.share}</span>
-            </DropdownMenuItem>
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger disabled={exporting}>
-                <Download className="text-muted-foreground" />
-                <span>{t.common.export}</span>
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                <DropdownMenuItem
-                  onSelect={() => void handleExport("markdown")}
-                >
-                  <FileText className="text-muted-foreground" />
-                  <span>{t.common.exportAsMarkdown}</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => void handleExport("json")}>
-                  <FileJson className="text-muted-foreground" />
-                  <span>{t.common.exportAsJSON}</span>
-                </DropdownMenuItem>
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-            <DropdownMenuItem
-              disabled={archiveAction.isPending}
-              onSelect={() => archiveAction.setArchived(thread.thread_id, true)}
-            >
-              <Archive className="text-muted-foreground" />
-              <span>{t.chats.archiveChat}</span>
-            </DropdownMenuItem>
-            <MoveToProjectMenu
-              thread={thread}
-              onNewProject={() => setNewProjectDialogOpen(true)}
-              onMoveProject={handleMoveProject}
-            />
-            {canDeleteThreads && (
+            {home ? (
               <>
-                <DropdownMenuSeparator />
                 <DropdownMenuItem
-                  onSelect={() => requestDelete({ thread, recentThreadId })}
+                  className="home-task-menu-item"
+                  onSelect={handleTogglePin}
                 >
-                  <Trash2 className="text-muted-foreground" />
-                  <span>{t.common.delete}</span>
+                  <span
+                    aria-hidden="true"
+                    className="home-task-menu-icon"
+                    data-icon={pinned ? "unpin" : "pin"}
+                  />
+                  <span>{pinned ? "取消置顶" : "置顶对话"}</span>
                 </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="home-task-menu-item"
+                  onSelect={() => {
+                    setRenameValue(titleOfThread(thread, t.pages.untitled));
+                    setRenameDialogOpen(true);
+                  }}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="home-task-menu-icon"
+                    data-icon="rename"
+                  />
+                  <span>重命名</span>
+                </DropdownMenuItem>
+                {canDeleteThreads && (
+                  <DropdownMenuItem
+                    className="home-task-menu-item"
+                    onSelect={() => requestDelete({ thread, recentThreadId })}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="home-task-menu-icon"
+                      data-icon="delete"
+                    />
+                    <span>删除</span>
+                  </DropdownMenuItem>
+                )}
+              </>
+            ) : (
+              <>
+                <ConversationExtensionActions
+                  context={{ thread }}
+                  placement="menu"
+                />
+                <DropdownMenuItem onSelect={handleTogglePin}>
+                  {pinned ? (
+                    <PinOff className="text-muted-foreground" />
+                  ) : (
+                    <Pin className="text-muted-foreground" />
+                  )}
+                  <span>{pinned ? t.chats.unpinChat : t.chats.pinChat}</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setRenameValue(titleOfThread(thread, t.pages.untitled));
+                    setRenameDialogOpen(true);
+                  }}
+                >
+                  <Pencil className="text-muted-foreground" />
+                  <span>{t.common.rename}</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void handleShare()}>
+                  <Share2 className="text-muted-foreground" />
+                  <span>{t.common.share}</span>
+                </DropdownMenuItem>
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger disabled={exporting}>
+                    <Download className="text-muted-foreground" />
+                    <span>{t.common.export}</span>
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    <DropdownMenuItem
+                      onSelect={() => void handleExport("markdown")}
+                    >
+                      <FileText className="text-muted-foreground" />
+                      <span>{t.common.exportAsMarkdown}</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() => void handleExport("json")}
+                    >
+                      <FileJson className="text-muted-foreground" />
+                      <span>{t.common.exportAsJSON}</span>
+                    </DropdownMenuItem>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+                <DropdownMenuSeparator />
+                <MoveToProjectMenu
+                  thread={thread}
+                  onNewProject={() => setNewTaskGroupDialogOpen(true)}
+                  onMoveProject={handleMoveToTaskGroup}
+                />
+                {canDeleteThreads && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      onSelect={() => requestDelete({ thread, recentThreadId })}
+                    >
+                      <Trash2 className="text-muted-foreground" />
+                      <span>{t.common.delete}</span>
+                    </DropdownMenuItem>
+                  </>
+                )}
               </>
             )}
           </DropdownMenuContent>
         </DropdownMenu>
       )}
 
-      <ThreadShareDialog
-        threadId={thread.thread_id}
-        open={shareOpen}
-        onOpenChange={setShareOpen}
-      />
       {/* Rename Dialog */}
       <Dialog open={renameDialogOpen} onOpenChange={setRenameDialogOpen}>
-        <DialogContent className="sm:max-w-[425px]">
+        <DialogContent className="ce-task-dialog sm:max-w-[425px]">
           <DialogHeader>
             <DialogTitle>{t.common.rename}</DialogTitle>
           </DialogHeader>
           <div className="py-4">
             <Input
+              className="ce-task-dialog-input"
               value={renameValue}
               onChange={(e) => setRenameValue(e.target.value)}
               placeholder={t.common.rename}
@@ -422,161 +474,60 @@ export function ThreadSidebarItem({
           </div>
           <DialogFooter>
             <Button
+              className="ce-task-dialog-button ce-task-dialog-button-neutral"
               variant="outline"
               onClick={() => setRenameDialogOpen(false)}
             >
               {t.common.cancel}
             </Button>
-            <Button onClick={handleRenameSubmit}>{t.common.save}</Button>
+            <Button
+              className="ce-task-dialog-button ce-task-dialog-button-primary"
+              onClick={handleRenameSubmit}
+            >
+              {t.common.save}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      {/* New Project Dialog (mounted outside the DropdownMenu so it survives
-          the menu closing when "New project…" is selected) */}
       <NewProjectDialog
         thread={thread}
-        open={newProjectDialogOpen}
-        onOpenChange={setNewProjectDialogOpen}
+        open={newTaskGroupDialogOpen}
+        onOpenChange={setNewTaskGroupDialogOpen}
       />
     </SidebarMenuItem>
   );
 }
 
-const runSpinner = (
-  <svg
-    aria-hidden="true"
-    viewBox="0 0 16 16"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    className="text-muted-foreground size-3 motion-safe:animate-spin"
-  >
-    <circle cx="8" cy="8" r="6.5" strokeOpacity=".28" />
-    <path d="M8 1.5a6.5 6.5 0 0 1 6.5 6.5" strokeLinecap="round" />
-  </svg>
-);
-
-const scheduleClock = (
-  <Clock3
-    aria-hidden="true"
-    strokeWidth={1.75}
-    className="text-muted-foreground size-[13px]"
-  />
-);
-
-const runStatusIcons = {
-  queued: runSpinner,
-  running: runSpinner,
-  scheduled: scheduleClock,
-  waiting: (
-    <MessageCircleQuestionMark
-      aria-hidden="true"
-      className="text-run-attention size-3.5"
-    />
-  ),
-};
-
-type VisibleSidebarStatus = Exclude<SidebarStatus, "stopped" | "paused">;
-
-function sidebarStatusLabel(
-  status: VisibleSidebarStatus | null | undefined,
-  t: Translations,
-) {
-  if (status === "unmet") return t.scheduledTasks.runStatus.unmet;
-  if (status === "unchecked") return t.scheduledTasks.goal.unchecked;
-  return status && Object.hasOwn(t.chats.runStatus, status)
-    ? t.chats.runStatus[status]
-    : undefined;
-}
-
-const runResultColors = {
-  completed: "bg-run-completed",
-  failed: "bg-destructive",
-  unmet: "bg-run-attention",
-  unchecked: "bg-run-attention",
-} as const;
-
-function ThreadRunStatusIndicator({
-  status,
-  label,
-}: {
-  status: VisibleSidebarStatus;
-  label: string;
-}) {
-  return (
-    <span
-      role="img"
-      aria-label={label}
-      title={label}
-      className="inline-grid size-4 shrink-0 place-items-center"
-    >
-      {isSidebarResult(status) ? (
-        <span
-          aria-hidden="true"
-          className={cn("size-2 rounded-full", runResultColors[status])}
-        />
-      ) : (
-        runStatusIcons[status]
-      )}
-    </span>
-  );
-}
-
-export function RecentChatList() {
-  const { enabled: watchExecution } = useSidebarSchedules();
+export function RecentChatList({ home = false }: { home?: boolean } = {}) {
+  const [searching, setSearching] = useState(false);
+  const [query, setQuery] = useState("");
+  const [searchTerm, setSearchTerm] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setSearchTerm(query.trim()), 180);
+    return () => clearTimeout(timer);
+  }, [query]);
+  const [expanded, setExpanded] = useState(true);
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const listVisible = !home || searching || expanded;
   const { t } = useI18n();
-  const pathname = usePathname();
   const { thread_id: threadIdFromPath } = useParams<{
     thread_id: string;
     agent_name?: string;
   }>();
-  const [settings] = useLocalSettings();
-  const groupByProject = settings.projectsDisplayMode === "grouped";
-  // Static-demo mode never renders project groups (ProjectsSection is hidden
-  // and project queries stay off), so a persisted "grouped" preference must
-  // behave as flat — otherwise assigned threads would vanish from this list.
-  const grouped = groupByProject && !isStaticWebsiteOnly();
   const {
     data: infiniteThreads,
+    isFetching,
+    isError,
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
-  } = useInfiniteThreads(
-    { archived: isStaticWebsiteOnly() ? undefined : false },
-    { watchExecution },
-  );
-  // Project discovery doubles as the exclusion oracle for grouped mode: an
-  // assigned thread may leave this flat list ONLY when its project group can
-  // actually render in `ProjectsSection`. Any query error (or not-yet-loaded
-  // data) yields `null` → exclude nothing (fail-visible), and a thread whose
-  // project id is unknown to both lists stays here too. TanStack dedupes
-  // these shared queries with `GroupedProjectList`.
-  // The discovery queries only feed that grouped-mode filter; in the default
-  // flat mode the results are read by nobody, so keep the two project round
-  // trips off the page load (`GroupedProjectList` fetches these same keys
-  // when grouped mode is on, and TanStack dedupes the observers).
-  const activeProjectsQuery = useProjects("active", { enabled: grouped });
-  const archivedProjectsQuery = useProjects("archived", { enabled: grouped });
-  const knownProjectIds = useMemo(() => {
-    const activeProjects = activeProjectsQuery.data;
-    const archivedProjects = archivedProjectsQuery.data;
-    if (
-      activeProjectsQuery.isError ||
-      archivedProjectsQuery.isError ||
-      !activeProjects ||
-      !archivedProjects
-    ) {
-      return null;
-    }
-    return new Set(
-      [...activeProjects, ...archivedProjects].map((project) => project.id),
-    );
-  }, [
-    activeProjectsQuery.data,
-    activeProjectsQuery.isError,
-    archivedProjectsQuery.data,
-    archivedProjectsQuery.isError,
-  ]);
+  } = useInfiniteThreads({
+    ...(home && searchTerm && query.trim() && !isStaticWebsiteOnly()
+      ? { query: searchTerm }
+      : {}),
+    archived:
+      env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ? undefined : false,
+  });
   const threadListModel = useMemo(
     () => buildThreadListModel(infiniteThreads?.pages ?? []),
     [infiniteThreads?.pages],
@@ -596,29 +547,45 @@ export function RecentChatList() {
       ? [...threadListModel.displayedThreads, activeThread]
       : threadListModel.displayedThreads;
   }, [threadIdFromPath, threadListModel]);
-  // In grouped mode, project-assigned threads render under their project
-  // header in `ProjectsSection`; this list keeps only unassigned threads —
-  // plus any assigned thread whose project cannot render a group (unknown id,
-  // or project discovery failed/loading), so no chat silently vanishes.
-  const visibleThreads = useMemo(
+  const visibleThreads = useMemo(() => {
+    const keyword = query.trim().toLocaleLowerCase();
+    return home && keyword
+      ? threads.filter((thread) =>
+          titleOfThread(thread, t.pages.untitled)
+            .toLocaleLowerCase()
+            .includes(keyword),
+        )
+      : displayedThreads;
+  }, [home, query, threads, displayedThreads, t.pages.untitled]);
+  const pinnedThreads = useMemo(
+    () => (home ? visibleThreads.filter(isThreadPinned) : []),
+    [home, visibleThreads],
+  );
+  const recentThreads = useMemo(
     () =>
-      grouped && knownProjectIds
-        ? displayedThreads.filter((thread) => {
-            const projectId = projectIdOfThread(thread);
-            return projectId === null || !knownProjectIds.has(projectId);
-          })
-        : displayedThreads,
-    [grouped, displayedThreads, knownProjectIds],
+      home
+        ? visibleThreads.filter((thread) => !isThreadPinned(thread))
+        : visibleThreads,
+    [home, visibleThreads],
   );
   const branchList = useMemo(() => {
-    const entries = flattenThreadBranches(visibleThreads);
+    const entries = flattenThreadBranches(recentThreads);
     return {
       entriesById: new Map(
         entries.map((entry) => [entry.thread.thread_id, entry]),
       ),
       threads: entries.map((entry) => entry.thread),
     };
-  }, [visibleThreads]);
+  }, [recentThreads]);
+  const pinnedBranchList = useMemo(() => {
+    const entries = flattenThreadBranches(pinnedThreads);
+    return {
+      entriesById: new Map(
+        entries.map((entry) => [entry.thread.thread_id, entry]),
+      ),
+      threads: entries.map((entry) => entry.thread),
+    };
+  }, [pinnedThreads]);
 
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -640,6 +607,7 @@ export function RecentChatList() {
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
+    listVisible,
     threadListModel.canLoadMore,
   ]);
 
@@ -647,66 +615,160 @@ export function RecentChatList() {
   // can be empty while older pages (possibly holding unassigned threads) still
   // exist on the server. Keep the pagination controls mounted then; flat mode
   // keeps the original "empty list renders nothing" behavior.
-  if (
-    visibleThreads.length === 0 &&
-    !(grouped && hasNextPage && threadListModel.canLoadMore)
-  ) {
-    return null;
-  }
   return (
-    <SidebarGroup>
-      <SidebarGroupLabel>
-        {env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true"
-          ? t.sidebar.recentChats
-          : t.sidebar.demoChats}
-      </SidebarGroupLabel>
-      <SidebarGroupContent className="group-data-[collapsible=icon]:pointer-events-none group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0">
-        <SidebarMenu>
-          {/* Keep pagination at the old list boundary when this switches to virtual rows. */}
-          <div
-            className="flex w-full flex-col gap-1"
-            style={{ overflowAnchor: "none" }}
-          >
-            <VirtualThreadList
-              estimateSize={36}
-              gap={4}
-              items={branchList.threads}
-              scrollParentSelector='[data-sidebar="content"]'
-              renderItem={(thread) => (
-                <ThreadSidebarItem
-                  key={thread.thread_id}
-                  thread={thread}
-                  isActive={pathOfThread(thread) === pathname}
-                  branchEntry={branchList.entriesById.get(thread.thread_id)}
-                  recentThreadId={threads[0]?.thread_id}
-                />
-              )}
-            />
-            {hasNextPage && threadListModel.canLoadMore && (
-              <>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="mx-2 my-1 w-[calc(100%-1rem)] justify-center text-xs"
-                  onClick={() => void fetchNextPage()}
-                  disabled={isFetchingNextPage}
-                  data-testid="recent-chat-list-load-more"
-                >
-                  {isFetchingNextPage
-                    ? t.chats.loadingMore
-                    : t.chats.loadOlderChats}
-                </Button>
-                <div
-                  ref={sentinelRef}
+    <SidebarGroup className="px-0 pt-0">
+      {home && pinnedBranchList.threads.length > 0 && (
+        <div className="home-pinned-tasks">
+          <p>置顶任务</p>
+          <SidebarMenu>
+            {pinnedBranchList.threads.map((thread) => (
+              <ThreadSidebarItem
+                key={thread.thread_id}
+                thread={thread}
+                home
+                isActive={thread.thread_id === threadIdFromPath}
+                branchEntry={pinnedBranchList.entriesById.get(thread.thread_id)}
+                recentThreadId={threads[0]?.thread_id}
+              />
+            ))}
+          </SidebarMenu>
+        </div>
+      )}
+      {home ? (
+        <div className="home-history-header">
+          {searching ? (
+            <label className="home-history-search">
+              <Image
+                alt=""
+                aria-hidden="true"
+                height={14}
+                src="/images/cecemate-home/search.svg"
+                width={14}
+              />
+              <input
+                autoFocus
+                type="search"
+                placeholder="搜索任务"
+                aria-label="搜索任务"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                onBlur={() => {
+                  if (!query.trim()) setSearching(false);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && !isIMEComposing(event)) {
+                    setQuery("");
+                    setSearching(false);
+                    requestAnimationFrame(() => searchButton.current?.focus());
+                  }
+                }}
+              />
+            </label>
+          ) : (
+            <>
+              <button
+                type="button"
+                aria-expanded={expanded}
+                onClick={() => setExpanded(!expanded)}
+              >
+                最近任务 ({recentThreads.length}
+                {hasNextPage ? "+" : ""}){" "}
+                <Image
+                  alt=""
                   aria-hidden="true"
-                  className="h-px w-full"
-                  data-testid="recent-chat-list-sentinel"
+                  height={14}
+                  src="/images/cecemate-home/chevron-down.svg"
+                  width={14}
+                  className={expanded ? "" : "-rotate-90"}
                 />
-              </>
-            )}
-          </div>
-        </SidebarMenu>
-      </SidebarGroupContent>
+              </button>
+              <button
+                ref={searchButton}
+                type="button"
+                aria-label="搜索任务"
+                onClick={() => setSearching(true)}
+              >
+                <Image
+                  alt=""
+                  aria-hidden="true"
+                  height={15}
+                  src="/images/cecemate-home/search.svg"
+                  width={15}
+                />
+              </button>
+            </>
+          )}
+        </div>
+      ) : (
+        <SidebarGroupLabel className="h-[30px] gap-2 px-2.5 text-[13px] font-medium text-[#5a6478]">
+          <ListTodo className="size-4" />
+          全部任务
+        </SidebarGroupLabel>
+      )}
+      {listVisible && (
+        <SidebarGroupContent className="group-data-[collapsible=icon]:pointer-events-none group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0">
+          <SidebarMenu className="pl-3">
+            {/* Keep pagination at the old list boundary when this switches to virtual rows. */}
+            <div
+              className="flex w-full flex-col gap-1"
+              style={{ overflowAnchor: "none" }}
+            >
+              <VirtualThreadList
+                estimateSize={36}
+                gap={4}
+                items={branchList.threads}
+                scrollParentSelector='[data-sidebar="content"]'
+                renderItem={(thread) => (
+                  <ThreadSidebarItem
+                    key={thread.thread_id}
+                    thread={thread}
+                    home={home}
+                    isActive={thread.thread_id === threadIdFromPath}
+                    branchEntry={branchList.entriesById.get(thread.thread_id)}
+                    recentThreadId={threads[0]?.thread_id}
+                  />
+                )}
+              />
+              {home &&
+                query.trim() &&
+                !branchList.threads.length &&
+                !pinnedBranchList.threads.length && (
+                  <p className="py-2 text-xs text-[#8994a1]" role="status">
+                    {isError
+                      ? "任务搜索失败"
+                      : isFetching ||
+                          (!isStaticWebsiteOnly() &&
+                            query.trim() !== searchTerm)
+                        ? "正在搜索…"
+                        : "未找到匹配任务"}
+                  </p>
+                )}
+              {hasNextPage && threadListModel.canLoadMore && (
+                <>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="mx-2 my-1 w-[calc(100%-1rem)] justify-center text-xs"
+                    onClick={() => void fetchNextPage()}
+                    disabled={isFetchingNextPage}
+                    data-testid="recent-chat-list-load-more"
+                  >
+                    {isFetchingNextPage
+                      ? t.chats.loadingMore
+                      : t.chats.loadOlderChats}
+                  </Button>
+                  <div
+                    ref={sentinelRef}
+                    aria-hidden="true"
+                    className="h-px w-full"
+                    data-testid="recent-chat-list-sentinel"
+                  />
+                </>
+              )}
+            </div>
+          </SidebarMenu>
+        </SidebarGroupContent>
+      )}
     </SidebarGroup>
   );
 }

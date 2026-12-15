@@ -1,5 +1,6 @@
 import type { Message } from "@langchain/langgraph-sdk";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -8,11 +9,45 @@ import {
   screen,
 } from "@testing-library/react";
 
+import * as inlineReferenceUtils from "@/components/workspace/mentions/inline-references";
 import { MessageListItem } from "@/components/workspace/messages/message-list-item";
+import type { BackgroundTask } from "@/core/background-tasks";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
 import { zhCN } from "@/core/i18n/locales/zh-CN";
 import * as messageUtils from "@/core/messages/utils";
+
+let mockedMcpTasksEnabled = true;
+let mockedBackgroundTasks: BackgroundTask[] = [];
+
+rs.mock("@/core/features", () => ({
+  useMcpTasksEnabled: () => ({ enabled: mockedMcpTasksEnabled }),
+}));
+
+rs.mock("@/core/background-tasks", () => ({
+  backgroundTasksQueryKey: (threadId: string) => ["background-tasks", threadId],
+  isActiveBackgroundTask: (task: BackgroundTask) =>
+    task.status === "submitted" ||
+    task.status === "working" ||
+    task.status === "input_required",
+  useBackgroundTasks: () => ({
+    data: mockedBackgroundTasks,
+    isPending: false,
+    isFetching: false,
+  }),
+}));
+
+rs.mock("@/core/skills/hooks", () => ({
+  useSkills: () => ({
+    skills: [
+      {
+        name: "early-tech-weekly",
+        display_name: "早期科技项目投资周报",
+        enabled: true,
+      },
+    ],
+  }),
+}));
 
 // The unit under test is the row's copy-data memo, not message rendering.
 // Stubbing the markdown pipeline also removes its first-render suspension:
@@ -23,11 +58,18 @@ rs.mock("@/components/workspace/messages/markdown-content", () => ({
   MarkdownContent: () => null,
 }));
 
+rs.mock("@/components/workspace/changes", () => ({
+  WorkspaceChangeBadge: () => <div data-testid="workspace-change-badge" />,
+}));
+
 // Count calls to the copy-data derivation itself. The render path reads the
 // message content for the body (markdown, reasoning, tasks), so content
 // getters cannot distinguish rendering reads from copy derivation — the spy
 // on the derived entry point can.
 const copyDataCalls = rs.spyOn(messageUtils, "getMessageCopyData");
+const richCopyCalls = rs
+  .spyOn(inlineReferenceUtils, "writeReferenceTextToClipboard")
+  .mockResolvedValue(true);
 
 function makeMessage(type: "human" | "ai"): Message {
   return {
@@ -69,6 +111,35 @@ function renderRow(
 afterEach(cleanup);
 afterEach(() => {
   copyDataCalls.mockClear();
+  richCopyCalls.mockClear();
+});
+
+describe("MessageListItem skill-reference copy", () => {
+  it("copies a sent skill mention as reference-rich clipboard text", async () => {
+    const message = {
+      id: "human-skill-reference",
+      type: "human",
+      content: "@早期科技项目投资周报 帮我生成一级市场融资看板",
+      additional_kwargs: {
+        skill_references: ["early-tech-weekly"],
+      },
+    } as unknown as Message;
+
+    renderRow(message, { showCopyButton: true });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: enUS.clipboard.copyToClipboard }),
+      );
+    });
+
+    expect(richCopyCalls).toHaveBeenCalledExactlyOnceWith(
+      `${inlineReferenceUtils.referenceToken(
+        "skill",
+        "early-tech-weekly",
+        "早期科技项目投资周报",
+      )} 帮我生成一级市场融资看板`,
+    );
+  });
 });
 
 describe("MessageListItem edit shortcuts during IME composition", () => {
@@ -246,6 +317,23 @@ describe("MessageListItem copy-data derivation guard", () => {
   });
 });
 
+describe("MessageListItem workspace changes", () => {
+  it("does not append a workspace-change summary to an assistant response", () => {
+    render(
+      withI18n(
+        <MessageListItem
+          message={makeMessage("ai")}
+          threadId="thread-1"
+          runId="run-1"
+          showWorkspaceChanges
+        />,
+      ),
+    );
+
+    expect(screen.queryByTestId("workspace-change-badge")).toBeNull();
+  });
+});
+
 describe("MessageListItem conversation reference chip", () => {
   it.each([
     ["en-US", enUS, "Untitled"],
@@ -355,5 +443,92 @@ describe("MessageListItem edit lock while a goal is set", () => {
   it("renders no pencil when neither flag is set", () => {
     renderHumanRow({});
     expect(screen.queryByRole("button", { name: "Edit and rerun" })).toBeNull();
+  });
+});
+
+describe("MessageListItem background task submission shimmer", () => {
+  afterEach(() => {
+    mockedMcpTasksEnabled = true;
+    mockedBackgroundTasks = [];
+  });
+
+  function renderWithQueryClient(message: Message) {
+    const queryClient = new QueryClient();
+    return render(
+      <QueryClientProvider client={queryClient}>
+        {withI18n(
+          <MessageListItem
+            message={message}
+            threadId="thread-1"
+            showCopyButton={false}
+          />,
+        )}
+      </QueryClientProvider>,
+    );
+  }
+
+  it("renders shimmer while the submitted background task is active", () => {
+    mockedBackgroundTasks = [
+      {
+        task_id: "task-123",
+        task_name: "weekly-financing-collection",
+        status: "working",
+        created_at: "2026-12-10T08:00:00Z",
+        updated_at: "2026-12-10T08:00:05Z",
+        error: null,
+        tracking_degraded: false,
+        cancel_requested: false,
+      },
+    ];
+    const message = {
+      id: "ai-bg-1",
+      type: "ai",
+      content: "已提交后台取数任务。取数完成后会在当前会话继续处理。",
+      additional_kwargs: {
+        background_task_submission: {
+          task_id: "task-123",
+          task_name: "weekly-financing-collection",
+        },
+      },
+    } as unknown as Message;
+
+    renderWithQueryClient(message);
+
+    const shimmer = screen.getByTestId("background-task-submission-shimmer");
+    expect(shimmer.textContent).toBe(
+      "已提交后台取数任务。取数完成后会在当前会话继续处理。",
+    );
+  });
+
+  it("stops shimmering once the submitted background task finishes", () => {
+    mockedBackgroundTasks = [
+      {
+        task_id: "task-123",
+        task_name: "weekly-financing-collection",
+        status: "completed",
+        created_at: "2026-12-10T08:00:00Z",
+        updated_at: "2026-12-10T08:01:00Z",
+        error: null,
+        tracking_degraded: false,
+        cancel_requested: false,
+      },
+    ];
+    const message = {
+      id: "ai-bg-2",
+      type: "ai",
+      content: "已提交后台取数任务。取数完成后会在当前会话继续处理。",
+      additional_kwargs: {
+        background_task_submission: {
+          task_id: "task-123",
+          task_name: "weekly-financing-collection",
+        },
+      },
+    } as unknown as Message;
+
+    renderWithQueryClient(message);
+
+    expect(
+      screen.queryByTestId("background-task-submission-shimmer"),
+    ).toBeNull();
   });
 });

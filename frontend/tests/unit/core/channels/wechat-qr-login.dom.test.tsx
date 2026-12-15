@@ -15,7 +15,8 @@ rs.mock("@/core/channels/api", () => ({
   pollWechatQRLogin: rs.fn(),
   cancelWechatQRLogin: rs.fn(),
   connectChannelProvider: rs.fn(),
-  getChannelConnectStatus: rs.fn(),
+  listChannelConnections: rs.fn(),
+  listChannelProviders: rs.fn(),
 }));
 
 import { ChannelRuntimeConfigDialog } from "@/components/workspace/channels/channel-runtime-config-dialog";
@@ -23,7 +24,8 @@ import { WechatQRLogin } from "@/components/workspace/channels/wechat-qr-login";
 import {
   cancelWechatQRLogin,
   connectChannelProvider,
-  getChannelConnectStatus,
+  listChannelConnections,
+  listChannelProviders,
   pollWechatQRLogin,
   startWechatQRLogin,
 } from "@/core/channels/api";
@@ -61,7 +63,6 @@ beforeEach(() => {
     status: "expired",
   });
   rs.mocked(cancelWechatQRLogin).mockResolvedValue(undefined);
-  rs.mocked(getChannelConnectStatus).mockResolvedValue({ connection_id: null });
 });
 afterEach(() => {
   cleanup();
@@ -119,10 +120,9 @@ describe("WeChat QR login", () => {
 
 function mountDialog(
   configured = false,
-  initialStep: "setup" | "binding" | "edit" = "setup",
+  initialStep: "setup" | "binding" = "setup",
 ) {
   const onSubmit = rs.fn();
-  const onConfigured = rs.fn();
   render(
     <QueryClientProvider client={new QueryClient()}>
       <I18nProvider initialLocale="en-US">
@@ -130,10 +130,7 @@ function mountDialog(
           provider={{
             ...provider,
             display_name: "WeChat",
-            enabled: true,
             configured,
-            connectable: configured,
-            connection_status: configured ? "connected" : "not_connected",
             credential_fields: [
               {
                 name: "bot_token",
@@ -148,13 +145,13 @@ function mountDialog(
           initialStep={initialStep}
           submitting={false}
           onOpenChange={rs.fn()}
-          onConfigured={onConfigured}
+          onConfigured={rs.fn()}
           onSubmit={onSubmit}
         />
       </I18nProvider>
     </QueryClientProvider>,
   );
-  return { onSubmit, onConfigured };
+  return { onSubmit };
 }
 
 it("keeps the token draft while switching methods and cancels the QR session", async () => {
@@ -346,20 +343,25 @@ it.each([
 
 it("restarts scanning while keeping the unexpired phone command and ignoring an old poll", async () => {
   rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  rs.mocked(listChannelProviders).mockResolvedValue({
+    enabled: true,
+    providers: [],
+  });
   rs.mocked(connectChannelProvider).mockResolvedValue({
     provider: "wechat",
     mode: "binding_code",
     code: "copied-to-phone",
-    attempt_id: "copied-receipt",
     instruction: "Send /connect copied-to-phone",
     expires_in: 600,
   });
-  let resolveOldPoll!: (result: { connection_id: string }) => void;
-  rs.mocked(getChannelConnectStatus).mockReturnValueOnce(
-    new Promise((resolve) => {
-      resolveOldPoll = resolve;
-    }),
-  );
+  let resolveOldPoll!: (connections: []) => void;
+  rs.mocked(listChannelConnections)
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveOldPoll = resolve;
+      }),
+    )
+    .mockResolvedValue([]);
   rs.mocked(startWechatQRLogin)
     .mockResolvedValueOnce(session)
     .mockResolvedValueOnce({
@@ -376,17 +378,17 @@ it("restarts scanning while keeping the unexpired phone command and ignoring an 
   await act(() => rs.advanceTimersByTimeAsync(1));
   expect(screen.getByText("/connect copied-to-phone")).toBeTruthy();
   await act(() => rs.advanceTimersByTimeAsync(2000));
-  expect(getChannelConnectStatus).toHaveBeenCalledTimes(1);
+  expect(listChannelConnections).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole("button", { name: "Scan again" }));
   await act(() => rs.advanceTimersByTimeAsync(1));
   expect(screen.getByTitle("WeChat login QR code")).toBeTruthy();
   expect(startWechatQRLogin).toHaveBeenCalledTimes(2);
   expect(screen.queryByText("/connect copied-to-phone")).toBeNull();
   await act(async () => {
-    resolveOldPoll({ connection_id: "late" });
+    resolveOldPoll([]);
   });
   await act(() => rs.advanceTimersByTimeAsync(2500));
-  expect(getChannelConnectStatus).toHaveBeenCalledTimes(1);
+  expect(listChannelConnections).toHaveBeenCalledTimes(1);
   expect(screen.getByTitle("WeChat login QR code")).toBeTruthy();
   rs.mocked(pollWechatQRLogin).mockResolvedValue({
     ...session,
@@ -398,16 +400,13 @@ it("restarts scanning while keeping the unexpired phone command and ignoring an 
   await act(() => rs.advanceTimersByTimeAsync(1));
   expect(screen.getByText("/connect copied-to-phone")).toBeTruthy();
   expect(connectChannelProvider).toHaveBeenCalledTimes(1);
-  await act(() => rs.advanceTimersByTimeAsync(2000));
-  expect(getChannelConnectStatus).toHaveBeenCalledTimes(2);
-  expect(getChannelConnectStatus).toHaveBeenLastCalledWith(
-    "wechat",
-    "copied-receipt",
-    expect.any(AbortSignal),
-  );
 });
 
-it("issues a code for a connected legacy WeChat catalog entry and keeps a route back to QR", async () => {
+it("opens an existing WeChat configuration at binding with a route back to QR", async () => {
+  rs.mocked(listChannelProviders).mockResolvedValue({
+    enabled: true,
+    providers: [],
+  });
   rs.mocked(connectChannelProvider).mockResolvedValue({
     provider: "wechat",
     mode: "binding_code",
@@ -422,27 +421,11 @@ it("issues a code for a connected legacy WeChat catalog entry and keeps a route 
   await screen.findByTitle("WeChat login QR code");
 });
 
-it("finishes a legacy loginless WeChat setup from the successful runtime response", async () => {
-  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-  rs.mocked(pollWechatQRLogin).mockResolvedValue({
-    ...session,
-    status: "confirmed",
-    provider: {
-      ...provider,
-      enabled: true,
-      configured: true,
-      connectable: true,
-      connection_status: "connected",
-    },
-  });
-  mountDialog();
-  await act(() => rs.advanceTimersByTimeAsync(1501));
-  await act(() => rs.advanceTimersByTimeAsync(1));
-  expect(screen.queryByRole("button", { name: "Done" })).toBeTruthy();
-  expect(connectChannelProvider).not.toHaveBeenCalled();
-});
-
 it("continues manual token saving inside the binding dialog", async () => {
+  rs.mocked(listChannelProviders).mockResolvedValue({
+    enabled: true,
+    providers: [],
+  });
   rs.mocked(connectChannelProvider).mockResolvedValue({
     provider: "wechat",
     mode: "binding_code",
@@ -450,44 +433,12 @@ it("continues manual token saving inside the binding dialog", async () => {
     instruction: "Send command",
     expires_in: 600,
   });
-  const { onSubmit } = mountDialog();
+  const { onSubmit } = mountDialog(true);
   onSubmit.mockResolvedValue(provider);
-  fireEvent.mouseDown(screen.getByRole("tab", { name: "Use token" }), {
-    button: 0,
-    ctrlKey: false,
-  });
-  fireEvent.change(screen.getByLabelText("Bot token"), {
-    target: { value: "new-token" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Save and connect" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
   await screen.findByText("/connect manual-demo");
   expect(screen.getByRole("button", { name: "Scan again" })).toBeTruthy();
 });
-
-it.each(["qr", "token"] as const)(
-  "finishes a runtime credential edit by %s without issuing a personal binding",
-  async (mode) => {
-    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    const { onSubmit, onConfigured } = mountDialog(true, "edit");
-    if (mode === "token") {
-      onSubmit.mockResolvedValue(provider);
-      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-    } else {
-      rs.mocked(pollWechatQRLogin).mockResolvedValue({
-        ...session,
-        status: "confirmed",
-        provider,
-      });
-      fireEvent.mouseDown(screen.getByRole("tab", { name: "Scan QR code" }), {
-        button: 0,
-        ctrlKey: false,
-      });
-    }
-    await act(() => rs.advanceTimersByTimeAsync(2000));
-    expect(onConfigured).toHaveBeenCalledExactlyOnceWith(provider);
-    expect(connectChannelProvider).not.toHaveBeenCalled();
-  },
-);
 
 it("ignores a manual save result after the user closes the dialog", async () => {
   const { onSubmit } = mountDialog(true);

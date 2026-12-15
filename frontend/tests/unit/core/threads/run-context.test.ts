@@ -10,7 +10,7 @@ const settings = {
 } as unknown as LocalSettings["context"];
 
 describe("buildRunContext", () => {
-  it("keeps Ultra delegation separate from its lead reasoning defaults", () => {
+  it("runs a saved Ultra preference as Pro without delegation", () => {
     const input = {
       settings: {
         ...settings,
@@ -20,11 +20,12 @@ describe("buildRunContext", () => {
       threadId: "dispatch",
     };
     expect(buildRunContext(input)).toMatchObject({
+      mode: "pro",
       thinking_enabled: true,
       reasoning_effort: "high",
       mode_default_fields: ["thinking_enabled", "reasoning_effort"],
       is_plan_mode: true,
-      subagent_enabled: true,
+      subagent_enabled: false,
     });
     expect(
       buildRunContext({
@@ -35,7 +36,7 @@ describe("buildRunContext", () => {
       thinking_enabled: false,
       reasoning_effort: "high",
       mode_default_fields: [],
-      subagent_enabled: true,
+      subagent_enabled: false,
     });
   });
 

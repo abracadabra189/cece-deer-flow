@@ -6,8 +6,41 @@ import {
   selectContextUsage,
   threadTokenUsageQueryKey,
   threadTokenUsageToTokenUsage,
+  runTokenUsageToTokenUsage,
+  runTokenUsagePercentage,
+  isRunUsageActive,
 } from "@/core/threads/token-usage";
 import type { ThreadTokenUsageResponse } from "@/core/threads/types";
+
+test("run ring uses the fixed three-million token budget", () => {
+  expect(
+    runTokenUsageToTokenUsage({
+      total_input_tokens: 500000,
+      total_output_tokens: 100000,
+      total_tokens: 600000,
+    }),
+  ).toEqual({ inputTokens: 500000, outputTokens: 100000, totalTokens: 600000 });
+  expect(runTokenUsagePercentage(600000)).toBe(20);
+  expect(runTokenUsagePercentage(4000000)).toBe(100);
+  expect(runTokenUsagePercentage(-1)).toBe(0);
+});
+
+test("missing or invalid run counters are unavailable rather than fabricated zeros", () => {
+  expect(runTokenUsageToTokenUsage(undefined)).toBeNull();
+  expect(runTokenUsageToTokenUsage({})).toBeNull();
+  expect(runTokenUsageToTokenUsage({ total_tokens: Number.NaN })).toBeNull();
+  expect(
+    runTokenUsageToTokenUsage({
+      total_input_tokens: 0,
+      total_output_tokens: 0,
+      total_tokens: 0,
+    })?.totalTokens,
+  ).toBe(0);
+  expect(isRunUsageActive("running")).toBe(true);
+  expect(isRunUsageActive("pending")).toBe(true);
+  for (const status of ["success", "error", "interrupted", "cancelled"])
+    expect(isRunUsageActive(status)).toBe(false);
+});
 
 test("maps backend thread token usage to UI token usage", () => {
   const response: ThreadTokenUsageResponse = {

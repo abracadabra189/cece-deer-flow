@@ -7,7 +7,7 @@ import yaml
 from deerflow.utils.host_paths import extended_length_path
 
 from .diagnostics import SkillLoadDiagnostic, yaml_load_diagnostic
-from .frontmatter import _FRONTMATTER_RE, load_skill_frontmatter
+from .frontmatter import _FRONTMATTER_RE, load_skill_frontmatter, parse_catalog_metadata, parse_display_name, parse_example_queries, parse_optional_display_text
 from .types import SKILL_MD_FILE, SecretRequirement, Skill, SkillCategory
 
 logger = logging.getLogger(__name__)
@@ -269,6 +269,21 @@ def parse_skill_file(skill_file: Path, category: SkillCategory, relative_path: P
             license_text = str(license_text).strip() or None
 
         try:
+            display_name = parse_display_name(metadata.get("display_name"))
+        except ValueError as exc:
+            logger.error("Invalid display_name in %s: %s", skill_file, exc)
+            return None
+
+        try:
+            example_queries = parse_example_queries(metadata.get("example_queries"))
+            display_description = parse_optional_display_text(metadata.get("display_description"), "display_description")
+            icon_path = parse_optional_display_text(metadata.get("icon_path"), "icon_path")
+            catalog = parse_catalog_metadata(metadata)
+        except ValueError as exc:
+            logger.error("Invalid presentation metadata in %s: %s", skill_file, exc)
+            return None
+
+        try:
             allowed_tools = parse_allowed_tools(metadata.get("allowed-tools"), skill_file)
         except ValueError as exc:
             logger.error("Invalid allowed-tools in %s: %s", skill_file, exc)
@@ -290,6 +305,14 @@ def parse_skill_file(skill_file: Path, category: SkillCategory, relative_path: P
             skill_file=skill_file,
             relative_path=relative_path or Path(skill_file.parent.name),
             category=category,
+            display_name=display_name,
+            example_queries=example_queries,
+            display_description=display_description,
+            icon_path=icon_path,
+            catalog_category=catalog.catalog_category,
+            reference_cases=tuple(catalog.reference_cases),
+            starter_prompt=catalog.starter_prompt,
+            starter_references=tuple(catalog.starter_references),
             allowed_tools=allowed_tools,
             enabled=True,  # Actual state comes from the extensions config file.
             required_secrets=required_secrets,

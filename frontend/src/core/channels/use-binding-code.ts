@@ -1,15 +1,18 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
-import { connectChannelProvider } from "./api";
-import { connectExpiresAt, startConnectionPoll } from "./connect-poll";
-import { refreshChannelConnections } from "./hooks";
+import {
+  connectChannelProvider,
+  listChannelConnections,
+  listChannelProviders,
+} from "./api";
+import { startConnectionPoll, type ConnectPollHandle } from "./connect-poll";
+import { channelConnectionsQueryKey, channelProviderQueryKey } from "./hooks";
 import type { ChannelProviderId } from "./types";
 
-/** Keep the receipt with the command across a WeChat rescan. */
+/** A binding code shown to the user, with the moment it stops working. */
 export type PendingBindingCode = {
   code: string;
-  attemptId?: string;
   expiresAt: number;
 };
 
@@ -20,89 +23,149 @@ export type BindingCodeStage =
   | "error"
   | "expired";
 
-/** Issue or resume a command, and confirm only the attempt that issued it. */
+// The backend's code lifetime, for a response that omits or garbles `expires_in`.
+const DEFAULT_CODE_LIFETIME_S = 600;
+
+/**
+ * Link the signed-in user to a provider whose bot accepts `/connect <code>`:
+ * reuse a code the user may already have copied or mint one, keep it on screen
+ * until it expires, and poll until the bot reports the binding. Unmounting
+ * stops the poll; `retry` starts over.
+ */
 export function useBindingCode({
   provider,
-  bindingRequired = true,
+  alreadyConnected = false,
   bindingToResume,
 }: {
   provider: ChannelProviderId;
-  bindingRequired?: boolean;
+  /** The provider already reports a connection, so no code is needed. */
+  alreadyConnected?: boolean;
+  /** Reused until its original deadline instead of minting another code. */
   bindingToResume?: PendingBindingCode | null;
 }) {
   const queryClient = useQueryClient();
   const [stage, setStage] = useState<BindingCodeStage>(
-    bindingRequired ? "loading" : "connected",
+    alreadyConnected ? "connected" : "loading",
   );
   const [attempt, setAttempt] = useState(0);
   const [binding, setBinding] = useState<PendingBindingCode | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const [copy, setCopy] = useState<"copied" | "failed" | null>(null);
-  const activeBinding = useRef<PendingBindingCode | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
 
   useEffect(() => {
-    setBinding(null);
-    setCopy(null);
-    setError(null);
-    if (!bindingRequired) {
+    if (alreadyConnected) {
       setStage("connected");
       return;
     }
-
-    const controller = new AbortController();
-    const { signal } = controller;
+    let stopped = false;
+    let poller: ConnectPollHandle | undefined;
+    let expiry: ReturnType<typeof setTimeout> | undefined;
     setStage("loading");
-    // Strict Mode's setup/cleanup probe must not mint a second binding code.
+    setError(null);
+    setCopied(false);
+    setCopyFailed(false);
+    const connected = () => {
+      if (stopped) return;
+      clearTimeout(expiry);
+      setStage("connected");
+      void queryClient.invalidateQueries({ queryKey: channelProviderQueryKey });
+      void queryClient.invalidateQueries({
+        queryKey: channelConnectionsQueryKey,
+      });
+    };
+    // Defer one tick so Strict Mode's setup/cleanup probe cannot mint a
+    // second code.
     const start = setTimeout(() => {
       void (async () => {
+        // The caller's provider can be stale (a runtime-setup response does
+        // not include existing user bindings), so check before minting.
+        const current = await queryClient.fetchQuery({
+          queryKey: channelProviderQueryKey,
+          queryFn: listChannelProviders,
+          staleTime: 0,
+        });
+        if (stopped) return;
+        if (
+          current.providers.some(
+            (item) =>
+              item.provider === provider &&
+              item.connection_status === "connected",
+          )
+        ) {
+          connected();
+          return;
+        }
+        // Keep a command the user may already have copied, with its original
+        // deadline, instead of sending them back for another one.
         let nextBinding = bindingToResume;
         if (!nextBinding || nextBinding.expiresAt <= Date.now()) {
-          const result = await connectChannelProvider(provider, { signal });
-          if (signal.aborted) return;
+          const result = await connectChannelProvider(provider);
+          const lifetime =
+            Number.isFinite(result.expires_in) && result.expires_in > 0
+              ? result.expires_in
+              : DEFAULT_CODE_LIFETIME_S;
           nextBinding = {
             code: result.code,
-            attemptId: result.attempt_id,
-            expiresAt: connectExpiresAt(result.expires_in),
+            expiresAt: Date.now() + lifetime * 1000,
           };
         }
-        activeBinding.current = nextBinding;
+        if (stopped) return;
         setBinding(nextBinding);
+        const expiresIn = (nextBinding.expiresAt - Date.now()) / 1000;
+        if (expiresIn <= 0) {
+          setStage("expired");
+          return;
+        }
         setStage("binding");
-        startConnectionPoll({
+        expiry = setTimeout(() => {
+          poller?.cancel();
+          if (!stopped) setStage("expired");
+        }, expiresIn * 1000);
+        poller = startConnectionPoll({
           provider,
-          attemptId: nextBinding.attemptId,
-          expiresAt: nextBinding.expiresAt,
-          signal,
-          onConnected: () => setStage("connected"),
-          onExpired: () => setStage("expired"),
-          // Older workers may bind the account without writing a receipt.
-          onFinish: () => refreshChannelConnections(queryClient),
+          expiresInSeconds: expiresIn,
+          fetchConnections: () =>
+            queryClient.fetchQuery({
+              queryKey: channelConnectionsQueryKey,
+              queryFn: listChannelConnections,
+              staleTime: 0,
+            }),
+          onConnected: connected,
         });
       })().catch((reason: unknown) => {
-        if (signal.aborted) return;
+        if (stopped) return;
         setError(reason);
         setStage("error");
       });
     }, 0);
     return () => {
-      controller.abort();
+      stopped = true;
       clearTimeout(start);
-      activeBinding.current = null;
+      clearTimeout(expiry);
+      poller?.cancel();
     };
-  }, [attempt, bindingRequired, bindingToResume, provider, queryClient]);
+  }, [alreadyConnected, attempt, bindingToResume, provider, queryClient]);
 
   return {
     stage,
+    /** The latest code shown; kept after expiry so a restart can hand it back. */
     binding,
     command: binding ? `/connect ${binding.code}` : "",
+    /** Why the last attempt failed, while `stage` is "error". */
     error,
-    copied: copy === "copied",
-    copyFailed: copy === "failed",
+    copied,
+    copyFailed,
+    /** Record a clipboard write of `command`; every attempt starts uncopied. */
     reportCopy: (ok: boolean) => {
-      if (binding && binding === activeBinding.current) {
-        setCopy(ok ? "copied" : "failed");
+      if (ok) {
+        setCopied(true);
+        setCopyFailed(false);
+      } else {
+        setCopyFailed(true);
       }
     },
+    /** Start a new attempt: reuse `bindingToResume` if still valid, else mint. */
     retry: () => setAttempt((value) => value + 1),
   };
 }

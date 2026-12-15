@@ -21,7 +21,11 @@ import {
   threadActivityState,
   type ThreadActivityResponse,
 } from "@/core/threads/activity";
-import { INFINITE_THREADS_QUERY_KEY_PREFIX } from "@/core/threads/hooks";
+import {
+  INFINITE_THREADS_QUERY_KEY_PREFIX,
+  threadHistoryQueryKey,
+} from "@/core/threads/hooks";
+import { runInputsKey } from "@/core/threads/run-inputs";
 
 const clients: QueryClient[] = [];
 
@@ -138,6 +142,22 @@ describe("activity responses", () => {
     });
     expect(keys).toContainEqual(["scheduled-tasks"]);
     expect(keys).toContainEqual(["threads", "search"]);
+  });
+
+  test("an mcp_notification thread refreshes its runs, inputs, and terminal history", () => {
+    const { queryClient, keys } = seededClient();
+    apply(queryClient, {
+      threads: [
+        {
+          thread_id: "t-mcp",
+          origin_kind: "mcp_notification",
+          status: "success",
+        },
+      ],
+    });
+    expect(keys).toContainEqual(["thread", "t-mcp"]);
+    expect(keys).toContainEqual(runInputsKey("t-mcp"));
+    expect(keys).toContainEqual(threadHistoryQueryKey("t-mcp"));
   });
 
   test("a higher read_version alone (a read on another device) invalidates the lists", () => {

@@ -215,6 +215,7 @@ def test_bundled_documentation_snapshot_is_current():
     pages = json.loads(script["render"]())
     assert len(pages) == 19
     assert pages["deerflow-extension-office-preview"]["id"] == "office-preview"
+    assert pages["deerflow-extension-cecemate-manual"]["id"] == "catalog/cecemate-manual"
     assert all(page.get("category") in CATEGORIES and page.get("icon") in ICONS for page in pages.values())
 
 

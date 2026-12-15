@@ -1,21 +1,30 @@
 "use client";
 
 import { PanelLeftCloseIcon, PanelLeftOpenIcon } from "lucide-react";
+import Image from "next/image";
 
 import { Button } from "@/components/ui/button";
 import { useSidebar } from "@/components/ui/sidebar";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 export function WorkspaceSidebarTrigger({
   className,
   onClick,
+  ceceMate = false,
   ...props
-}: React.ComponentProps<typeof Button>) {
+}: React.ComponentProps<typeof Button> & { ceceMate?: boolean }) {
   const { isMobile, open, openMobile, toggleSidebar } = useSidebar();
   const expanded = isMobile ? openMobile : open;
+  const label = expanded ? "收起导航" : "展开导航";
 
-  return (
+  const trigger = (
     <Button
+      aria-label={label}
       type="button"
       data-sidebar="trigger"
       data-slot="sidebar-trigger"
@@ -33,8 +42,31 @@ export function WorkspaceSidebarTrigger({
         toggleSidebar();
       }}
     >
-      {expanded ? <PanelLeftCloseIcon /> : <PanelLeftOpenIcon />}
+      {ceceMate ? (
+        <Image
+          alt=""
+          aria-hidden="true"
+          height={16}
+          src={`/images/cecemate-home/sidebar-${expanded ? "collapse" : "expand"}.svg`}
+          width={16}
+        />
+      ) : expanded ? (
+        <PanelLeftCloseIcon />
+      ) : (
+        <PanelLeftOpenIcon />
+      )}
       <span className="sr-only">Toggle Sidebar</span>
     </Button>
+  );
+
+  if (!ceceMate) return trigger;
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{trigger}</TooltipTrigger>
+      <TooltipContent className="home-nav-tooltip" side="bottom" sideOffset={8}>
+        {label}
+      </TooltipContent>
+    </Tooltip>
   );
 }

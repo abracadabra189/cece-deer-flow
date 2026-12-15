@@ -1,5 +1,16 @@
 ---
 name: data-analysis
+catalog_category: general_tool
+reference_cases: []
+starter_prompt: 请分析我上传的表格，检查数据质量、汇总关键指标，并整理主要发现。
+starter_references: []
+display_description: 对上传或引用的表格做字段理解、缺失与异常处理、分组聚合、同比环比与占比计算，识别趋势与异常点，并给出可读的结论说明。输出可附带图表，便于直接嵌入报告。
+example_queries:
+  - data-analysis_query1
+  - data-analysis_query2
+  - data-analysis_query3
+icon_path: /images/skills/data-analysis.svg
+display_name: 数据分析
 description: Use this skill when the user uploads Excel (.xlsx/.xls) or CSV files and wants to perform data analysis, generate statistics, create summaries, pivot tables, SQL queries, or any form of structured data exploration. Supports multi-sheet Excel workbooks, aggregation, filtering, joins, and exporting results to CSV/JSON/Markdown.
 ---
 

@@ -2,7 +2,7 @@ import { fetch } from "@/core/api/fetcher";
 import { getBackendBaseURL } from "@/core/config";
 
 import { isErrorDetailRecord, readSkillErrorDetail } from "./error-detail";
-import type { Skill, SkillLoadDiagnostic } from "./type";
+import type { FeaturedSkill, Skill, SkillLoadDiagnostic } from "./type";
 
 // Keep this in lockstep with `_MAX_SKILL_ARCHIVE_UPLOAD_BYTES` in
 // `backend/app/gateway/routers/skills.py`; nginx and Ingress allow 101 MiB so
@@ -147,6 +147,24 @@ export async function loadSkills() {
   }
   const json = await skills.json();
   return json.skills as Skill[];
+}
+
+export async function loadFeaturedSkills(): Promise<FeaturedSkill[]> {
+  const response = await fetch(`${getBackendBaseURL()}/api/skills/featured`, {
+    cache: "no-store",
+  });
+  // This endpoint is introduced by the CeCeMate home page. Older Gateways do
+  // not provide it yet, so the section stays hidden until backend support is
+  // deployed instead of falling back to fabricated catalog content.
+  if (response.status === 404) return [];
+  if (!response.ok) {
+    const detail = await readErrorDetail(response);
+    throw new SkillRequestError(response.status, detail.message, detail);
+  }
+  const json = (await response.json()) as { featured_skills?: unknown };
+  return Array.isArray(json.featured_skills)
+    ? (json.featured_skills as FeaturedSkill[])
+    : [];
 }
 
 export async function enableSkill(skillName: string, enabled: boolean) {

@@ -1,27 +1,11 @@
 "use client";
 
-import {
-  type Sidebar,
-  SidebarHeader,
-  SidebarContent,
-  SidebarFooter,
-  SidebarRail,
-  useSidebar,
-} from "@/components/ui/sidebar";
+import { type Sidebar } from "@/components/ui/sidebar";
 import { useThreadActivity } from "@/core/threads/activity";
 
-import { WorkspaceChannelsList } from "./channels/workspace-channels-list";
-import { PluginNavigation } from "./plugin-navigation";
-import { ProjectsSection } from "./projects-section";
-import { RecentChatList } from "./recent-chat-list";
+import { HomeNavigation } from "./cecemate/home-navigation";
 import { ThreadDeleteDialogProvider } from "./thread-delete-dialog";
-import { WorkspaceHeader } from "./workspace-header";
-import { WorkspaceNavChatList } from "./workspace-nav-chat-list";
-import { WorkspaceNavMenu } from "./workspace-nav-menu";
-import {
-  WorkspaceSidebarFrame,
-  useWorkspaceSidebarExpanded,
-} from "./workspace-sidebar-frame";
+import { WorkspaceSidebarFrame } from "./workspace-sidebar-frame";
 
 export function WorkspaceSidebar({
   ...props
@@ -32,36 +16,14 @@ export function WorkspaceSidebar({
   useThreadActivity();
   return (
     <ThreadDeleteDialogProvider>
-      <WorkspaceSidebarFrame variant="sidebar" collapsible="icon" {...props}>
-        <WorkspaceSidebarContents />
+      <WorkspaceSidebarFrame
+        variant="sidebar"
+        collapsible="icon"
+        className="cece-home-sidebar"
+        {...props}
+      >
+        <HomeNavigation />
       </WorkspaceSidebarFrame>
     </ThreadDeleteDialogProvider>
-  );
-}
-
-function WorkspaceSidebarContents() {
-  const isSidebarOpen = useWorkspaceSidebarExpanded();
-  const { isMobile } = useSidebar();
-  return (
-    <>
-      <SidebarHeader className="py-0">
-        <WorkspaceHeader />
-      </SidebarHeader>
-      <SidebarContent>
-        <WorkspaceNavChatList />
-        <PluginNavigation />
-        <WorkspaceChannelsList />
-        {isSidebarOpen && (
-          <>
-            <ProjectsSection />
-            <RecentChatList />
-          </>
-        )}
-      </SidebarContent>
-      <SidebarFooter>
-        <WorkspaceNavMenu />
-      </SidebarFooter>
-      {!isMobile && <SidebarRail />}
-    </>
   );
 }

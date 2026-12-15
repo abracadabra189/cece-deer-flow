@@ -1,6 +1,8 @@
 import type { Message } from "@langchain/langgraph-sdk";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   CheckIcon,
+  FileIcon,
   Loader2Icon,
   PencilIcon,
   ThumbsDownIcon,
@@ -10,6 +12,7 @@ import {
 import {
   memo,
   useCallback,
+  useEffect,
   useId,
   useMemo,
   useState,
@@ -22,6 +25,7 @@ import {
   MessageContent as AIElementMessageContent,
   MessageToolbar,
 } from "@/components/ai-elements/message";
+import { Shimmer } from "@/components/ai-elements/shimmer";
 import { Task, TaskTrigger } from "@/components/ai-elements/task";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -36,10 +40,16 @@ import {
   resolveMessageImageURL,
 } from "@/core/artifacts/utils";
 import {
+  backgroundTasksQueryKey,
+  isActiveBackgroundTask,
+  useBackgroundTasks,
+} from "@/core/background-tasks";
+import {
   type RetrievalSource,
   extractCitationSources,
 } from "@/core/citations/sources";
 import { readConversationReferences } from "@/core/conversation-references";
+import { useMcpTasksEnabled } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 import {
   extractContentFromMessage,
@@ -56,18 +66,16 @@ import {
   resolveSlashSkillDisplay,
 } from "@/core/skills";
 import { useSkills } from "@/core/skills/hooks";
+import { skillDisplayName } from "@/core/skills/visibility";
 import { pathOfThread } from "@/core/threads/utils";
 import { isIMEComposing } from "@/lib/ime";
 import { cn } from "@/lib/utils";
 
-import { useArtifacts } from "../artifacts/context";
-import { WorkspaceChangeBadge } from "../changes";
 import { CitationSourcesPanel } from "../citations/citation-sources-panel";
 import { KnowledgeSourcesPanel } from "../citations/knowledge-source";
 import { ConversationReferenceChip } from "../conversation-references/conversation-reference-chip";
 import { CopyButton } from "../copy-button";
-import { FileName } from "../file-name";
-import { FileTypeIcon } from "../file-type-icon";
+import { referenceToken } from "../mentions/inline-references";
 import { ReferenceAttachmentSummary } from "../sidecar/reference-attachments";
 import { SlashSkillChip } from "../slash-skill-chip";
 import { Tooltip } from "../tooltip";
@@ -147,6 +155,71 @@ function FeedbackButtons({
   );
 }
 
+function messageSkillReferenceIds(message: Message): string[] {
+  const value = (
+    message.additional_kwargs as { skill_references?: unknown } | undefined
+  )?.skill_references;
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (item): item is string => typeof item === "string" && item.length > 0,
+  );
+}
+
+function SkillReferenceCopyButton({
+  clipboardData,
+  skillIds,
+}: {
+  clipboardData: string;
+  skillIds: string[];
+}) {
+  const { skills } = useSkills();
+  const referenceClipboardData = useMemo(() => {
+    let result = clipboardData;
+    for (const skillId of skillIds) {
+      const skill = skills.find((item) => item.name === skillId);
+      const fallbackLabel =
+        skillIds.length === 1 ? /^@([^\s]+)/u.exec(result)?.[1] : undefined;
+      const label = skill
+        ? skillDisplayName(skill)
+        : (fallbackLabel ?? skillId);
+      const token = referenceToken("skill", skillId, label);
+      const labels = [...new Set([label, skillId])];
+      const matchedLabel = labels.find((item) => result.includes(`@${item}`));
+      if (matchedLabel) {
+        result = result.replace(`@${matchedLabel}`, token);
+      } else {
+        result = `${token} ${result}`.trim();
+      }
+    }
+    return result;
+  }, [clipboardData, skillIds, skills]);
+
+  return (
+    <CopyButton
+      clipboardData={clipboardData}
+      referenceClipboardData={referenceClipboardData}
+    />
+  );
+}
+
+function HumanMessageCopyButton({
+  clipboardData,
+  message,
+}: {
+  clipboardData: string;
+  message: Message;
+}) {
+  const skillIds = useMemo(() => messageSkillReferenceIds(message), [message]);
+  return skillIds.length ? (
+    <SkillReferenceCopyButton
+      clipboardData={clipboardData}
+      skillIds={skillIds}
+    />
+  ) : (
+    <CopyButton clipboardData={clipboardData} />
+  );
+}
+
 export function MessageListItem({
   className,
   message,
@@ -157,7 +230,6 @@ export function MessageListItem({
   artifactPaths = [],
   knowledgeSources = [],
   showCopyButton = true,
-  showWorkspaceChanges = false,
   durationSeconds,
   canEdit = false,
   editLockedByGoal = false,
@@ -173,6 +245,7 @@ export function MessageListItem({
   feedback?: FeedbackData | null;
   runId?: string;
   showCopyButton?: boolean;
+  /** @deprecated Completion summaries no longer expose workspace file changes. */
   showWorkspaceChanges?: boolean;
   durationSeconds?: number;
   canEdit?: boolean;
@@ -231,8 +304,6 @@ export function MessageListItem({
         threadId={threadId}
         artifactPaths={artifactPaths}
         knowledgeSources={knowledgeSources}
-        runId={runId}
-        showWorkspaceChanges={showWorkspaceChanges}
         durationSeconds={durationSeconds}
         editState={
           isHuman && isEditing
@@ -251,15 +322,24 @@ export function MessageListItem({
         <MessageToolbar
           className={cn(
             isHuman
-              ? "absolute right-0 -bottom-9 left-0 justify-end"
+              ? "mt-1 w-full justify-end rounded-md px-0.5"
               : "absolute right-0 bottom-0 left-0",
             // focus-within: a keyboard user tabbing to a button sees it.
             "z-20 opacity-0 transition-opacity delay-200 duration-300 group-hover/conversation-message:opacity-100 focus-within:opacity-100",
+            isHuman &&
+              "[&_button:focus-visible]:bg-[#edf3ff] [&_button:hover]:bg-[#edf3ff] [&_button:hover]:text-[#2563eb]",
           )}
           data-testid="message-toolbar"
         >
           <div className="pointer-events-auto flex gap-1">
-            <CopyButton clipboardData={copyData} />
+            {isHuman ? (
+              <HumanMessageCopyButton
+                clipboardData={copyData}
+                message={message}
+              />
+            ) : (
+              <CopyButton clipboardData={copyData} />
+            )}
             {canEdit && isHuman && onEditAndRegenerate && !isEditing && (
               <Tooltip content={t.common.editAndRerun}>
                 <Button
@@ -404,6 +484,103 @@ function HumanSlashSkillText({ content }: { content: string }) {
   );
 }
 
+const LEGACY_BACKGROUND_TASK_SUBMISSION_TEXT =
+  "已提交后台取数任务。取数完成后会在当前会话继续处理。";
+
+function readBackgroundTaskSubmission(
+  message: Message,
+  content: string,
+): { taskId: string | null } | null {
+  if (message.type !== "ai") {
+    return null;
+  }
+  const submission = (
+    message.additional_kwargs as
+      | { background_task_submission?: unknown }
+      | undefined
+  )?.background_task_submission;
+  if (submission && typeof submission === "object") {
+    const taskId = (submission as { task_id?: unknown }).task_id;
+    if (typeof taskId === "string" && taskId.trim().length > 0) {
+      return { taskId: taskId.trim() };
+    }
+  }
+  if (content.trim() === LEGACY_BACKGROUND_TASK_SUBMISSION_TEXT) {
+    return { taskId: null };
+  }
+  return null;
+}
+
+function BackgroundTaskSubmissionText({
+  threadId,
+  content,
+  taskId,
+  isLoading,
+  components,
+}: {
+  threadId: string;
+  content: string;
+  taskId: string | null;
+  isLoading: boolean;
+  components: Record<string, unknown>;
+}) {
+  const queryClient = useQueryClient();
+  const { enabled: mcpTasksEnabled } = useMcpTasksEnabled();
+  const tasksQuery = useBackgroundTasks(threadId, {
+    enabled: mcpTasksEnabled,
+  });
+
+  useEffect(() => {
+    if (!mcpTasksEnabled || !threadId) {
+      return;
+    }
+    const alreadyKnown =
+      taskId !== null &&
+      Boolean(tasksQuery.data?.some((task) => task.task_id === taskId));
+    if (!alreadyKnown) {
+      void queryClient.invalidateQueries({
+        queryKey: backgroundTasksQueryKey(threadId),
+        exact: true,
+      });
+    }
+  }, [mcpTasksEnabled, queryClient, taskId, threadId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const isRunning = useMemo(() => {
+    if (!mcpTasksEnabled) {
+      return false;
+    }
+    const tasks = tasksQuery.data;
+    if (taskId !== null) {
+      const matched = tasks?.find((task) => task.task_id === taskId);
+      if (matched) {
+        return isActiveBackgroundTask(matched);
+      }
+      return tasksQuery.isPending;
+    }
+    return Boolean(tasks?.some(isActiveBackgroundTask));
+  }, [mcpTasksEnabled, taskId, tasksQuery.data, tasksQuery.isPending]);
+
+  if (isRunning) {
+    return (
+      <div
+        className="my-3 text-sm"
+        data-testid="background-task-submission-shimmer"
+      >
+        <Shimmer duration={1.5}>{content}</Shimmer>
+      </div>
+    );
+  }
+
+  return (
+    <MarkdownContent
+      content={content}
+      isLoading={isLoading}
+      className="my-3"
+      components={components}
+    />
+  );
+}
+
 function MessageContent_({
   className,
   message,
@@ -411,8 +588,6 @@ function MessageContent_({
   threadId,
   artifactPaths,
   knowledgeSources = [],
-  runId,
-  showWorkspaceChanges = false,
   durationSeconds,
   editState,
 }: {
@@ -422,7 +597,7 @@ function MessageContent_({
   threadId: string;
   artifactPaths: readonly string[];
   knowledgeSources?: readonly RetrievalSource[];
-  runId?: string;
+  /** @deprecated Completion summaries no longer expose workspace file changes. */
   showWorkspaceChanges?: boolean;
   durationSeconds?: number;
   editState?: {
@@ -498,6 +673,10 @@ function MessageContent_({
     () =>
       isHuman ? [] : extractCitationSources(contentToDisplay, knowledgeSources),
     [contentToDisplay, isHuman, knowledgeSources],
+  );
+  const backgroundTaskSubmission = useMemo(
+    () => readBackgroundTaskSubmission(message, contentToDisplay),
+    [message, contentToDisplay],
   );
 
   const filesList =
@@ -646,22 +825,25 @@ function MessageContent_({
         </MessageReasoning>
       )}
       <MessageArtifactPathsContext.Provider value={artifactPaths}>
-        <MarkdownContent
-          content={contentToDisplay}
-          isLoading={isLoading}
-          className="my-3"
-          components={components}
-        />
+        {backgroundTaskSubmission ? (
+          <BackgroundTaskSubmissionText
+            threadId={threadId}
+            content={contentToDisplay}
+            taskId={backgroundTaskSubmission.taskId}
+            isLoading={isLoading}
+            components={components}
+          />
+        ) : (
+          <MarkdownContent
+            content={contentToDisplay}
+            isLoading={isLoading}
+            className="my-3"
+            components={components}
+          />
+        )}
       </MessageArtifactPathsContext.Provider>
       <CitationSourcesPanel sources={citationSources} />
       <KnowledgeSourcesPanel content={contentToDisplay} />
-      {message.type === "ai" && showWorkspaceChanges && (
-        <WorkspaceChangeBadge
-          threadId={threadId}
-          runId={runId}
-          disabled={isLoading}
-        />
-      )}
     </AIElementMessageContent>
   );
 }
@@ -754,7 +936,6 @@ function RichFileCard({
   threadId: string;
 }) {
   const { t } = useI18n();
-  const { select, setOpen } = useArtifacts();
   const isUploading = file.status === "uploading";
   const isImage = isImageFile(file.filename);
 
@@ -763,10 +944,12 @@ function RichFileCard({
       <div className="bg-background border-border/40 flex max-w-50 min-w-30 flex-col gap-1 rounded-lg border p-3 opacity-60 shadow-sm">
         <div className="flex items-start gap-2">
           <Loader2Icon className="text-muted-foreground mt-0.5 size-4 shrink-0 animate-spin" />
-          <FileName
-            filename={file.filename}
-            className="text-foreground text-sm font-medium"
-          />
+          <span
+            className="text-foreground truncate text-sm font-medium"
+            title={file.filename}
+          >
+            {file.filename}
+          </span>
         </div>
         <div className="flex items-center justify-between gap-2">
           <Badge
@@ -807,26 +990,28 @@ function RichFileCard({
   }
 
   return (
-    <button
-      type="button"
-      aria-label={`${file.filename} ${getFileTypeLabel(file.filename)} · ${formatBytes(file.size)}`}
-      onClick={() => {
-        select(file.path!);
-        setOpen(true);
-      }}
-      className="bg-background border-border hover:bg-accent focus-visible:ring-ring flex max-w-64 min-w-40 items-center gap-3 rounded-xl border p-3 text-left transition-colors outline-none focus-visible:ring-2"
-    >
-      <FileTypeIcon filename={file.filename} />
-      <span className="min-w-0">
-        <FileName
-          filename={file.filename}
-          className="text-foreground text-sm font-medium"
-        />
-        <span className="text-muted-foreground mt-1 block text-xs">
-          {getFileTypeLabel(file.filename)} · {formatBytes(file.size)}
+    <div className="bg-background border-border/40 flex max-w-50 min-w-30 flex-col gap-1 rounded-lg border p-3 shadow-sm">
+      <div className="flex items-start gap-2">
+        <FileIcon className="text-muted-foreground mt-0.5 size-4 shrink-0" />
+        <span
+          className="text-foreground truncate text-sm font-medium"
+          title={file.filename}
+        >
+          {file.filename}
         </span>
-      </span>
-    </button>
+      </div>
+      <div className="flex items-center justify-between gap-2">
+        <Badge
+          variant="secondary"
+          className="rounded px-1.5 py-0.5 text-[10px] font-normal"
+        >
+          {getFileTypeLabel(file.filename)}
+        </Badge>
+        <span className="text-muted-foreground text-[10px]">
+          {formatBytes(file.size)}
+        </span>
+      </div>
+    </div>
   );
 }
 

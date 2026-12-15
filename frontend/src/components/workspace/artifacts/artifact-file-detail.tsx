@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   Code2Icon,
   CopyIcon,
+  DownloadIcon,
   EyeIcon,
   LoaderIcon,
   PackageIcon,
@@ -10,7 +11,7 @@ import {
   RotateCcwIcon,
   SaveIcon,
   SquareArrowOutUpRightIcon,
-  XIcon,
+  ArrowLeftIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -68,11 +69,9 @@ import {
 import { env } from "@/env";
 import { cn } from "@/lib/utils";
 
-import { FileTypeIcon } from "../file-type-icon";
 import { useThread } from "../messages/context";
 import { Tooltip } from "../tooltip";
 
-import { ArtifactDownloadButton } from "./artifact-download-button";
 import {
   ArtifactFilePreview,
   ArtifactPreviewError,
@@ -83,12 +82,25 @@ import { PluginArtifactPreview } from "./plugin-artifact-preview";
 import { useArtifactSelection } from "./use-artifact-selection";
 
 const WRITE_FILE_PREVIEW_REFRESH_INTERVAL_MS = 3000;
+const CECE_IMAGE_EXTENSIONS = new Set([
+  "apng",
+  "avif",
+  "bmp",
+  "gif",
+  "ico",
+  "jpg",
+  "jpeg",
+  "png",
+  "webp",
+]);
 
 export function ArtifactFileDetail({
+  ceceMate = false,
   className,
   filepath: filepathFromProps,
   threadId,
 }: {
+  ceceMate?: boolean;
   className?: string;
   filepath: string;
   threadId: string;
@@ -99,8 +111,8 @@ export function ArtifactFileDetail({
   const isAdmin = user?.system_role === "admin";
   const {
     artifacts,
-    setOpen,
     select,
+    returnToList,
     drafts,
     setDrafts,
     editingPath,
@@ -120,7 +132,8 @@ export function ArtifactFileDetail({
   );
   const filepath = parsedWriteFile?.path ?? filepathFromProps;
   const filename = getFileName(filepath);
-  const { match: pluginPreview } = useArtifactPreviewRenderer(filepath);
+  const { match: pluginPreview, isLoading: pluginPreviewLoading } =
+    useArtifactPreviewRenderer(filepath);
   // Keep these local because ChatBox replaces context artifacts with thread state.
   const [openedPresentedFilepaths, setOpenedPresentedFilepaths] = useState<
     string[]
@@ -182,6 +195,10 @@ export function ArtifactFileDetail({
   const canPreviewInBrowser = useMemo(() => {
     return canBrowserPreviewFile(filepath);
   }, [filepath]);
+  const isCeceImage = useMemo(
+    () => ceceMate && CECE_IMAGE_EXTENSIONS.has(getFileExtension(filepath)),
+    [ceceMate, filepath],
+  );
   const isTabular = getTabularDelimiter(language) !== null;
   const isSupportPreview =
     language === "html" || language === "markdown" || isTabular;
@@ -310,6 +327,36 @@ export function ArtifactFileDetail({
     return !isDirty || window.confirm(t.artifactEditing.discardChanges);
   }, [isDirty, t.artifactEditing.discardChanges]);
 
+  const handleInstallSkill = useCallback(async () => {
+    if (isInstalling) return;
+    setIsInstalling(true);
+    try {
+      const result = await installSkill({
+        thread_id: threadId,
+        path: filepath,
+      });
+      if (result.success) {
+        toast.success(result.message);
+      } else {
+        toast.error(result.message ?? "Failed to install skill");
+      }
+    } catch (error) {
+      console.error("Failed to install skill:", error);
+      toast.error(
+        error instanceof SkillRequestError && error.isAdminRequired
+          ? t.settings.skills.installAdminRequired
+          : "Failed to install skill",
+      );
+    } finally {
+      setIsInstalling(false);
+    }
+  }, [
+    filepath,
+    isInstalling,
+    t.settings.skills.installAdminRequired,
+    threadId,
+  ]);
+
   const discardDraft = useCallback(() => {
     const hasCompleteContent =
       !truncated && content !== undefined && sha256 !== undefined;
@@ -437,37 +484,21 @@ export function ArtifactFileDetail({
     threadId,
   ]);
 
-  const handleInstallSkill = useCallback(async () => {
-    if (isInstalling) return;
-
-    setIsInstalling(true);
-    try {
-      const result = await installSkill({
-        thread_id: threadId,
-        path: filepath,
-      });
-      if (result.success) {
-        toast.success(result.message);
-      } else {
-        toast.error(result.message ?? "Failed to install skill");
-      }
-    } catch (error) {
-      console.error("Failed to install skill:", error);
-      if (error instanceof SkillRequestError && error.isAdminRequired) {
-        toast.error(t.settings.skills.installAdminRequired);
-      } else {
-        toast.error("Failed to install skill");
-      }
-    } finally {
-      setIsInstalling(false);
-    }
-  }, [threadId, filepath, isInstalling, t]);
   return (
-    <Artifact className={cn("@container/artifact", className)}>
-      <ArtifactHeader className="shrink-0 flex-wrap gap-x-2 gap-y-1 px-2 @lg/artifact:grid @lg/artifact:grid-cols-[minmax(0,1fr)_auto_auto]">
-        <div className="flex min-w-0 basis-full items-center gap-1">
-          <FileTypeIcon filename={filepath} compact />
-          <ArtifactTitle className="min-w-0">
+    <Artifact
+      className={cn(
+        "overflow-hidden rounded-none border-[#dfe6f3] bg-white shadow-none",
+        className,
+      )}
+    >
+      <ArtifactHeader
+        className={cn(
+          "border-b border-[#e5eaf5] bg-[#fbfcff] px-2",
+          ceceMate && "hidden",
+        )}
+      >
+        <div className="flex items-center gap-2">
+          <ArtifactTitle>
             {isWriteFile ? (
               <div className="px-2 wrap-anywhere">{filename}</div>
             ) : (
@@ -488,10 +519,14 @@ export function ArtifactFileDetail({
                 >
                   <SelectValue placeholder="Select a file" />
                 </SelectTrigger>
-                <SelectContent className="max-w-[calc(100vw-2rem)] wrap-anywhere select-none">
+                <SelectContent className="border-[#dfe6f3] bg-white text-[#26324a] shadow-[0_8px_24px_rgb(20_32_64_/_0.12)] select-none">
                   <SelectGroup>
                     {artifactOptions.map((option) => (
-                      <SelectItem key={option} value={option}>
+                      <SelectItem
+                        className="focus:bg-[#eef3ff] focus:text-[#2563eb] data-[state=checked]:bg-[#eef3ff] data-[state=checked]:text-[#2563eb]"
+                        key={option}
+                        value={option}
+                      >
                         {getFileName(option)}
                       </SelectItem>
                     ))}
@@ -618,7 +653,7 @@ export function ArtifactFileDetail({
                       isInstalling ||
                       env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true"
                     }
-                    onClick={handleInstallSkill}
+                    onClick={() => void handleInstallSkill()}
                   />
                 </Tooltip>
               )}
@@ -670,16 +705,32 @@ export function ArtifactFileDetail({
               />
             )}
             {!isEditing && !isWriteFile && (
-              <ArtifactDownloadButton
-                filepath={filepath}
-                threadId={threadId}
-                isMock={isMock}
-                compact
+              <ArtifactAction
+                icon={DownloadIcon}
+                label={t.common.download}
+                tooltip={
+                  isTabular && isDirty
+                    ? t.artifactTable.savedVersion
+                    : t.common.download
+                }
+                onClick={() => {
+                  const w = window.open(
+                    urlOfArtifact({
+                      filepath,
+                      threadId,
+                      download: true,
+                      isMock,
+                    }),
+                    "_blank",
+                    "noopener,noreferrer",
+                  );
+                  if (w) w.opener = null;
+                }}
               />
             )}
             <ArtifactAction
-              icon={XIcon}
-              label={t.common.close}
+              icon={ArrowLeftIcon}
+              label={t.common.backToArtifactList}
               onClick={() => {
                 if (
                   !hasUnsavedDrafts ||
@@ -687,10 +738,10 @@ export function ArtifactFileDetail({
                 ) {
                   setDrafts({});
                   setEditingPath(null);
-                  setOpen(false);
+                  returnToList();
                 }
               }}
-              tooltip={t.common.close}
+              tooltip={t.common.backToArtifactList}
             />
           </ArtifactActions>
         </div>
@@ -776,9 +827,22 @@ export function ArtifactFileDetail({
                 {visibleContent}
               </pre>
             )}
-          {!isCodeFile && canPreviewInBrowser && (
+          {!isCodeFile && canPreviewInBrowser && isCeceImage && (
+            <div className="cecemate-artifact-image-preview">
+              {/* Generated artifact URLs are dynamic and must render at their natural aspect ratio. */}
+              {}
+              <img
+                alt={getFileName(filepath)}
+                src={urlOfArtifact({ filepath, threadId, isMock })}
+              />
+            </div>
+          )}
+          {!isCodeFile && canPreviewInBrowser && !isCeceImage && (
             <iframe
-              className="size-full"
+              className={cn(
+                "size-full",
+                ceceMate && "cecemate-artifact-browser-preview",
+              )}
               // PDFs render WITHOUT the sandbox attribute: Chromium blocks
               // its built-in PDF viewer inside ``sandbox=""``. This is safe
               // because the endpoint declares ``application/pdf`` and sends
@@ -794,14 +858,26 @@ export function ArtifactFileDetail({
               title={filename}
             />
           )}
-          {!isCodeFile && !canPreviewInBrowser && (
-            <PluginArtifactPreview
-              filepath={filepath}
-              threadId={threadId}
-              isMock={isMock}
-              isRunning={thread.isLoading}
-            />
-          )}
+          {!isCodeFile &&
+            !canPreviewInBrowser &&
+            (!ceceMate || Boolean(pluginPreview) || pluginPreviewLoading) && (
+              <PluginArtifactPreview
+                filepath={filepath}
+                threadId={threadId}
+                isMock={isMock}
+                isRunning={thread.isLoading}
+              />
+            )}
+          {!isCodeFile &&
+            !canPreviewInBrowser &&
+            ceceMate &&
+            !pluginPreview &&
+            !pluginPreviewLoading && (
+              <div className="cecemate-artifact-unsupported">
+                <span aria-hidden="true" />
+                <p>文件格式不支持预览</p>
+              </div>
+            )}
         </div>
       </ArtifactContent>
     </Artifact>

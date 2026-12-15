@@ -183,7 +183,7 @@ test("resume keeps paused send context, clears stale pending state, and never su
     checkpoint: null,
     streamResumable: true,
     streamMode: ["values"],
-    config: { recursion_limit: 1000 },
+    config: { recursion_limit: 2000 },
     context: {
       model_name: "paused-model",
       conversation_references: ["authorized-thread"],

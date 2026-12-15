@@ -14,49 +14,6 @@ import { bundledCopy } from "@/core/extensions/documentation";
 import type { Translations } from "./types";
 
 export const zhCN: Translations = {
-  sharing: {
-    title: "分享会话",
-    description: "任何持有链接的人都可以免登录查看此快照。",
-    scope:
-      "包含可见对话、工具执行结果和已展示的产物文件。后续修改不会同步到快照。撤销可停止后续访问，已下载或复制的内容仍由接收方保留。",
-    expiry: "链接有效期",
-    hour: "1 小时",
-    day: "1 天",
-    week: "7 天",
-    month: "30 天",
-    create: "创建快照链接",
-    working: "正在处理…",
-    link: "分享链接",
-    copy: "复制链接",
-    copied: "已复制",
-    links: "已创建的链接",
-    noLinks: "尚未创建分享链接。",
-    revoke: "撤销",
-    revoked: "已撤销",
-    expired: "已过期",
-    expires: "到期时间",
-    loading: "加载中…",
-    failed: "操作未完成，请重试。",
-    unavailable: "此服务器暂不支持分享。",
-    conflict:
-      "请在当前任务结束后分享。如果任务已经结束，请刷新页面或撤销旧链接后重试。",
-    tooLarge: "此会话或其产物超过分享大小限制。",
-    readOnly: "只读快照",
-    fork: "复制到我的工作区继续",
-    forking: "正在复制…",
-    missing: "此分享链接已过期、被撤销或无法访问。",
-    retry: "重试",
-    artifacts: "产物",
-    download: "下载",
-    preview: "预览",
-    close: "关闭预览",
-    you: "用户",
-    assistant: "助手",
-    tool: "工具执行结果",
-    noPreview: "请下载后打开此文件。",
-    previewNote: "静态预览。交互内容可能需要下载文件后查看。",
-    previewLimited: "预览仅显示前 512 KiB，下载可查看完整文件。",
-  },
   usage: {
     title: "Token 用量",
     description: "查看输入、输出及缓存命中 Token 用量。",
@@ -190,11 +147,6 @@ export const zhCN: Translations = {
       },
     },
     catalog: {
-      officePreview: bundledCopy("deerflow-extension-office-preview", "zh-CN"),
-      workspaceSearch: bundledCopy(
-        "deerflow-extension-workspace-search",
-        "zh-CN",
-      ),
       agentTeams: bundledCopy("deerflow-extension-agent-teams", "zh-CN"),
       bookmarks: bundledCopy("deerflow-extension-bookmarks", "zh-CN"),
       context: bundledCopy("deerflow-extension-jev-context", "zh-CN"),
@@ -217,10 +169,6 @@ export const zhCN: Translations = {
       ),
       knowledgeCenter: bundledCopy(
         "deerflow-extension-knowledge-center",
-        "zh-CN",
-      ),
-      skillEvolution: bundledCopy(
-        "deerflow-extension-skill-evolution",
         "zh-CN",
       ),
       lightrag: bundledCopy("deerflow-extension-lightrag", "zh-CN"),
@@ -349,14 +297,17 @@ export const zhCN: Translations = {
     share: "分享",
     openInNewWindow: "在新窗口打开",
     close: "关闭",
+    back: "返回",
+    backToArtifactList: "返回结果区产物列表",
     more: "更多",
     search: "搜索",
     loadMore: "加载更多",
-    scrollToBottom: "滚动到底部",
     showingOf: (loaded, total) => `已显示 ${loaded} / 共 ${total}`,
     download: "下载",
     thinking: "思考",
     artifacts: "文件",
+    resultArea: "结果区",
+    resultArtifacts: "产物",
     public: "公共",
     custom: "自定义",
     notAvailableInDemoMode: "在演示模式下不可用",
@@ -383,6 +334,8 @@ export const zhCN: Translations = {
       "重新运行只恢复对话状态，不会撤销文件、Memory 或外部操作。",
     branch: "分叉",
     showArtifacts: "查看此对话的文件",
+    showResultArea: "查看此对话的结果区",
+    collapseResultArea: "收起结果区",
     browser: "浏览器",
     showBrowser: "打开浏览器面板",
   },
@@ -478,12 +431,6 @@ export const zhCN: Translations = {
   },
 
   artifactPreview: {
-    preparingDownload: "正在准备下载…",
-    retryDownload: "重试下载",
-    downloadFailed: "下载失败，请重试。",
-    downloadRequested: "已交给浏览器下载",
-    retry: "重新预览",
-    unavailable: "当前格式暂无可用预览，可下载原始文件查看。",
     loadingPreview: "正在准备预览...",
     resourcesUnavailable:
       "部分预览资源无法加载。可查看源代码或下载文件以获取完整内容。",
@@ -634,6 +581,8 @@ export const zhCN: Translations = {
     voiceInputPermissionDenied: "麦克风权限被拒绝。请允许麦克风访问后重试。",
     voiceInputMicrophoneUnavailable: "未检测到麦克风。请检查设备输入后重试。",
     voiceInputTooLarge: "录音超过大小限制，请缩短录音后重试。",
+    voiceInputUnsupportedLanguage: "当前语言不支持语音识别，请切换语言后重试。",
+    voiceInputNetworkError: "语音识别服务连接失败，请稍后重试。",
     voiceInputUnavailable: "语音输入已停用，草稿已保留。",
     voiceInputNoSpeech: "没有检测到语音，请重试。",
     voiceInputFailed: "语音输入失败，请重试。",
@@ -821,6 +770,15 @@ export const zhCN: Translations = {
     scheduledTasks: "定时任务",
     agentsDisabledTooltip: "功能未启用",
   },
+  taskGroups: {
+    title: "分组任务",
+    newTaskGroup: "新建分组",
+    namePlaceholder: "分组名称",
+    moveToTaskGroup: "移动到分组",
+    removeFromTaskGroup: "移出分组",
+    createFailed: "创建分组失败",
+    moveFailed: "移动任务失败",
+  },
 
   // 自定义智能体聊天中的知识库范围
   knowledge: {
@@ -880,7 +838,7 @@ export const zhCN: Translations = {
     deleteFailed: "删除项目失败",
     switchToGrouped: "按项目分组对话",
     switchToFlat: "显示平铺对话列表",
-    threads: "对话",
+    threads: "任务",
     threadsLoadFailed: "无法加载项目对话",
     untitled: "未命名",
     settings: "设置",
@@ -936,43 +894,8 @@ export const zhCN: Translations = {
     viewTrash: "回收站",
     documentsLoadFailed: "无法加载项目文档",
     threadFilesLoadFailed: "无法加载对话文件",
-    memoryTitle: "项目记忆",
-    memoryAutoExtract: "自动提取",
-    memoryDescription:
-      "从项目对话中提炼长期有效的事实，仅用于本项目。关闭自动提取会保留已有记忆；不再需要的内容可直接删除。自动提取需开启全局记忆功能。",
-    memoryEmpty: "还没有项目记忆。项目对话中形成的约定和经验会显示在这里。",
-    memoryPromote: "转入指令",
-    memoryPromoted: "已转入项目指令",
-    memorySaveFirst: "请先保存上方的指令修改，再转入记忆。",
-    memoryLoadFailed: "无法加载项目记忆。",
-    memoryActionFailed: "项目记忆更新失败，请刷新后重试。",
-    ruleTracking: {
-      track: "跟踪为规则",
-      tracked: "已跟踪此规则",
-      history: "已跟踪的规则",
-      pending: "待审核的变更",
-      pendingHint: "确认变更之前，现有规则继续生效。",
-      current: "当前规则",
-      quote: "对话原文",
-      effectiveDate: "生效日期",
-      retirementDate: "撤回日期",
-      replacement: "替换文本",
-      replacementHint:
-        "若要替换规则，请使用上方引用中的原文片段，最多 300 个字符。",
-      replace: "替换规则",
-      withdraw: "仅撤回",
-      ignore: "忽略建议",
-      more: "加载更多规则和变更",
-      unavailable: "源文本已不可用。",
-      active: "生效中",
-      superseded: "已替换",
-      withdrawn: "已撤回",
-      delete: "删除已跟踪的规则",
-      deleteLabel: (content) =>
-        content ? `删除已跟踪的规则：${content}` : "删除源文本不可用的规则",
-      deleteTitle: "要删除这条已跟踪的规则吗？",
-      deleteDescription: "此版本将从项目记忆和历史记录中删除，无法撤销。",
-    },
+    interimMemoryNotice:
+      "记忆目前仍为全局：在第三阶段之前，项目中讨论的内容仍可能进入你的全局记忆。",
   },
 
   trash: {
@@ -1693,14 +1616,6 @@ export const zhCN: Translations = {
 
   // Chats
   chats: {
-    runStatus: {
-      scheduled: "已设置定时任务",
-      queued: "排队中",
-      running: "运行中",
-      waiting: "等你回复",
-      completed: "已完成",
-      failed: "执行失败",
-    },
     deleteChat: "删除对话",
     deleteConfirm: (title) =>
       `确定删除“${title}”吗？这将删除对话及其文件，此操作不可撤销。`,
@@ -1790,19 +1705,7 @@ export const zhCN: Translations = {
     connect: "连接",
     modify: "修改",
     reconnect: "重新连接",
-    addConnection: "添加连接",
-    reconnectForNotifications: "重新绑定以接收通知",
-    unlinkMyAccount: "解绑我的账号",
-    accountUnlinked: "账号已解绑",
-    channelAdministration: "渠道管理",
-    disableChannel: "停用整个渠道",
-    disableTitle: (name: string) => `停用“${name}”渠道？`,
-    disableDescription: (name: string) =>
-      `这将停止“${name}”机器人，移除其运行配置，并解绑此服务器上连接到该机器人的所有账号。`,
-    adminSetupRequired: "请联系管理员配置此渠道。",
-    providerListUnavailable: "无法加载渠道列表。",
-    connectionListUnavailable: "无法加载已绑定的账号。",
-    runtimeSaved: "渠道设置已保存",
+    disconnect: "断开连接",
     connected: "已连接",
     notConnected: "未连接",
     pending: "待完成",
@@ -1885,7 +1788,6 @@ export const zhCN: Translations = {
         /^[A-Za-z0-9]/.test(provider)
           ? `正在等待 ${provider} 中的绑定消息…`
           : `正在等待${provider}中的绑定消息…`,
-      checkConnections: "发送命令后，可在设置中查看已绑定的账号。",
       connected: (provider: string) =>
         /^[A-Za-z0-9]/.test(provider)
           ? `${provider} 已连接`
@@ -1913,6 +1815,7 @@ export const zhCN: Translations = {
       wechat: "通过 DeerFlow Bot 接收微信 iLink 消息。",
       wecom: "通过 DeerFlow AI Bot 接收企业微信消息。",
     },
+    connectedAs: (name: string) => `已连接为 ${name}。`,
     scheduledUpdates: {
       supported: "定时任务通知：已支持，可在通知设置中管理",
       supportedAfterConnect: "定时任务通知：已支持，连接后可管理通知",
@@ -1922,7 +1825,7 @@ export const zhCN: Translations = {
 
   // Page titles (document title)
   pages: {
-    appName: "CECE",
+    appName: "CeCeMate",
     chats: "对话",
     newChat: "新对话",
     untitled: "未命名",
@@ -1995,21 +1898,6 @@ export const zhCN: Translations = {
     selectPlaceholder: "请选择...",
     answeredValue: (value: string) => `已回答：${value}`,
     approval: {
-      modeLabel: "工具权限",
-      modeAsk: "请求批准",
-      modeAuto: "自动审批",
-      modeFull: "完全访问",
-      askDescription: "需要审批的操作，由你批准后执行。",
-      autoDescription: "逐次审核操作；风险或授权需要你决定时，再请求批准。",
-      fullDescription: "跳过逐次审批，仍受部署规则和工具账户权限限制。",
-      approveThread: "本会话允许",
-      grantScope: "仅限此工具和完全相同的参数，可在“工具权限”中撤销。",
-      editArguments: "修改参数",
-      fullArguments: "完整参数",
-      invalidArguments: "请输入有效的 JSON 对象，服务端还会校验工具参数格式。",
-      revokeGrants: "撤销会话授权",
-      grantsRevoked: "已撤销会话授权",
-      childApproval: "子代理正在等待你的批准。",
       title: "工具调用需要审批",
       description:
         "继续前请检查每个操作。较长的值可能在显示时被截断，但省略的内容仍会完整参与执行。批准后将尝试执行工具，其他执行检查仍然有效。",
@@ -2033,19 +1921,6 @@ export const zhCN: Translations = {
   },
 
   uploads: {
-    status: {
-      pending: "待发送",
-      uploading: "上传中…",
-      uploaded: "上传成功",
-      failed: "上传失败",
-      cancelled: "已取消",
-    },
-    cancelUpload: "取消上传",
-    retryUpload: "重试上传",
-    notReady: "附件尚未就绪。请重试失败项或将其移除，然后重新发送。",
-    attachment: "附件",
-    image: "图片",
-    removeAttachment: (filename) => `移除附件：${filename}`,
     uploading: "上传中...",
     uploadingFiles: "文件上传中，请稍候...",
     limitsHint: (maxFiles: number, maxFileSize: string, maxTotalSize: string) =>
@@ -2074,6 +1949,7 @@ export const zhCN: Translations = {
     input: "输入",
     output: "输出",
     total: "总计",
+    unit: "tokens",
     view: "显示方式",
     unavailable:
       "暂无 Token 用量。只有模型成功返回且供应商提供 usage_metadata 时才会显示。",
@@ -2109,37 +1985,6 @@ export const zhCN: Translations = {
   },
 
   // Shortcuts
-  workspaceSearch: {
-    title: "搜索对话",
-    description: "查找历史对话和消息，或执行快捷操作。",
-    placeholder: "搜索标题和消息内容…",
-    open: "搜索",
-    all: "全部",
-    threads: "对话",
-    messages: "消息",
-    includeArchived: "包含已归档",
-    archived: "已归档",
-    recent: "最近对话",
-    searching: "正在搜索…",
-    indexing: "正在准备历史消息搜索，结果将自动显示。",
-    unavailable: "当前部署尚未启用消息搜索，可以搜索对话标题。",
-    unsupported: "当前视图暂不支持搜索。",
-    error: "搜索未能完成，请重试。",
-    empty: "没有找到匹配内容，试试其他关键词或包含已归档对话。",
-    more: "显示更多结果",
-    retry: "重试",
-    hint: "↑ ↓ 选择 · Enter 打开 · 输入 > 查找操作",
-    user: "你",
-    assistant: "助手",
-    context: "消息上下文",
-    returnToLatest: "返回最新消息",
-    loadingContext: "正在加载消息上下文…",
-    messageUnavailable: "这条消息已不可用，可返回对话查看当前历史。",
-    matchedMessage: "已定位消息",
-    earlier: "更早的消息",
-    later: "后续消息",
-    untitled: "未命名对话",
-  },
   shortcuts: {
     searchActions: "搜索操作...",
     noResults: "未找到结果。",
@@ -2793,6 +2638,9 @@ export const zhCN: Translations = {
     adminSetupRequiredTitle: "需要先完成管理员初始化",
     adminSetupRequiredDescription:
       "DeerFlow 需要先创建管理员账号，然后才能创建新的普通账号。",
+    externalOnlyTitle: "请从业务系统进入",
+    externalOnlyDescription:
+      "本部署已关闭账号密码登录。请返回带你过来的业务系统，从那里打开 DeerFlow —— 会话会自动建立，无需单独的账号或密码。",
     orContinueWith: "或使用以下方式登录",
     ssoHint: "如果你的账号使用单点登录（SSO），请改用下方的选项登录。",
     continueWith: (provider: string) => `使用 ${provider} 登录`,
@@ -2815,6 +2663,8 @@ export const zhCN: Translations = {
       invalid_email: "请输入有效的邮箱地址。",
       password_too_short: "密码至少需要 6 个字符。",
       registration_password_too_short: "密码至少需要 8 个字符。",
+      external_login_failed:
+        "该登录链接已失效（可能已过期或已被使用）。请返回业务系统重新进入 DeerFlow。",
     },
   },
 };

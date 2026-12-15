@@ -2,32 +2,17 @@
 
 import type { Message } from "@langchain/langgraph-sdk";
 import {
-  CheckIcon,
-  GraduationCapIcon,
-  LightbulbIcon,
   MessageSquareTextIcon,
   PaperclipIcon,
-  RocketIcon,
   Trash2Icon,
   XIcon,
-  ZapIcon,
 } from "lucide-react";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  type FormEvent,
-} from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { ConversationEmptyState } from "@/components/ai-elements/conversation";
 import {
   PromptInput,
-  PromptInputActionMenu,
-  PromptInputActionMenuContent,
-  PromptInputActionMenuItem,
-  PromptInputActionMenuTrigger,
   PromptInputAttachment,
   PromptInputAttachments,
   PromptInputBody,
@@ -50,14 +35,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  DropdownMenuGroup,
-  DropdownMenuLabel,
-} from "@/components/ui/dropdown-menu";
-import {
-  isArtifactRewriteClarification,
-  type ArtifactSelectionEdit,
-} from "@/core/artifacts/selection";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { hasPermission, PERMISSIONS } from "@/core/auth/permissions";
 import { useI18n } from "@/core/i18n/hooks";
@@ -69,10 +46,7 @@ import {
 import { useModels } from "@/core/models/hooks";
 import {
   getResolvedMode,
-  isThinkingRequired,
   reasoningEffortForMode,
-  resolveReasoningEffort,
-  supportsThinking as modelSupportsThinking,
 } from "@/core/models/reasoning";
 import type { Model } from "@/core/models/types";
 import { useLocalSettings } from "@/core/settings";
@@ -80,14 +54,12 @@ import {
   buildParentConversationContext,
   buildReferenceMessageMetadata,
   buildSidecarContextPrompt,
-  isSameSidecarContext,
 } from "@/core/sidecar";
 import { createSidecarThread } from "@/core/sidecar/api";
 import {
   useDeleteThread,
   useThreadMetadata,
   useThreadStream,
-  type ThreadStreamOptions,
 } from "@/core/threads/hooks";
 import {
   formatUploadSize,
@@ -101,7 +73,6 @@ import { cn } from "@/lib/utils";
 
 import { MessageList, MESSAGE_LIST_DEFAULT_PADDING_BOTTOM } from "../messages";
 import { useThread as useParentThread } from "../messages/context";
-import { ModeHoverGuide } from "../mode-hover-guide";
 import {
   ModelPicker,
   ModelPickerContent,
@@ -109,7 +80,6 @@ import {
 } from "../model-picker-content";
 import { Tooltip } from "../tooltip";
 
-import { ArtifactRewriteReview } from "./artifact-rewrite-review";
 import { type SidecarReference, useSidecar } from "./context";
 import { ReferenceAttachmentSummary } from "./reference-attachments";
 
@@ -130,8 +100,6 @@ function buildHiddenSidecarContextMessage({
     },
   } as Message;
 }
-
-type SidecarInputMode = NonNullable<ThreadStreamOptions["context"]["mode"]>;
 
 function promptMessageFiles(message: PromptInputMessage) {
   return message.files.flatMap((file) =>
@@ -155,8 +123,6 @@ export function SidecarPanel({ className }: { className?: string }) {
   const [queuedSubmit, setQueuedSubmit] = useState<{
     message: PromptInputMessage;
     references: SidecarReference[];
-    artifactEdit: ArtifactSelectionEdit | null;
-    onSent: () => void;
     // Settles the composer's submit with the queued send's outcome.
     resolve: () => void;
     reject: (error: unknown) => void;
@@ -235,24 +201,20 @@ export function SidecarPanel({ className }: { className?: string }) {
     env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true";
 
   useEffect(() => {
-    if (models.length === 0) {
-      return;
-    }
-
     const currentModel = models.find(
       (model) => model.name === sidecar.context.model_name,
     );
-    const fallbackModel = currentModel ?? models[0]!;
-    const nextModelName = fallbackModel.name;
-    const nextMode = getResolvedMode(sidecar.context.mode, fallbackModel);
-    const modeChanged = sidecar.context.mode !== nextMode;
-    const nextEffort = modeChanged
-      ? reasoningEffortForMode(nextMode, fallbackModel)
-      : resolveReasoningEffort(fallbackModel, sidecar.context.reasoning_effort);
+    const fallbackModel = currentModel ?? models[0];
+    const nextModelName = fallbackModel?.name ?? sidecar.context.model_name;
+    // Side conversations are intentionally quick follow-ups. Never inherit a
+    // heavier parent-chat mode; a model that mandates thinking is normalized
+    // by getResolvedMode instead.
+    const nextMode = getResolvedMode("flash", fallbackModel);
+    const nextEffort = reasoningEffortForMode(nextMode, fallbackModel);
 
     if (
       sidecar.context.model_name === nextModelName &&
-      !modeChanged &&
+      sidecar.context.mode === nextMode &&
       nextEffort === sidecar.context.reasoning_effort
     ) {
       return;
@@ -299,31 +261,16 @@ export function SidecarPanel({ className }: { className?: string }) {
       if (!model) {
         return;
       }
-      const nextMode = getResolvedMode(sidecar.context.mode, model);
-      const modeChanged = sidecar.context.mode !== nextMode;
+      const nextMode = getResolvedMode("flash", model);
       sidecar.setContext({
         ...sidecar.context,
         model_name: modelName,
         mode: nextMode,
-        reasoning_effort: modeChanged
-          ? reasoningEffortForMode(nextMode, model)
-          : resolveReasoningEffort(model, sidecar.context.reasoning_effort),
+        reasoning_effort: reasoningEffortForMode(nextMode, model),
       });
       setModelDialogOpen(false);
     },
     [models, sidecar],
-  );
-
-  const handleModeSelect = useCallback(
-    (mode: SidecarInputMode) => {
-      const nextMode = getResolvedMode(mode, selectedModel);
-      sidecar.setContext({
-        ...sidecar.context,
-        mode: nextMode,
-        reasoning_effort: reasoningEffortForMode(nextMode, selectedModel),
-      });
-    },
-    [sidecar, selectedModel],
   );
 
   const ensureSidecarThread = useCallback(
@@ -358,31 +305,17 @@ export function SidecarPanel({ className }: { className?: string }) {
       threadId: string,
       message: PromptInputMessage,
       references: SidecarReference[],
-      artifactEdit: ArtifactSelectionEdit | null,
       onSent?: () => void,
       additionalKwargs?: Record<string, unknown>,
     ) => {
-      const referencedContexts = references.map(
-        (reference) => reference.context,
-      );
-      const contexts = artifactEdit
-        ? [
-            artifactEdit.context,
-            ...referencedContexts.filter(
-              (context) => !isSameSidecarContext(context, artifactEdit.context),
-            ),
-          ]
-        : referencedContexts;
+      const contexts = references.map((reference) => reference.context);
       const parentConversation = buildParentConversationContext(
         parentThread.messages,
       );
-      let hiddenContextPrompt =
+      const hiddenContextPrompt =
         contexts.length > 0 || parentConversation.length > 0
           ? buildSidecarContextPrompt(contexts, { parentConversation })
           : null;
-      if (artifactEdit) {
-        hiddenContextPrompt = `${hiddenContextPrompt ?? ""}\n\nRewrite only the first referenced passage (the artifact selection) according to the user's request. Other references provide context. Return the replacement text itself, without explanations or an enclosing code fence. Preserve surrounding Markdown structure when relevant. The user will review the replacement and apply it to the original file's draft; do not write or recreate that file in this side chat.`;
-      }
       await sendMessage(threadId, message, undefined, {
         additionalInputMessages: hiddenContextPrompt
           ? [
@@ -394,7 +327,6 @@ export function SidecarPanel({ className }: { className?: string }) {
           : [],
         additionalKwargs: {
           sidecar_visible_message: true,
-          ...(artifactEdit ? { artifact_selection_edit: artifactEdit.id } : {}),
           ...(contexts.length > 0
             ? buildReferenceMessageMetadata(contexts)
             : {}),
@@ -414,7 +346,6 @@ export function SidecarPanel({ className }: { className?: string }) {
 
       let sent = false;
       const pendingReferences = [...sidecar.activeReferences];
-      const edit = sidecar.artifactEdit;
       await submitToSidecarThread(
         sidecar.sidecarThreadId,
         {
@@ -422,14 +353,6 @@ export function SidecarPanel({ className }: { className?: string }) {
           files: [],
         },
         pendingReferences,
-        edit &&
-          isArtifactRewriteClarification(
-            thread.messages,
-            edit.id,
-            request.request_id,
-          )
-          ? edit
-          : null,
         () => {
           sent = true;
           if (pendingReferences.length > 0) {
@@ -443,7 +366,7 @@ export function SidecarPanel({ className }: { className?: string }) {
       );
       return sent;
     },
-    [sidecar, submitToSidecarThread, thread.messages],
+    [sidecar, submitToSidecarThread],
   );
 
   const handleSubmitApproval = useCallback(
@@ -468,8 +391,13 @@ export function SidecarPanel({ className }: { className?: string }) {
       sidecar.sidecarThreadId,
       nextSubmit.message,
       nextSubmit.references,
-      nextSubmit.artifactEdit,
-      nextSubmit.onSent,
+      // Clear references only once the send genuinely proceeds; a send dropped
+      // by the in-flight guard leaves them attached instead of losing them.
+      () => {
+        if (nextSubmit.references.length > 0) {
+          sidecar.clearActiveReferences();
+        }
+      },
     ).then(nextSubmit.resolve, nextSubmit.reject);
   }, [
     queuedSubmit,
@@ -480,7 +408,7 @@ export function SidecarPanel({ className }: { className?: string }) {
   ]);
 
   const handleSubmit = useCallback(
-    async (message: PromptInputMessage, event: FormEvent<HTMLFormElement>) => {
+    async (message: PromptInputMessage) => {
       const text = message.text.trim();
       const files = promptMessageFiles(message);
       if ((!text && message.files.length === 0) || disabled) {
@@ -493,14 +421,6 @@ export function SidecarPanel({ className }: { className?: string }) {
       }
 
       const pendingReferences = [...sidecar.activeReferences];
-      const edit = sidecar.artifactEdit;
-      const submitter = (event.nativeEvent as SubmitEvent).submitter;
-      const artifactEdit =
-        submitter?.getAttribute("value") === "rewrite" ? edit : null;
-      const onSent = () => {
-        if (pendingReferences.length > 0) sidecar.clearActiveReferences();
-        if (edit && !artifactEdit) sidecar.clearArtifactEdit(edit.id);
-      };
       try {
         if (!sidecar.sidecarThreadId) {
           await ensureSidecarThread(pendingReferences);
@@ -510,8 +430,6 @@ export function SidecarPanel({ className }: { className?: string }) {
             setQueuedSubmit({
               message,
               references: pendingReferences,
-              artifactEdit,
-              onSent,
               resolve,
               reject,
             });
@@ -523,8 +441,11 @@ export function SidecarPanel({ className }: { className?: string }) {
           sidecar.sidecarThreadId,
           message,
           pendingReferences,
-          artifactEdit,
-          onSent,
+          () => {
+            if (pendingReferences.length > 0) {
+              sidecar.clearActiveReferences();
+            }
+          },
         );
       } catch (error) {
         toast.error(
@@ -545,16 +466,11 @@ export function SidecarPanel({ className }: { className?: string }) {
     ],
   );
 
-  const clearSelectedReferences = useCallback(() => {
-    sidecar.clearArtifactEdit();
-    sidecar.clearActiveReferences();
-  }, [sidecar]);
-
   const discardDraftAndClose = useCallback(() => {
-    clearSelectedReferences();
+    sidecar.clearActiveReferences();
     sidecar.setSidecarThreadId(null);
     sidecar.close();
-  }, [clearSelectedReferences, sidecar]);
+  }, [sidecar]);
 
   const handleDelete = useCallback(async () => {
     const threadId = sidecar.sidecarThreadId;
@@ -672,15 +588,6 @@ export function SidecarPanel({ className }: { className?: string }) {
         )}
       </div>
 
-      {sidecar.artifactEdit && (
-        <ArtifactRewriteReview
-          key={sidecar.artifactEdit.id}
-          edit={sidecar.artifactEdit}
-          messages={thread.messages}
-          disabled={disabled || !!thread.error || parentThread.isLoading}
-          onCancel={() => sidecar.clearArtifactEdit()}
-        />
-      )}
       <div className="bg-background/95 shrink-0 px-3 pt-3 pb-4 sm:px-4">
         <PromptInputProvider key={sidecar.parentThreadId}>
           <PromptInput
@@ -699,9 +606,10 @@ export function SidecarPanel({ className }: { className?: string }) {
               </PromptInputAttachments>
               {sidecar.activeReferences.length > 0 && (
                 <ReferenceAttachmentSummary
+                  compact
                   references={sidecar.activeReferences}
                   testId="sidecar-reference-attachment"
-                  onClear={clearSelectedReferences}
+                  onClear={() => sidecar.clearActiveReferences()}
                 />
               )}
             </PromptInputHeader>
@@ -715,11 +623,6 @@ export function SidecarPanel({ className }: { className?: string }) {
             <PromptInputFooter className="@container flex flex-nowrap gap-2">
               <PromptInputTools className="min-w-0 flex-1 flex-nowrap overflow-hidden">
                 <SidecarAddAttachmentsButton uploadLimits={uploadLimits} />
-                <SidecarModeMenu
-                  context={sidecar.context}
-                  model={selectedModel}
-                  onModeSelect={handleModeSelect}
-                />
               </PromptInputTools>
               <PromptInputTools className="min-w-0 justify-end">
                 <SidecarModelSelector
@@ -743,16 +646,6 @@ export function SidecarPanel({ className }: { className?: string }) {
                     variant="outline"
                   />
                 </Tooltip>
-                {sidecar.artifactEdit && (
-                  <Button
-                    type="submit"
-                    value="rewrite"
-                    size="sm"
-                    disabled={disabled}
-                  >
-                    {t.artifactSelection.rewrite}
-                  </Button>
-                )}
               </PromptInputTools>
             </PromptInputFooter>
           </PromptInput>
@@ -837,174 +730,6 @@ function SidecarAddAttachmentsButton({
         <PaperclipIcon className="size-3" />
       </PromptInputButton>
     </Tooltip>
-  );
-}
-
-function SidecarModeMenu({
-  context,
-  model,
-  onModeSelect,
-}: {
-  context: ThreadStreamOptions["context"];
-  model: Model | undefined;
-  onModeSelect: (mode: SidecarInputMode) => void;
-}) {
-  const { t } = useI18n();
-  const supportThinking = modelSupportsThinking(model);
-  const thinkingRequired = isThinkingRequired(model);
-  const mode = getResolvedMode(context.mode, model);
-
-  return (
-    <PromptInputActionMenu>
-      <ModeHoverGuide mode={mode}>
-        <PromptInputActionMenuTrigger className="max-w-20 min-w-0 gap-1! px-2!">
-          <div>
-            {mode === "flash" && <ZapIcon className="size-3" />}
-            {mode === "thinking" && <LightbulbIcon className="size-3" />}
-            {mode === "pro" && <GraduationCapIcon className="size-3" />}
-            {mode === "ultra" && (
-              <RocketIcon className="size-3 text-[#dabb5e]" />
-            )}
-          </div>
-          <div
-            className={cn(
-              "truncate text-xs font-normal",
-              mode === "ultra" && "golden-text",
-            )}
-          >
-            {(mode === "flash" && t.inputBox.flashMode) ||
-              (mode === "thinking" && t.inputBox.reasoningMode) ||
-              (mode === "pro" && t.inputBox.proMode) ||
-              (mode === "ultra" && t.inputBox.ultraMode)}
-          </div>
-        </PromptInputActionMenuTrigger>
-      </ModeHoverGuide>
-      <PromptInputActionMenuContent className="w-80">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel className="text-muted-foreground text-xs">
-            {t.inputBox.mode}
-          </DropdownMenuLabel>
-          {!thinkingRequired && (
-            <PromptInputActionMenuItem
-              className={cn(
-                mode === "flash"
-                  ? "text-accent-foreground"
-                  : "text-muted-foreground/65",
-              )}
-              onSelect={() => onModeSelect("flash")}
-            >
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center gap-1 font-bold">
-                  <ZapIcon
-                    className={cn(
-                      "mr-2 size-4",
-                      mode === "flash" && "text-accent-foreground",
-                    )}
-                  />
-                  {t.inputBox.flashMode}
-                </div>
-                <div className="pl-7 text-xs">
-                  {t.inputBox.flashModeDescription}
-                </div>
-              </div>
-              {mode === "flash" ? (
-                <CheckIcon className="ml-auto size-4" />
-              ) : (
-                <div className="ml-auto size-4" />
-              )}
-            </PromptInputActionMenuItem>
-          )}
-          {supportThinking && (
-            <PromptInputActionMenuItem
-              className={cn(
-                mode === "thinking"
-                  ? "text-accent-foreground"
-                  : "text-muted-foreground/65",
-              )}
-              onSelect={() => onModeSelect("thinking")}
-            >
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center gap-1 font-bold">
-                  <LightbulbIcon
-                    className={cn(
-                      "mr-2 size-4",
-                      mode === "thinking" && "text-accent-foreground",
-                    )}
-                  />
-                  {t.inputBox.reasoningMode}
-                </div>
-                <div className="pl-7 text-xs">
-                  {t.inputBox.reasoningModeDescription}
-                </div>
-              </div>
-              {mode === "thinking" ? (
-                <CheckIcon className="ml-auto size-4" />
-              ) : (
-                <div className="ml-auto size-4" />
-              )}
-            </PromptInputActionMenuItem>
-          )}
-          <PromptInputActionMenuItem
-            className={cn(
-              mode === "pro"
-                ? "text-accent-foreground"
-                : "text-muted-foreground/65",
-            )}
-            onSelect={() => onModeSelect("pro")}
-          >
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center gap-1 font-bold">
-                <GraduationCapIcon
-                  className={cn(
-                    "mr-2 size-4",
-                    mode === "pro" && "text-accent-foreground",
-                  )}
-                />
-                {t.inputBox.proMode}
-              </div>
-              <div className="pl-7 text-xs">
-                {t.inputBox.proModeDescription}
-              </div>
-            </div>
-            {mode === "pro" ? (
-              <CheckIcon className="ml-auto size-4" />
-            ) : (
-              <div className="ml-auto size-4" />
-            )}
-          </PromptInputActionMenuItem>
-          <PromptInputActionMenuItem
-            className={cn(
-              mode === "ultra"
-                ? "text-accent-foreground"
-                : "text-muted-foreground/65",
-            )}
-            onSelect={() => onModeSelect("ultra")}
-          >
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center gap-1 font-bold">
-                <RocketIcon
-                  className={cn(
-                    "mr-2 size-4",
-                    mode === "ultra" && "text-[#dabb5e]",
-                  )}
-                />
-                <div className={cn(mode === "ultra" && "golden-text")}>
-                  {t.inputBox.ultraMode}
-                </div>
-              </div>
-              <div className="pl-7 text-xs">
-                {t.inputBox.ultraModeDescription}
-              </div>
-            </div>
-            {mode === "ultra" ? (
-              <CheckIcon className="ml-auto size-4" />
-            ) : (
-              <div className="ml-auto size-4" />
-            )}
-          </PromptInputActionMenuItem>
-        </DropdownMenuGroup>
-      </PromptInputActionMenuContent>
-    </PromptInputActionMenu>
   );
 }
 

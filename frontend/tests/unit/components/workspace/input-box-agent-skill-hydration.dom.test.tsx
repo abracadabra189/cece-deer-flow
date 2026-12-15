@@ -4,6 +4,10 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 
 import { PromptInputProvider } from "@/components/ai-elements/prompt-input";
 import { InputBox } from "@/components/workspace/input-box";
+import {
+  readReferenceEditor,
+  referenceToken,
+} from "@/components/workspace/mentions/inline-references";
 import { ThreadContext } from "@/components/workspace/messages/context";
 import { AuthProvider } from "@/core/auth/AuthProvider";
 import { DEFAULT_LOCALE } from "@/core/i18n";
@@ -57,9 +61,11 @@ const draftKey = buildComposerDraftKey({
 function renderComposer({
   agentSkillsLoading,
   agentSkillNames,
+  autoFocus = false,
 }: {
   agentSkillsLoading: boolean;
   agentSkillNames?: string[] | null;
+  autoFocus?: boolean;
 }) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -81,6 +87,7 @@ function renderComposer({
           >
             <PromptInputProvider>
               <InputBox
+                autoFocus={autoFocus}
                 threadId="thread-1"
                 draftAgentName="researcher"
                 agentSkillNames={agentSkillNames}
@@ -160,7 +167,9 @@ describe("InputBox agent skill draft hydration", () => {
     await waitFor(() => {
       expect(screen.getByTestId("inline-skill-reference")).toBeTruthy();
     });
-    expect(screen.getByRole("textbox").textContent).toBe("✦research topic");
+    expect(readReferenceEditor(screen.getByRole("textbox"))).toBe(
+      `${referenceToken("skill", "research", "research")} topic`,
+    );
   });
 
   it("preserves inherit semantics when an agent fetch fails", async () => {
@@ -176,6 +185,30 @@ describe("InputBox agent skill draft hydration", () => {
 
     await waitFor(() => {
       expect(screen.getByTestId("inline-skill-reference")).toBeTruthy();
+    });
+  });
+
+  it("places the caret after a skill restored into an autofocus composer", async () => {
+    window.sessionStorage.setItem(
+      draftKey,
+      JSON.stringify({
+        version: 1,
+        text: `${referenceToken("skill", "research", "research")} `,
+        skillName: null,
+      }),
+    );
+
+    renderComposer({
+      agentSkillsLoading: false,
+      agentSkillNames: ["research"],
+      autoFocus: true,
+    });
+
+    await waitFor(() => {
+      const editor = screen.getByRole("textbox");
+      expect(document.activeElement).toBe(editor);
+      expect(window.getSelection()?.anchorNode).toBe(editor.lastChild);
+      expect(window.getSelection()?.anchorOffset).toBe(1);
     });
   });
 });

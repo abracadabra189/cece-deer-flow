@@ -46,6 +46,7 @@ from deerflow.persistence.bootstrap import (
     bootstrap_schema,
 )
 from deerflow.persistence.migrations._helpers import _normalize_default
+from deerflow.persistence.migrations.check_heads import get_migration_heads
 from deerflow.persistence.postgres_schema import build_asyncpg_connect_args
 from deerflow.persistence.scheduled_tasks import ScheduledTaskRepository
 
@@ -56,6 +57,40 @@ asyncio_test = pytest.mark.asyncio
 
 HEAD = _get_head_revision()
 BASELINE = "0001_baseline"
+
+
+def test_migration_tree_has_one_expected_head() -> None:
+    """A deployment must never discover a forked graph at Gateway startup."""
+    heads = get_migration_heads()
+    assert len(heads) == 1, f"expected one Alembic head, found: {heads}"
+
+
+@pytest.mark.parametrize(
+    "parent_revision",
+    (
+        "0060_coordination_run_settings",
+        "cece_ext_ticket_merge_20261117",
+        "cece_merge_0064_20261201",
+        "0067_batch_item_provider_backoff",
+    ),
+)
+@pytest.mark.parametrize("backend", ["sqlite", "postgres"])
+@asyncio_test
+async def test_merge_head_upgrades_from_each_parent_revision(tmp_path: Path, parent_revision: str, backend: str) -> None:
+    """Both histories deployed before the merge point can advance safely."""
+    engine, schema = await _drift_engine(tmp_path, backend)
+    try:
+        config = _get_alembic_config(engine, postgres_schema=schema or None)
+        await asyncio.to_thread(_upgrade, config, parent_revision)
+        assert await _alembic_version(engine) == parent_revision
+        await asyncio.to_thread(_upgrade, config, HEAD)
+
+        assert await _alembic_version(engine) == HEAD
+    finally:
+        if schema:
+            async with engine.begin() as conn:
+                await conn.execute(sa.text(f'DROP SCHEMA "{schema}" CASCADE'))
+        await engine.dispose()
 
 
 def _url(tmp_path: Path, name: str = "test.db") -> str:

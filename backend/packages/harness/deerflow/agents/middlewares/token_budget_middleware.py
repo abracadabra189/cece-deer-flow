@@ -63,10 +63,21 @@ from deerflow.config.token_budget_config import TokenBudgetConfig
 
 logger = logging.getLogger(__name__)
 
+# _BUDGET_WARNING_MSG = (
+#     "[TOKEN BUDGET WARNING] You have used {used:,} of your {budget:,} {reason} token budget ({percent:.0f}%). Wrap up your current work and produce a final answer. Avoid starting new tool calls unless absolutely necessary."
+# )
+# _BUDGET_EXCEEDED_MSG = "[TOKEN BUDGET EXCEEDED] The {reason} token usage ({used:,}) has exceeded the safety limit ({budget:,}). Producing final answer with results collected so far."
 _BUDGET_WARNING_MSG = (
-    "[TOKEN BUDGET WARNING] You have used {used:,} of your {budget:,} {reason} token budget ({percent:.0f}%). Wrap up your current work and produce a final answer. Avoid starting new tool calls unless absolutely necessary."
+    "[TOKEN BUDGET WARNING] You have used {used:,} of your {budget:,} {reason} token budget ({percent:.0f}%). "
+    "You must now enter the finalization phase.\n\n"
+    "Stop expanding the research scope. Do not start new searches, discover additional tools, repeat successful queries, "
+    "or collect optional data. Use the evidence already collected and clearly state any remaining gaps.\n\n"
+    "Only perform actions strictly required to complete and deliver the requested output, such as writing, rendering, "
+    "validating, or presenting the deliverable. If these actions fail, make only a narrowly targeted correction; "
+    "do not restart the workflow.\n\n"
+    "Prioritize delivering a usable result now. Do not spend the remaining budget pursuing completeness or polishing."
 )
-_BUDGET_EXCEEDED_MSG = "[TOKEN BUDGET EXCEEDED] The {reason} token usage ({used:,}) has exceeded the safety limit ({budget:,}). Producing final answer with results collected so far."
+_BUDGET_EXCEEDED_MSG = "当前任务信息量较大，你可以回复“继续”执行任务；若后续仍超限，建议拆分后分批处理。"
 
 
 @dataclass

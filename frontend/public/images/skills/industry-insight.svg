@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none">
+  <defs>
+    <linearGradient id="industry-insight-bg" x1="4" y1="3" x2="45" y2="46" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#149C93"/>
+      <stop offset="1" stop-color="#18568B"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="44" height="44" rx="6" fill="url(#industry-insight-bg)"/>
+  <path d="M10 36h24" stroke="#A9EDDF" stroke-width="1.5" stroke-linecap="round" opacity=".65"/>
+  <rect x="11" y="28" width="4" height="6" rx="1" fill="#A9EDDF"/>
+  <rect x="17" y="23" width="4" height="11" rx="1" fill="#A9EDDF"/>
+  <path d="M25 29v4a1 1 0 0 0 1 1h2a1 1 0 0 0 1-1v-4" fill="#A9EDDF"/>
+  <circle cx="29" cy="19" r="9" fill="#145F7D" stroke="#F1FFFA" stroke-width="2.2"/>
+  <path d="m35.5 25.5 4.5 4.5M24.5 21l3-3 2.5 2 3.5-4" stroke="#F1FFFA" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

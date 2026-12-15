@@ -43,6 +43,7 @@ from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.skills import Skill
 from deerflow.skills.diagnostics import SkillLoadDiagnostic
 from deerflow.skills.export import SkillExportError, build_skill_export, export_manifest
+from deerflow.skills.frontmatter import ReferenceCase, StarterReference
 from deerflow.skills.installer import SkillAlreadyExistsError, SkillSecurityScanError
 from deerflow.skills.mutation_lock import custom_skill_mutation
 from deerflow.skills.security_scanner import scan_skill_content
@@ -96,7 +97,15 @@ class SkillResponse(BaseModel):
     """Response model for skill information."""
 
     name: str = Field(..., description="Name of the skill")
+    display_name: str | None = Field(None, description="Optional user-facing name of the skill")
     description: str = Field(..., description="Description of what the skill does")
+    example_queries: list[str] = Field(default_factory=list, description="Optional example prompts shown for the skill")
+    display_description: str | None = Field(None, description="Optional user-facing skill summary")
+    icon_path: str | None = Field(None, description="Optional frontend static image path")
+    catalog_category: Literal["business_scenario", "general_tool"] | None = None
+    reference_cases: list[ReferenceCase] = Field(default_factory=list)
+    starter_prompt: str | None = None
+    starter_references: list[StarterReference] = Field(default_factory=list)
     license: str | None = Field(None, description="License information")
     category: SkillCategory = Field(..., description="Category of the skill (public, custom, or legacy)")
     enabled: bool = Field(default=True, description="Whether this skill is enabled")
@@ -185,7 +194,15 @@ def _skill_to_response(skill: Skill) -> SkillResponse:
     """Convert a Skill object to a SkillResponse."""
     return SkillResponse(
         name=skill.name,
+        display_name=skill.display_name,
         description=skill.description,
+        example_queries=list(skill.example_queries),
+        display_description=skill.display_description,
+        icon_path=skill.icon_path,
+        catalog_category=skill.catalog_category,
+        reference_cases=list(skill.reference_cases),
+        starter_prompt=skill.starter_prompt,
+        starter_references=list(skill.starter_references),
         license=skill.license,
         category=skill.category,
         enabled=skill.enabled,
@@ -956,6 +973,56 @@ async def rollback_custom_skill(skill_name: str, body: SkillRollbackRequest, req
     except Exception as e:
         logger.error("Failed to roll back custom skill %s: %s", skill_name, e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to roll back custom skill: {str(e)}")
+
+
+class FeaturedSkillResponse(BaseModel):
+    skill_name: str
+    name: str
+    description: str
+    badge_icon_path: str
+    background_image_path: str
+    hover_video_path: str
+    prompt: str
+
+
+class FeaturedSkillsListResponse(BaseModel):
+    featured_skills: list[FeaturedSkillResponse]
+
+
+_FEATURED_SKILLS = [
+    {
+        "name": "早期科技项目投资周报",
+        "badge_icon_path": "/images/cecemate-home/hot-skills/early-stage-project-weekly-badge.svg",
+        "description": "监测国内科技领域早期项目，追踪早期融资与热点信号，汇总融资动态",
+        "background_image_path": "/images/cecemate-home/hot-skills/early-stage-project-weekly-background.png",
+        "hover_video_path": "/images/cecemate-home/hot-skills/early-stage-project-weekly-hover.mp4",
+        "skill_name": "cecemate-early-stage-project-weekly",
+    },
+    {
+        "name": "商机清单",
+        "badge_icon_path": "/images/cecemate-home/hot-skills/business-opportunities-badge.svg",
+        "description": "上海人工智能产业有哪些重点企业？主要分布在哪些园区？",
+        "background_image_path": "/images/cecemate-home/hot-skills/business-opportunities-background.png",
+        "hover_video_path": "/images/cecemate-home/hot-skills/business-opportunities-hover.mp4",
+        "skill_name": "cece-hydc-data",
+    },
+    {
+        "name": "企业风险监测报告",
+        "badge_icon_path": "/images/cecemate-home/hot-skills/enterprise-risk-scan-badge.svg",
+        "description": "对单或多家企业生成指定时间段风险监控报告，支持word、html等多类交付产物。",
+        "background_image_path": "/images/cecemate-home/hot-skills/enterprise-risk-scan-background.png",
+        "hover_video_path": "/images/cecemate-home/hot-skills/enterprise-risk-scan-hover.mp4",
+        "skill_name": "cecemate-enterprise-risk-report",
+    },
+]
+
+
+@router.get("/skills/featured", response_model=FeaturedSkillsListResponse)
+async def list_featured_skills(request: Request, config: AppConfig = Depends(get_config)) -> FeaturedSkillsListResponse:
+    skills = await asyncio.to_thread(_load_user_skills, config)
+    visible = await _filter_visible_skills(request, config, [skill for skill in skills if skill.enabled])
+    prompts = {skill.name: skill.example_queries[0] for skill in visible if skill.example_queries}
+    return FeaturedSkillsListResponse(featured_skills=[FeaturedSkillResponse(**card, prompt=prompts[card["skill_name"]]) for card in _FEATURED_SKILLS if card["skill_name"] in prompts])
 
 
 @router.get(

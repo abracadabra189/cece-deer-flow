@@ -54,10 +54,6 @@ import { useSubtaskContext, useUpdateSubtask } from "../tasks/context";
 import { taskEventToSubtaskUpdate } from "../tasks/lifecycle";
 import { messageToStep } from "../tasks/steps";
 import { promptInputFilePartToFile, uploadFiles } from "../uploads";
-import {
-  AttachmentUploadError,
-  type AttachmentUploadSession,
-} from "../uploads/attachment-upload-session";
 import { uuid } from "../utils/uuid";
 
 import {
@@ -99,13 +95,6 @@ import {
   retainThreadTokenUsagePlaceholder,
   threadTokenUsageQueryKey,
 } from "./token-usage";
-import {
-  approvalsKey,
-  combineNativeApprovals,
-  fetchToolApprovals,
-  submitLiveApproval,
-  useToolApprovalFeature,
-} from "./tool-approvals";
 import type {
   AgentThread,
   AgentThreadState,
@@ -147,7 +136,6 @@ export type ThreadStreamOptions = {
 };
 
 type SendMessageOptions = {
-  attachmentUploads?: AttachmentUploadSession;
   additionalKwargs?: Record<string, unknown>;
   additionalInputMessages?: Message[];
   /**
@@ -171,7 +159,7 @@ type SendMessageOptions = {
   onSent?: () => void;
 };
 
-export const THREAD_RUN_RECURSION_LIMIT = 1000;
+export const THREAD_RUN_RECURSION_LIMIT = 2000;
 export const HITL_APPROVAL_ACCEPTANCE_TIMEOUT_MS = 10_000;
 
 type PausedRunContext = {
@@ -182,7 +170,6 @@ type PausedRunContext = {
 type PendingApprovalSubmission = {
   threadId: string;
   requestId: string;
-  requestIds: string[];
   resolve: (accepted: boolean) => void;
   timeout: number | undefined;
 };
@@ -192,7 +179,6 @@ export function deriveHitlApprovalState({
   restInterrupts,
   historyLoading,
   restInterruptsError = false,
-  pendingApprovalRun = false,
   next,
   answeredRequestIds,
 }: {
@@ -200,7 +186,6 @@ export function deriveHitlApprovalState({
   restInterrupts?: unknown;
   historyLoading: boolean;
   restInterruptsError?: boolean;
-  pendingApprovalRun?: boolean;
   next: readonly string[];
   answeredRequestIds: ReadonlySet<string>;
 }) {
@@ -212,12 +197,11 @@ export function deriveHitlApprovalState({
     (request) => !answeredRequestIds.has(request.request_id),
   );
   return {
-    requests: combineNativeApprovals(pendingRequests),
+    requests: pendingRequests,
     hasPendingApproval:
       pendingRequests.length > 0 ||
       ((historyLoading || restInterruptsError) &&
-        (pendingApprovalRun ||
-          next.includes("HitlApprovalMiddleware.after_model"))),
+        next.includes("HitlApprovalMiddleware.after_model")),
   };
 }
 
@@ -411,8 +395,9 @@ export function buildRunContext({
   extraContext?: Record<string, unknown>;
   conversationReferences?: string[];
 }): Record<string, unknown> {
+  const mode = settings.mode === "ultra" ? "pro" : settings.mode;
   const ownedSettings = Object.fromEntries(
-    Object.entries(settings).filter(
+    Object.entries({ ...settings, mode }).filter(
       ([key]) => key !== "conversation_references",
     ),
   );
@@ -440,19 +425,13 @@ export function buildRunContext({
       ? { conversation_references: [...conversationReferences] }
       : {}),
     mode_default_fields: modeDefaultFields,
-    thinking_enabled: explicitThinking ?? settings.mode !== "flash",
-    is_plan_mode: settings.mode === "pro" || settings.mode === "ultra",
-    subagent_enabled: settings.mode === "ultra",
+    thinking_enabled: explicitThinking ?? mode !== "flash",
+    is_plan_mode: mode === "pro",
+    subagent_enabled: false,
     reasoning_effort:
       explicitEffort ??
       settings.reasoning_effort ??
-      (settings.mode === "ultra"
-        ? "high"
-        : settings.mode === "pro"
-          ? "medium"
-          : settings.mode === "thinking"
-            ? "low"
-            : undefined),
+      (mode === "pro" ? "medium" : mode === "thinking" ? "low" : undefined),
     thread_id: threadId,
     ...(locale ? { locale } : {}),
     ...clientTimezoneContext(),
@@ -537,15 +516,6 @@ function clearReconnectRun(threadId: string, runId: string): void {
     // Storage access is best-effort and must never block stream cleanup.
   }
 }
-
-/**
- * Prefix of the client-generated id minted once per turn for the visible
- * human message (`${LOCAL_HUMAN_MESSAGE_ID_PREFIX}${uuid()}`); the optimistic
- * display copy and the submitted message share it, and the server echo
- * (`<id>__user`) keeps it. Consumers that must recognize an optimistic human
- * (e.g. the send-scroll pin) match on this prefix instead of restating it.
- */
-export const LOCAL_HUMAN_MESSAGE_ID_PREFIX = "local-human-";
 /**
  * The turn this client submitted, recorded at dispatch time. The visible human
  * input gets one client-generated identity shared by the optimistic display
@@ -713,6 +683,7 @@ export function buildVisibleHistoryMessages(
       additional_kwargs: {
         ...message.content.additional_kwargs,
         [MESSAGE_SEQ_KEY]: message.seq,
+        deerflow_created_at: message.created_at,
       },
     })),
   ]);
@@ -1884,6 +1855,8 @@ function mergeRunCreatedThread(
   return {
     ...snapshot,
     ...cached,
+    // Keep the cached display data and the newest lifecycle state.
+    status: snapshot.status,
     metadata: { ...snapshot.metadata, ...cached.metadata },
     values: { ...snapshot.values, ...cached.values },
   };
@@ -1924,11 +1897,39 @@ export function upsertThreadInInfiniteCache(
   queryClient: QueryClient,
   thread: AgentThread,
 ) {
+  const mergeCachedThread = (cached: AgentThread): AgentThread =>
+    cached.thread_id === thread.thread_id
+      ? mergeRunCreatedThread(thread, cached)
+      : cached;
+  const mergePages = (data: InfiniteThreadsData): InfiniteThreadsData => ({
+    ...data,
+    pages: data.pages.map((page) => ({
+      ...page,
+      threads: page.threads.map(mergeCachedThread),
+    })),
+  });
+
   // Run-created snapshots do not carry archive metadata. Let the server
   // decide membership instead of injecting a running chat into both views.
+  // Existing rows are safe to update, though, and the home sidebar uses an
+  // archived:false cache, so mirror the lifecycle state there immediately.
   const hasArchiveFilter = ({ queryKey }: { queryKey: readonly unknown[] }) =>
     typeof (queryKey[2] as InfiniteThreadsParams | undefined)?.archived ===
     "boolean";
+  queryClient.setQueriesData(
+    {
+      queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX,
+      exact: false,
+      predicate: hasArchiveFilter,
+    },
+    (oldData: InfiniteThreadsData | undefined) => {
+      if (!oldData) return oldData;
+      const exists = oldData.pages.some((page) =>
+        page.threads.some((cached) => cached.thread_id === thread.thread_id),
+      );
+      return exists ? mergePages(oldData) : oldData;
+    },
+  );
   void queryClient.invalidateQueries({
     queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX,
     predicate: hasArchiveFilter,
@@ -1944,20 +1945,14 @@ export function upsertThreadInInfiniteCache(
         return oldData;
       }
 
-      const merged = oldData.pages.map((page) => ({
-        ...page,
-        threads: page.threads.map((t) =>
-          t.thread_id === thread.thread_id
-            ? mergeRunCreatedThread(thread, t)
-            : t,
-        ),
-      }));
+      const mergedData = mergePages(oldData);
+      const merged = mergedData.pages;
 
       const exists = merged.some((page) =>
         page.threads.some((t) => t.thread_id === thread.thread_id),
       );
       if (exists) {
-        return { ...oldData, pages: merged };
+        return mergedData;
       }
 
       const firstPage = merged[0] ?? {
@@ -1997,10 +1992,6 @@ export function invalidateStoppedThreadCaches(
   }
 
   void queryClient.invalidateQueries({ queryKey: ["thread", threadId] });
-  void queryClient.invalidateQueries({
-    queryKey: ["tool-approvals"],
-    predicate: (query) => query.queryKey[2] === threadId,
-  });
   void queryClient.invalidateQueries({ queryKey: runInputsKey(threadId) });
   void queryClient.invalidateQueries({
     queryKey: threadHistoryQueryKey(threadId),
@@ -2176,6 +2167,12 @@ export function useThreadStream({
   const [isUploading, setIsUploading] = useState(false);
   // Track the thread ID that is currently streaming to handle thread changes during streaming
   const [onStreamThreadId, setOnStreamThreadId] = useState(() => threadId);
+  // Routed chats must switch the SDK in the same render as the route. Waiting
+  // for the synchronization effect below leaves one render subscribed to the
+  // previous chat, which can briefly combine that chat's live state with the
+  // next chat's history when users switch quickly. A newly created chat has no
+  // route ID yet, so it continues to use the ID recorded by onCreated.
+  const activeStreamThreadId = threadId ?? onStreamThreadId;
   // Ref to track current thread ID across async callbacks without causing re-renders,
   // and to allow access to the current thread id in onUpdateEvent
   const threadIdRef = useRef<string | null>(threadId ?? null);
@@ -2218,12 +2215,12 @@ export function useThreadStream({
     hasMore: hasMoreHistory,
     loadMore: loadMoreHistory,
     loading: isHistoryLoading,
-  } = useThreadHistory(onStreamThreadId ?? "", {
+  } = useThreadHistory(activeStreamThreadId ?? "", {
     enabled: !isMock,
     pendingSupersededRunIds,
   });
   const [pollUnfollowedActiveRun, setPollUnfollowedActiveRun] = useState(false);
-  const runsQuery = useThreadRuns(onStreamThreadId ?? undefined, {
+  const runsQuery = useThreadRuns(activeStreamThreadId ?? undefined, {
     enabled: !isMock,
     refetchInterval: pollUnfollowedActiveRun
       ? UNFOLLOWED_ACTIVE_RUN_POLL_MS
@@ -2255,6 +2252,10 @@ export function useThreadStream({
   // onCreated fires only for runs this hook submitted. A failed submit stays
   // with the submit flow; only SDK reconnects are handed to recovery.
   const submittedRunIdRef = useRef<string | null>(null);
+  const stoppingRunIdRef = useRef<string | null>(null);
+  // A terminal error normally arrives through the stream. Keep its run ID so
+  // the REST fallback below cannot show the same failure twice.
+  const reportedRunErrorsRef = useRef(new Set<string>());
 
   // Keep listeners ref updated with latest callbacks
   useEffect(() => {
@@ -2273,6 +2274,33 @@ export function useThreadStream({
     }
     threadIdRef.current = normalizedThreadId;
   }, [threadId]);
+
+  useEffect(() => {
+    if (isMock || !activeStreamThreadId) {
+      return;
+    }
+    // A stream can close before its terminal error frame reaches this tab.
+    // The existing runs query is scoped to the visible thread, so it can
+    // surface that terminal failure without leaking errors from a chat the
+    // user already left.
+    const missedError = runsQuery.data?.find((run) => {
+      return (
+        run.status === "error" &&
+        typeof run.error === "string" &&
+        run.error.trim().length > 0 &&
+        !reportedRunErrorsRef.current.has(run.run_id)
+      );
+    });
+    if (!missedError) {
+      return;
+    }
+    if (!missedError.error) {
+      return;
+    }
+    reportedRunErrorsRef.current.add(missedError.run_id);
+    toast.error(getStreamErrorToastMessage(missedError.error, t, true));
+  }, [activeStreamThreadId, isMock, runsQuery.data, t]);
+
   useEffect(() => {
     return () => {
       timedOutApprovalSubmissionRef.current = null;
@@ -2405,7 +2433,7 @@ export function useThreadStream({
   const thread = useStream<AgentThreadState>({
     client: getAPIClient(isMock),
     assistantId,
-    threadId: onStreamThreadId,
+    threadId: activeStreamThreadId,
     reconnectOnMount: true,
     fetchStateHistory: { limit: 1 },
     // Batch stream updates received in the same macrotask without adding a
@@ -2434,8 +2462,6 @@ export function useThreadStream({
             current.threadId === meta.thread_id ? current.requestIds : [],
           );
           requestIds.add(acceptedRequestId);
-          for (const id of pendingApproval?.requestIds ?? [])
-            requestIds.add(id);
           return { threadId: meta.thread_id, requestIds };
         });
       }
@@ -2511,7 +2537,11 @@ export function useThreadStream({
         if (update && "title" in update && update.title) {
           const currentThreadId = threadIdRef.current;
           if (currentThreadId) {
-            setThreadTitleInCaches(queryClient, currentThreadId, update.title);
+            applyStreamedThreadTitle(
+              queryClient,
+              currentThreadId,
+              update.title,
+            );
           }
         }
       }
@@ -2576,6 +2606,17 @@ export function useThreadStream({
       }
     },
     onError(error, run) {
+      // An aborted stream can still settle after a fast route switch. Its
+      // callbacks must not clear or refetch the conversation now on screen.
+      if (run?.thread_id && run.thread_id !== currentViewThreadIdRef.current) {
+        return;
+      }
+      const errorAlreadyReported = Boolean(
+        run?.run_id && reportedRunErrorsRef.current.has(run.run_id),
+      );
+      if (run?.run_id) {
+        reportedRunErrorsRef.current.add(run.run_id);
+      }
       timedOutApprovalSubmissionRef.current = null;
       if (pendingApprovalSubmissionRef.current) {
         settlePendingApproval(false);
@@ -2609,7 +2650,9 @@ export function useThreadStream({
       pendingPreparedReplayRef.current = null;
       setPendingSupersededRunIds(new Set());
       setPendingSupersededMessageIds(new Set());
-      toast.error(getStreamErrorToastMessage(error, t, true));
+      if (!errorAlreadyReported) {
+        toast.error(getStreamErrorToastMessage(error, t, true));
+      }
       pendingUsageBaselineMessageIdsRef.current = new Set(
         messagesRef.current
           .map(messageIdentity)
@@ -2628,6 +2671,11 @@ export function useThreadStream({
       }
     },
     onFinish(state, run) {
+      // See onError above: late completion of the previous chat must not
+      // invalidate the newly selected chat or call its page-level handlers.
+      if (run?.thread_id && run.thread_id !== currentViewThreadIdRef.current) {
+        return;
+      }
       settlePendingApproval(false);
       if (run) {
         completedRunIdsRef.current.add(run.run_id);
@@ -2650,31 +2698,18 @@ export function useThreadStream({
       invalidateStoppedThreadCaches(queryClient, threadIdRef.current, isMock);
     },
   });
+  const abortLocalStreamRef = useRef(thread.stop);
+  abortLocalStreamRef.current = thread.stop;
   liveInterruptRef.current = thread.interrupt;
 
   const { isLoading: isThreadLoading, joinStream } = thread;
   const runInputAccount = useContext(AuthQueryScopeContext);
-  const approvalFeature = useToolApprovalFeature(!!runInputAccount && !isMock);
-  const liveApprovals = useQuery({
-    queryKey: approvalsKey(onStreamThreadId ?? "", runInputAccount),
-    queryFn: ({ signal }) => fetchToolApprovals(onStreamThreadId!, signal),
-    enabled:
-      !!approvalFeature.data?.enabled &&
-      !!onStreamThreadId &&
-      !!runInputAccount &&
-      !isMock,
-    refetchInterval: (query) =>
-      isThreadLoading || activeRunId || query.state.data?.requests.length
-        ? 1000
-        : false,
-    retry: false,
-  });
   const inputCapability = useRunInputsEnabled(!!runInputAccount && !isMock);
   const inputQuery = useQuery({
-    queryKey: [...runInputsKey(onStreamThreadId ?? ""), runInputAccount],
-    queryFn: ({ signal }) => fetchRunInputState(onStreamThreadId!, signal),
+    queryKey: [...runInputsKey(activeStreamThreadId ?? ""), runInputAccount],
+    queryFn: ({ signal }) => fetchRunInputState(activeStreamThreadId!, signal),
     enabled:
-      inputCapability && !isMock && !!onStreamThreadId && !!runInputAccount,
+      inputCapability && !isMock && !!activeStreamThreadId && !!runInputAccount,
     refetchInterval: (q) =>
       isThreadLoading || activeRunId
         ? 1000
@@ -2700,11 +2735,11 @@ export function useThreadStream({
       runInputAbortRef.current?.abort();
       runInputAttemptRef.current = null;
     },
-    [onStreamThreadId, runInputAccount],
+    [activeStreamThreadId, runInputAccount],
   );
   const sendInput = useCallback(
     async (text: string, mode: RunInputMode, files: File[] = []) => {
-      const targetThread = onStreamThreadId;
+      const targetThread = activeStreamThreadId;
       const runId = inputQuery.data?.active_run_id;
       if (!targetThread || !runId)
         throw new Error(t.inputBox.runInputUnavailable);
@@ -2790,7 +2825,7 @@ export function useThreadStream({
       context,
       inputQuery.data?.active_run_id,
       locale,
-      onStreamThreadId,
+      activeStreamThreadId,
       queryClient,
       t.inputBox.runInputUnavailable,
     ],
@@ -2817,7 +2852,7 @@ export function useThreadStream({
   // sessionStorage. A reopened browser or a new tab has no pointer, so recover
   // the newest active run from the server and join its resumable SSE stream.
   useEffect(() => {
-    const resolvedThreadId = onStreamThreadId ?? null;
+    const resolvedThreadId = activeStreamThreadId ?? null;
     const resolvedRunId = knownActiveRunId ?? null;
     let rejoin = activeRunRejoinRef.current;
 
@@ -2839,6 +2874,7 @@ export function useThreadStream({
       !resolvedThreadId ||
       !resolvedRunId ||
       completedRunIdsRef.current.has(resolvedRunId) ||
+      stoppingRunIdRef.current === resolvedRunId ||
       rejoin.inFlight ||
       rejoin.retryTimer !== null ||
       rejoin.settled ||
@@ -2865,25 +2901,38 @@ export function useThreadStream({
     activeRunRejoinRetry,
     isThreadLoading,
     joinStream,
-    onStreamThreadId,
+    activeStreamThreadId,
   ]);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const abortLocalStream = abortLocalStreamRef.current;
+    const releasedThreadId = activeStreamThreadId ?? null;
+    return () => {
+      // A newly submitted chat begins without a thread ID. onCreated then
+      // promotes it to the server ID, which reruns this effect; that is not a
+      // navigation away from an existing stream, so do not abort it.
+      if (!releasedThreadId) return;
       const rejoin = activeRunRejoinRef.current;
-      if (rejoin.threadId !== (onStreamThreadId ?? null)) {
+      if (rejoin.threadId !== releasedThreadId) {
         return;
       }
       if (rejoin.retryTimer !== null) {
         clearTimeout(rejoin.retryTimer);
       }
-      if (rejoin.attempts > 0 && rejoin.threadId && rejoin.runId) {
-        clearReconnectRun(rejoin.threadId, rejoin.runId);
+      if (rejoin.threadId) {
+        const reconnectRunId = readReconnectRun(rejoin.threadId);
+        if (reconnectRunId) {
+          // The SDK's stop() aborts its local fetch first, then only cancels
+          // the backend run when this pointer still exists. Remove it before
+          // stopping so leaving a chat releases the SSE subscription while
+          // the resumable run continues in the background.
+          clearReconnectRun(rejoin.threadId, reconnectRunId);
+        }
       }
+      void abortLocalStream();
       activeRunRejoinRef.current = createActiveRunRejoinState();
-    },
-    [onStreamThreadId],
-  );
+    };
+  }, [activeStreamThreadId]);
 
   // A run that no stream follows gets no onFinish: recovery gave up on it, or
   // the Gateway cannot stream it. Either source may be the one that knows the
@@ -2946,16 +2995,32 @@ export function useThreadStream({
   ]);
 
   const stopThread = useCallback(async () => {
+    if (stoppingRunIdRef.current) return;
     settlePendingApproval(false);
     const stoppedThreadId =
       threadIdRef.current ?? displayThreadId ?? threadId ?? null;
     const pendingReplay = pendingPreparedReplayRef.current;
+    const runId =
+      (stoppedThreadId ? readReconnectRun(stoppedThreadId) : null) ??
+      knownActiveRunId;
     await stopThreadAndInvalidateCaches(
       queryClient,
-      () =>
-        !thread.isLoading && knownActiveRunId && stoppedThreadId
-          ? getAPIClient(isMock).runs.cancel(stoppedThreadId, knownActiveRunId)
-          : thread.stop(),
+      async () => {
+        if (!runId || !stoppedThreadId || isMock) {
+          await thread.stop();
+          return;
+        }
+        stoppingRunIdRef.current = runId;
+        try {
+          await getAPIClient(isMock).runs.cancel(stoppedThreadId, runId);
+          completedRunIdsRef.current.add(runId);
+          // Avoid the SDK issuing a second, unawaited cancellation request.
+          clearReconnectRun(stoppedThreadId, runId);
+          await thread.stop();
+        } finally {
+          stoppingRunIdRef.current = null;
+        }
+      },
       stoppedThreadId,
       isMock,
     );
@@ -3177,7 +3242,7 @@ export function useThreadStream({
       // checkpoint must never promote an older history-only human into this
       // turn's anchor).
       const hideFromUI = options?.additionalKwargs?.hide_from_ui === true;
-      const humanMessageId = `${LOCAL_HUMAN_MESSAGE_ID_PREFIX}${uuid()}`;
+      const humanMessageId = `local-human-${uuid()}`;
       localTurnAnchorRef.current = {
         threadId,
         humanIdentity: hideFromUI ? null : `message:${humanMessageId}`,
@@ -3244,32 +3309,28 @@ export function useThreadStream({
         if (message.files && message.files.length > 0) {
           setIsUploading(true);
           try {
+            const filePromises = message.files.map((fileUIPart) =>
+              promptInputFilePartToFile(fileUIPart),
+            );
+
+            const conversionResults = await Promise.all(filePromises);
+            const files = conversionResults.filter(
+              (file): file is File => file !== null,
+            );
+            const failedConversions = conversionResults.length - files.length;
+
+            if (failedConversions > 0) {
+              throw new Error(
+                `Failed to prepare ${failedConversions} attachment(s) for upload. Please retry.`,
+              );
+            }
+
             if (!threadId) {
               throw new Error("Thread is not ready for file upload.");
             }
 
-            {
-              let uploadResponse;
-              if (options?.attachmentUploads) {
-                uploadResponse = {
-                  files: await options.attachmentUploads.uploadAll(
-                    threadId,
-                    message.files,
-                  ),
-                };
-              } else {
-                const converted = await Promise.all(
-                  message.files.map((part) => promptInputFilePartToFile(part)),
-                );
-                const files = converted.filter(
-                  (file): file is File => file !== null,
-                );
-                if (files.length !== converted.length)
-                  throw new Error(
-                    "Failed to prepare attachments for upload. Please retry.",
-                  );
-                uploadResponse = await uploadFiles(threadId, files);
-              }
+            if (files.length > 0) {
+              const uploadResponse = await uploadFiles(threadId, files);
               uploadedFiles = uploadResponse.files.map((info) => ({
                 filename: info.filename,
                 size: info.size,
@@ -3300,11 +3361,7 @@ export function useThreadStream({
               error instanceof Error
                 ? error.message
                 : "Failed to upload files.";
-            toast.error(
-              error instanceof AttachmentUploadError && error.code !== "failed"
-                ? t.uploads.notReady
-                : errorMessage,
-            );
+            toast.error(errorMessage);
             setOptimisticMessages([]);
             setOptimisticThreadId(null);
             setLiveMessagesThreadId(null);
@@ -3370,7 +3427,6 @@ export function useThreadStream({
     [
       thread,
       t.uploads.uploadingFiles,
-      t.uploads.notReady,
       locale,
       context,
       queryClient,
@@ -3386,30 +3442,6 @@ export function useThreadStream({
       request: HitlApprovalRequest,
       responses: HitlApprovalResponse[],
     ) => {
-      if (request.transport === "live") {
-        if (
-          threadId !== onStreamThreadId ||
-          !liveApprovals.data?.requests?.some(
-            (pending) =>
-              pending.request_id === request.request_id &&
-              pending.run_id === request.run_id,
-          )
-        )
-          return false;
-        try {
-          await submitLiveApproval(threadId, request, responses);
-          await queryClient.invalidateQueries({
-            queryKey: approvalsKey(threadId, runInputAccount),
-          });
-          return true;
-        } catch (error) {
-          await queryClient.invalidateQueries({
-            queryKey: approvalsKey(threadId, runInputAccount),
-          });
-          toast.error(getStreamErrorMessage(error));
-          return false;
-        }
-      }
       if (thread.isLoading || sendInFlightRef.current) return false;
       const expected = new Set(
         request.actions.map((action) => action.tool_call_id),
@@ -3460,7 +3492,6 @@ export function useThreadStream({
       const submission: PendingApprovalSubmission = {
         threadId,
         requestId: request.request_id,
-        requestIds: request.actions.map((action) => action.request_id),
         resolve: resolveAccepted,
         timeout: undefined,
       };
@@ -3525,17 +3556,7 @@ export function useThreadStream({
         sendInFlightRef.current = false;
       }
     },
-    [
-      context,
-      queryClient,
-      settlePendingApproval,
-      stopThread,
-      t,
-      thread,
-      onStreamThreadId,
-      liveApprovals.data,
-      runInputAccount,
-    ],
+    [context, queryClient, settlePendingApproval, stopThread, t, thread],
   );
 
   const submitPreparedReplay = useCallback(
@@ -3979,13 +4000,6 @@ export function useThreadStream({
         liveInterrupt: thread.interrupt,
         restInterrupts,
         restInterruptsError,
-        pendingApprovalRun: (runsQuery.data ?? []).some(
-          (run) =>
-            run.status === "waiting_for_input" &&
-            extractHitlApprovalRequests(run.metadata?.hitl_approval).some(
-              (request) => !answeredApprovalRequestIds.has(request.request_id),
-            ),
-        ),
         historyLoading:
           isHistoryLoading || restInterruptsLoading || thread.isThreadLoading,
         next: thread.history?.[0]?.next ?? [],
@@ -3997,7 +4011,6 @@ export function useThreadStream({
       restInterrupts,
       restInterruptsError,
       restInterruptsLoading,
-      runsQuery.data,
       thread.history,
       thread.interrupt,
       thread.isThreadLoading,
@@ -4023,13 +4036,8 @@ export function useThreadStream({
     pendingUsageMessages,
     sendMessage,
     regenerateMessage,
-    approvalRequests: [
-      ...approvalState.requests,
-      ...(liveApprovals.data?.requests ?? []),
-    ],
-    hasPendingApproval:
-      approvalState.hasPendingApproval ||
-      !!liveApprovals.data?.requests?.length,
+    approvalRequests: approvalState.requests,
+    hasPendingApproval: approvalState.hasPendingApproval,
     submitHitlApproval,
     waitingForInputRunIds,
     editAndRegenerateMessage,
@@ -4188,7 +4196,7 @@ export const INFINITE_THREADS_QUERY_KEY_PREFIX = [
 type InfiniteThreadsParams = Omit<
   NonNullable<Parameters<ThreadsClient["search"]>[0]>,
   "limit" | "offset"
-> & { archived?: boolean };
+> & { archived?: boolean; query?: string };
 
 type InfiniteThreadsSearchClient = {
   threads: {
@@ -4401,6 +4409,23 @@ export function setThreadTitleInCaches(
   setThreadInCaches(queryClient, threadId, (thread) =>
     mergeThreadTitle(thread, title),
   );
+}
+
+function applyStreamedThreadTitle(
+  queryClient: QueryClient,
+  threadId: string,
+  title: string,
+): void {
+  const filters: QueryFilters[] = Object.values(
+    getThreadSnapshotCacheFilters(threadId),
+  );
+
+  // The title event is newer than any list or metadata query that was already
+  // in flight. Cancel those requests before updating the cache so their stale
+  // response cannot restore the placeholder title.
+  void Promise.all(filters.map((filter) => queryClient.cancelQueries(filter)))
+    .catch(() => undefined)
+    .finally(() => setThreadTitleInCaches(queryClient, threadId, title));
 }
 
 export function useInfiniteThreads(

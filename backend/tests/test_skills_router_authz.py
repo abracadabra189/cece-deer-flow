@@ -82,6 +82,27 @@ def test_non_admin_is_forbidden_on_all_mutating_skills_endpoints():
             assert resp.status_code == 403, f"{method.upper()} {path} expected 403 for non-admin, got {resp.status_code}"
 
 
+def test_featured_skills_use_first_example_and_filter_unavailable_skills(monkeypatch):
+    app = _make_app(system_role="user")
+    weekly = SimpleNamespace(name="cecemate-early-stage-project-weekly", enabled=True, example_queries=["First example", "Second example"])
+    hidden = SimpleNamespace(name="cece-hydc-data", enabled=True, example_queries=["Hidden example"])
+    disabled = SimpleNamespace(name="cecemate-enterprise-risk-report", enabled=False, example_queries=["Disabled example"])
+    monkeypatch.setattr(skills_router, "_load_user_skills", lambda config: [hidden, disabled, weekly])
+
+    async def filter_visible(request, config, candidates):
+        assert candidates == [hidden, weekly]
+        return [weekly]
+
+    monkeypatch.setattr(skills_router, "_filter_visible_skills", filter_visible)
+    with TestClient(app) as client:
+        response = client.get("/api/skills/featured")
+
+    assert response.status_code == 200
+    cards = response.json()["featured_skills"]
+    assert [(card["skill_name"], card["prompt"]) for card in cards] == [(weekly.name, "First example")]
+    assert cards[0]["background_image_path"].endswith("/1.png")
+
+
 def test_non_admin_upload_is_rejected_before_multipart_parsing(monkeypatch):
     parse_called = False
 

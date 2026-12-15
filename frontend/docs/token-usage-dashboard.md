@@ -63,6 +63,21 @@ cache lifetime; consumed AbortSignals cancel obsolete reads. Switching period
 does not display the previous period as placeholder data. Only the first run
 page refreshes on focus/reconnect. Refresh explicitly reloads both panels.
 
+## CeCeMate composer ring
+
+The CeCeMate composer ring shows the newest execution run's input, output and
+total token consumption through the existing owner-scoped
+`GET /api/threads/{thread_id}/runs/page?limit=1` endpoint. Its blue ring uses a
+fixed 3,000,000-token display scale, with no denominator or percentage shown.
+This scale does not configure or enforce the server's token budget. Current-run
+usage is distinct from checkpoint context size and thread-wide cumulative usage.
+Active visible chats refresh every three seconds. Completion, stop and errors
+trigger a final refresh and a delayed settlement read; active server records
+continue polling until terminal. Failed settlement reads retry up to three times
+with bounded backoff. Rejected submissions restore the prior run after settlement.
+New submissions clear the previous turn, and thread/account changes do not borrow placeholder counts. Failed refreshes retain
+the last valid response; absent counters are shown as unavailable.
+
 ## Verification
 
 Run `pnpm check`, `pnpm rstest run tests/unit/core/usage` and

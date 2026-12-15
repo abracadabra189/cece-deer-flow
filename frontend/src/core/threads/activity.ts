@@ -13,9 +13,11 @@ import { useThreadActivityFeature } from "@/core/features/hooks";
 import {
   INFINITE_THREADS_QUERY_KEY_PREFIX,
   mapInfiniteThreadsCache,
+  threadHistoryQueryKey,
   type InfiniteThreadsData,
 } from "./hooks";
 import { isThreadOriginKind, type ThreadOriginKind } from "./origin";
+import { runInputsKey } from "./run-inputs";
 import type { AgentThread } from "./types";
 
 /**
@@ -219,6 +221,22 @@ export function applyThreadActivity(
   );
   if (scheduledTasks) {
     void queryClient.invalidateQueries({ queryKey: SCHEDULED_TASKS_QUERY_KEY });
+  }
+  for (const entry of relevant) {
+    if (entry.origin_kind !== "mcp_notification") {
+      continue;
+    }
+    void queryClient.invalidateQueries({
+      queryKey: ["thread", entry.thread_id],
+    });
+    void queryClient.invalidateQueries({
+      queryKey: runInputsKey(entry.thread_id),
+    });
+    if (entry.status !== "pending" && entry.status !== "running") {
+      void queryClient.invalidateQueries({
+        queryKey: threadHistoryQueryKey(entry.thread_id),
+      });
+    }
   }
   return { seeded: false, threads, scheduledTasks };
 }

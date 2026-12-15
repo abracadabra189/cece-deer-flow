@@ -15,6 +15,13 @@ export type ComposerDraft = {
   skillName: string | null;
   conversationReferences?: ConversationReference[];
   suggestionPlaceholder?: SuggestionTemplatePlaceholder;
+  artifactReferences?: ComposerDraftArtifactReference[];
+};
+
+export type ComposerDraftArtifactReference = {
+  id: string;
+  label: string;
+  path: string;
 };
 
 export type ComposerDraftStorage = Pick<
@@ -68,6 +75,7 @@ export function readComposerDraft(
       text?: unknown;
       skillName?: unknown;
       conversationReferences?: unknown;
+      artifactReferences?: unknown;
       suggestionPlaceholder?: unknown;
     };
     if (
@@ -97,8 +105,20 @@ export function readComposerDraft(
       parsed.suggestionPlaceholder,
       parsed.text,
     );
+    const artifactReferences = Array.isArray(parsed.artifactReferences)
+      ? parsed.artifactReferences.flatMap((item: unknown) => {
+          if (!item || typeof item !== "object") return [];
+          const value = item as Record<string, unknown>;
+          return typeof value.id === "string" &&
+            typeof value.label === "string" &&
+            typeof value.path === "string"
+            ? [{ id: value.id, label: value.label, path: value.path }]
+            : [];
+        })
+      : [];
     return {
       ...(references.length ? { conversationReferences: references } : {}),
+      ...(artifactReferences.length ? { artifactReferences } : {}),
       ...(suggestionPlaceholder ? { suggestionPlaceholder } : {}),
       text: parsed.text,
       skillName: parsed.skillName,
@@ -120,7 +140,8 @@ export function writeComposerDraft(
     if (
       !draft.text &&
       !draft.skillName &&
-      !draft.conversationReferences?.length
+      !draft.conversationReferences?.length &&
+      !draft.artifactReferences?.length
     ) {
       storage.removeItem(key);
       return;
@@ -134,6 +155,9 @@ export function writeComposerDraft(
         skillName: draft.skillName,
         ...(draft.conversationReferences?.length
           ? { conversationReferences: draft.conversationReferences }
+          : {}),
+        ...(draft.artifactReferences?.length
+          ? { artifactReferences: draft.artifactReferences }
           : {}),
         suggestionPlaceholder: draft.suggestionPlaceholder,
       }),

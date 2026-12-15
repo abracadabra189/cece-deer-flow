@@ -11,7 +11,6 @@ import { StrictMode } from "react";
 
 rs.mock("@/core/channels/api", () => ({
   connectChannelProvider: rs.fn(),
-  getChannelConnectStatus: rs.fn(),
   listChannelProviders: rs.fn(),
   listChannelConnections: rs.fn(),
 }));
@@ -21,7 +20,6 @@ import { ChannelBindingCodeDialog } from "@/components/workspace/channels/channe
 import { GatewayApiError } from "@/core/api/errors";
 import {
   connectChannelProvider,
-  getChannelConnectStatus,
   listChannelConnections,
   listChannelProviders,
 } from "@/core/channels/api";
@@ -53,7 +51,6 @@ function minted(code: string, expiresIn = 600): ChannelConnectResponse {
   return {
     provider: "slack",
     mode: "binding_code",
-    attempt_id: "receipt-b",
     url: null,
     code,
     instruction: `Send /connect ${code} to the DeerFlow Slack bot.`,
@@ -72,7 +69,6 @@ function gatewayError(status: number, detail: string) {
 }
 
 beforeEach(() => {
-  rs.mocked(getChannelConnectStatus).mockResolvedValue({ connection_id: null });
   rs.mocked(listChannelProviders).mockResolvedValue({
     enabled: true,
     providers: [],
@@ -119,35 +115,6 @@ function mount(target = provider(), locale: Locale = "en-US") {
 }
 
 describe("ChannelBindingCodeDialog", () => {
-  it("issues a fresh command when adding another account to a connected app", async () => {
-    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    mount({ ...provider(), connection_status: "connected" });
-    await act(() => rs.advanceTimersByTimeAsync(1));
-    expect(screen.queryByText("/connect abc123")).toBeTruthy();
-    expect(screen.queryByText("Slack is connected")).toBeNull();
-    expect(connectChannelProvider).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not complete an outstanding code when another account is connected", async () => {
-    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    rs.mocked(listChannelConnections).mockResolvedValue([
-      {
-        id: "existing",
-        provider: "slack",
-        status: "connected",
-      } as ChannelConnection,
-    ]);
-    mount();
-    await act(() => rs.advanceTimersByTimeAsync(2001));
-    expect(screen.queryByText("/connect abc123")).toBeTruthy();
-    expect(screen.queryByText("Slack is connected")).toBeNull();
-    expect(getChannelConnectStatus).toHaveBeenCalledExactlyOnceWith(
-      "slack",
-      "receipt-b",
-      expect.any(AbortSignal),
-    );
-  });
-
   it("keeps the command on screen and copies it", async () => {
     const { rerender } = mount();
     expect(await screen.findByText("/connect abc123")).toBeTruthy();
@@ -170,9 +137,7 @@ describe("ChannelBindingCodeDialog", () => {
     // A refreshed provider list re-renders the dialog with the same code.
     rerender({ ...provider() });
     expect(screen.getByText("/connect abc123")).toBeTruthy();
-    expect(connectChannelProvider).toHaveBeenCalledExactlyOnceWith("slack", {
-      signal: expect.any(AbortSignal),
-    });
+    expect(connectChannelProvider).toHaveBeenCalledExactlyOnceWith("slack");
   });
 
   it("says so when copying fails, leaving the command selectable", async () => {
@@ -207,27 +172,14 @@ describe("ChannelBindingCodeDialog", () => {
     await act(() => rs.advanceTimersByTimeAsync(1));
     expect(screen.getByText("/connect abc123")).toBeTruthy();
 
-    rs.mocked(getChannelConnectStatus).mockResolvedValue({
-      connection_id: "slack-b",
-    });
+    rs.mocked(listChannelConnections).mockResolvedValue([
+      { provider: "slack", status: "connected" } as ChannelConnection,
+    ]);
     await act(() => rs.advanceTimersByTimeAsync(2000));
     expect(screen.getByText("Slack is connected")).toBeTruthy();
     expect(screen.queryByText("/connect abc123")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
-  });
-
-  it("directs users of older Gateways to check the connection list after sending the command", async () => {
-    rs.mocked(connectChannelProvider).mockResolvedValue({
-      ...minted("legacy"),
-      attempt_id: undefined,
-    });
-    mount();
-    expect(await screen.findByText("/connect legacy")).toBeTruthy();
-    expect(
-      screen.getByText(enUS.channels.bindingCode.checkConnections),
-    ).toBeTruthy();
-    expect(screen.queryByText("Waiting for your message in Slack…")).toBeNull();
   });
 
   it("offers a new code once the old one expires", async () => {

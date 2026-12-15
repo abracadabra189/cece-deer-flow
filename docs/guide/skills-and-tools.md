@@ -1,5 +1,31 @@
 # Skills & Tools
 
+The CeCe weekly financing skill covers early-stage financing monitors and dashboards.
+“一级市场早期项目融资看板” defaults to the previous complete calendar
+week in Beijing time. “本周科技赛道天使轮融资监测” covers angel rounds from Monday
+through today. The dashboard shows one source industry node per event and marks
+unresolved assignments as pending. The cover counts industry chains. Disclosed
+amounts enter a single node group or the pending subtotal. Standard reports
+submit a single background collection task for financing events, ownership, financing history and peer evidence. The task persists successful responses for recovery and publishes its materials to the submitting thread. Gateway wakes the chat when collection finishes; the Agent reads the evidence summaries, writes its analysis, and renders the report. Request a quick
+overview for a statistics-only report. Both use the same branded HTML renderer.
+
+The CeCeMate dev172 deployment uses [CeCeMate Format](../../skills/public/cecemate-format/SKILL.md)
+for formal Markdown, HTML, DOCX, and PDF files. The six custom report skills
+listed in the deployment's `lead_prompt_overlay` retain their own renderers
+for their designated outputs. Other reports use the requested format and
+default to DOCX when the request leaves the format open. The agent validates
+each document before presenting it. Chat replies, raw spreadsheets, code,
+and standalone images keep their original formats.
+
+Operators can set `skills.tool_policies` by canonical skill name. An activated
+skill uses the exact names in `required_tools` and `allowed_tools`, within the
+agent's existing permissions. The runtime stops the turn when a required tool
+is unavailable. `notification_task` binds a durable MCP task-set name to the
+skill. A completed notification reactivates the skill with
+`notification_tools` and stops if a tool listed in
+`notification_required_tools` is unavailable. The operator may set
+`notification_recursion_limit` within the Gateway ceiling.
+
 The chat Steps panel also accepts saved tool-call lists and argument objects
 encoded as complete JSON strings. Each valid named call remains one step, and
 its ID links it to the corresponding result. Malformed JSON lists, non-list
@@ -654,6 +680,12 @@ filters. Its `time_range` maps to a UTC lower date bound of 1, 7, 30, or 365
 days; an explicit `published_from` overrides that bound. Webz searches recent
 news rather than the general web: date filters cannot extend the provider's
 [documented 30-day coverage](https://docs.webz.io/docs/webz/news-search-api-response-format).
+
+## Early-stage financing reports
+
+The public early-stage financing report skill generates a reproducible shortlist, an MCP evidence request list and an editorial template alongside its financing statistics. Standard reports review up to five companies by default. An explicit project count can extend the review to ten. The offline renderer resolves disclosure statistics and generates the blue industry ranking from the same event assignments as the detail tables. See the [weekly report data workflow](../../skills/public/cecemate-early-stage-project-weekly/references/data-pipeline.md).
+
+The report opens as a standalone HTML file with a looping dot pattern on the cover. Printing and reduced-motion preferences use the static cover. Below the ranking, the data note summarizes disclosure and node coverage. Each industry heading stays with its own financing table.
 
 ## Exporting Custom Skills
 

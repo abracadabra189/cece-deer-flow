@@ -604,6 +604,12 @@ def build_middlewares(
         )
     )
 
+    skill_policies = resolved_app_config.skills.tool_policies
+    if skill_policies:
+        from deerflow.agents.middlewares.skill_tool_policy_middleware import SkillToolPolicyMiddleware
+
+        middlewares.append(SkillToolPolicyMiddleware(skill_policies))
+
     # Observe the final tool_search Command after every inner result
     # transformer has run. Tool wrappers are first-in-list outermost, so this
     # must be registered before the deferred filter below.
@@ -686,6 +692,19 @@ def build_middlewares(
                 )
             )
 
+    # Add AutoSkillMiddleware after MemoryMiddleware: both are after_agent
+    # producers that only enqueue, so neither delays run finalization. Lead-only
+    # by construction — a subagent trajectory is a fragment of the lead's.
+    if resolved_app_config.auto_skill.enabled:
+        from deerflow.agents.middlewares.auto_skill_middleware import AutoSkillMiddleware
+
+        middlewares.append(
+            AutoSkillMiddleware(
+                config=resolved_app_config.auto_skill,
+                agent_name=agent_name,
+            )
+        )
+
     # Add ViewImageMiddleware only if the current model supports vision.
     # Use the resolved runtime model_name from make_lead_agent to avoid stale config values.
     model_config = resolved_app_config.get_model_config(model_name) if model_name else None
@@ -717,7 +736,7 @@ def build_middlewares(
     if deferred_setup is not None and deferred_setup.deferred_names:
         from deerflow.agents.middlewares.deferred_tool_filter_middleware import DeferredToolFilterMiddleware
 
-        middlewares.append(DeferredToolFilterMiddleware(deferred_setup.deferred_names, deferred_setup.catalog_hash))
+        middlewares.append(DeferredToolFilterMiddleware(deferred_setup.deferred_names, deferred_setup.catalog_hash, skill_policies=skill_policies))
         from deerflow.agents.middlewares.mcp_routing_middleware import assert_mcp_routing_before_deferred_filter
 
         assert_mcp_routing_before_deferred_filter(middlewares)

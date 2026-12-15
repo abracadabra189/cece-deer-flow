@@ -1,8 +1,6 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Folder } from "lucide-react";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -10,37 +8,39 @@ import { toast } from "sonner";
 import { type PromptInputMessage } from "@/components/ai-elements/prompt-input";
 import { ArtifactTrigger } from "@/components/workspace/artifacts";
 import { BrowserTrigger } from "@/components/workspace/browser-view";
-import { ContextUsageBadge } from "@/components/workspace/context-usage-badge";
-import { ExportTrigger } from "@/components/workspace/export-trigger";
 import { GoalStatus } from "@/components/workspace/goal-status";
 import {
   InputBox,
   type InputBoxSubmitOptions,
 } from "@/components/workspace/input-box";
 import { KnowledgeScopeSelector } from "@/components/workspace/knowledge-scope-selector";
-import { MESSAGE_LIST_DEFAULT_PADDING_BOTTOM } from "@/components/workspace/messages";
+import {
+  MessageList,
+  MESSAGE_LIST_DEFAULT_PADDING_BOTTOM,
+} from "@/components/workspace/messages";
 import { ThreadContext } from "@/components/workspace/messages/context";
 import { HumanInputCard } from "@/components/workspace/messages/human-input-card";
-import { SearchableMessageList as MessageList } from "@/components/workspace/search-message-window";
-import { useMarkOpenSidebarResult } from "@/components/workspace/sidebar-schedule-status";
 import {
   SidecarProvider,
   SidecarTrigger,
 } from "@/components/workspace/sidecar";
-import { ThreadArchiveStatus } from "@/components/workspace/thread-archive-status";
-import { ThreadBackgroundTasks } from "@/components/workspace/thread-background-tasks";
-import { ThreadExtensionActions } from "@/components/workspace/thread-extension-actions";
 import { ThreadRunInputs } from "@/components/workspace/thread-run-inputs";
-import { ThreadScheduledTasksButton } from "@/components/workspace/thread-scheduled-tasks-button";
-import { ThreadSubagentBatches } from "@/components/workspace/thread-subagent-batches";
 import { ThreadTitle } from "@/components/workspace/thread-title";
 import { TodoList } from "@/components/workspace/todo-list";
-import { TokenUsageIndicator } from "@/components/workspace/token-usage-indicator";
 import { useActiveGoal } from "@/components/workspace/use-active-goal";
-import { Welcome } from "@/components/workspace/welcome";
+import {
+  CeceMateAvatar,
+  Welcome,
+  WelcomeExamples,
+} from "@/components/workspace/welcome";
 import { WorkspaceSidebarTrigger } from "@/components/workspace/workspace-sidebar-trigger";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { hasPermission, PERMISSIONS } from "@/core/auth/permissions";
+import {
+  getCeceMateParentOrigin,
+  notifyCeceMateParentReady,
+  postCeceMateParentMessage,
+} from "@/core/cecemate-parent";
 import {
   useBrowserControlEnabled,
   useKnowledgeBaseEnabled,
@@ -60,14 +60,12 @@ import {
 } from "@/core/messages/human-input";
 import { isHiddenFromUIMessage } from "@/core/messages/utils";
 import { modelTaskInput } from "@/core/models/control";
-import { useModels } from "@/core/models/hooks";
 import { useModelControl } from "@/core/models/use-model-control";
 import { notificationBody } from "@/core/notification/body";
 import { useNotification } from "@/core/notification/hooks";
-import { useProject } from "@/core/projects";
 import { useThreadScheduledTaskEvents } from "@/core/scheduled-tasks/events";
 import { useScheduleToolResultRefresh } from "@/core/scheduled-tasks/hooks";
-import { useLocalSettings, useThreadSettings } from "@/core/settings";
+import { useThreadSettings } from "@/core/settings";
 import { resolveThreadContext, selectThreadModel } from "@/core/settings/store";
 import { createThread } from "@/core/threads/api";
 import {
@@ -75,12 +73,7 @@ import {
   INFINITE_THREADS_QUERY_KEY_PREFIX,
   useThreadMetadata,
   useThreadStream,
-  useThreadTokenUsage,
 } from "@/core/threads/hooks";
-import {
-  selectContextUsage,
-  threadTokenUsageToTokenUsage,
-} from "@/core/threads/token-usage";
 import { projectIdOfThread, textOfMessage } from "@/core/threads/utils";
 import { env } from "@/env";
 import { cn } from "@/lib/utils";
@@ -99,14 +92,6 @@ export default function ChatPage() {
   const searchParams = useSearchParams();
   const { threadId, setThreadId, isNewThread, setIsNewThread, isMock } =
     useThreadChat();
-  // Project-scoped new chat: `/workspace/chats/new?project={id}` assigns the
-  // thread to the project on the FIRST submit — primarily via an explicit
-  // `POST /api/threads` pre-create with `project_id`, with the run-request
-  // metadata seed as the fallback channel (the SDK's own threads.create
-  // strips the reserved key, so the seed alone races the sidebar). Only
-  // meaningful while the thread is still lazy (`isNewThread`); once
-  // materialized the URL is replaced with the thread route and the param is
-  // gone. Invalid ids are dropped by backend admission.
   const projectParam = isNewThread ? searchParams.get("project") : null;
   // `isNewThread` tracks whether the backend has the thread yet — gates the
   // SDK's history fetch (see issue #2746).  `isWelcomeMode` is the visual
@@ -123,13 +108,7 @@ export default function ChatPage() {
   const prepareModelControl = modelControl.prepare;
   const [modelChoiceSummary, setModelChoiceSummary] = useState("");
   useEffect(() => setModelChoiceSummary(""), [threadId, user?.id]);
-  const [localSettings, setLocalSettings] = useLocalSettings();
   const { enabled: browserControlEnabled } = useBrowserControlEnabled();
-  const { tokenUsageEnabled } = useModels();
-  const threadTokenUsage = useThreadTokenUsage(
-    isNewThread || isMock ? undefined : threadId,
-    { enabled: !isMock },
-  );
   const threadMetadata = useThreadMetadata(threadId, {
     enabled: !isNewThread && !isMock,
     isMock,
@@ -146,9 +125,8 @@ export default function ChatPage() {
     enabled: !isMock,
   });
   const branchThread = useBranchThread();
-  const backendTokenUsage = threadTokenUsageToTokenUsage(threadTokenUsage.data);
-  const contextUsage = selectContextUsage(threadTokenUsage.data);
   const mountedRef = useRef(false);
+  const parentReadyNotifiedRef = useRef(false);
   useSpecificChatMode();
 
   useEffect(() => {
@@ -202,7 +180,6 @@ export default function ChatPage() {
 
   const {
     thread,
-    pendingUsageMessages,
     sendMessage,
     sendInput,
     runInputs,
@@ -254,14 +231,6 @@ export default function ChatPage() {
     restInterruptsError: threadMetadata.isError,
   });
 
-  useMarkOpenSidebarResult(
-    isNewThread || isMock ? null : threadId,
-    threadMetadata.data,
-    !isHistoryLoading && !thread.isLoading,
-    thread.messages,
-    scheduledTaskEvents.data,
-  );
-
   const hasThreadMessages = thread.messages.length > 0;
   // A schedule_task result refreshes the header button and cards at once.
   useScheduleToolResultRefresh(isMock ? null : threadId, thread.messages);
@@ -291,25 +260,12 @@ export default function ChatPage() {
     threadMetadata.isLoading,
   ]);
 
-  // Born assigned: pre-create the thread row with its project so the sidebar
-  // lists it under the project immediately. Idempotent server-side on
-  // `thread_id`, so retrying the same first message (same `threadId` while
-  // `isNewThread`) reuses the existing row instead of double-creating. This
-  // is the sole membership channel — run requests never carry the project
-  // key.
-  //
-  // Also runs before InputBox issues a `/goal <condition>` PUT (via
-  // `onPrepareThread`): the goal endpoint materializes a missing thread row
-  // itself, and an unassigned row would make this later idempotent create a
-  // membership no-op.
+  // A project-scoped new chat must create its thread with the project before
+  // the first run; otherwise the backend creates an unassigned thread first.
   const ensureProjectThread = useCallback(async () => {
-    if (!projectParam) {
-      return;
-    }
+    if (!projectParam) return;
     try {
       const created = await createThread(threadId, projectParam);
-      // Keep confirmed membership available while the first metadata read is pending
-      // or fails after the composer materializes this new project thread.
       queryClient.setQueryData(
         ["thread", "metadata", threadId, false],
         created,
@@ -318,30 +274,19 @@ export default function ChatPage() {
         queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX,
       });
     } catch (error) {
-      // Any failure (e.g. the project was deleted/archived between page load
-      // and submit): do NOT submit unassigned. Reject so PromptInput keeps
-      // the composer's text for a retry; the send in-flight guard is never
-      // engaged on this path, so retrying works immediately.
       toast.error(t.projects.projectUnavailable);
       throw error;
     }
-  }, [threadId, projectParam, queryClient, t]);
+  }, [projectParam, queryClient, t, threadId]);
 
-  // Submission fence. The cleanup runs when `threadId` changes (conversation
-  // switch on a persisted page — sidebar navigation keeps this component
-  // mounted), when the new-chat project scope changes (the sidebar "New
-  // chat" link can drop `?project=` without a pathname change), or on
-  // unmount. handleSubmit awaits the project pre-create before sending, and
-  // a navigation during that await must not let the stale continuation
-  // start a run for the abandoned conversation: its onStart would rewrite
-  // the newly selected conversation's URL and its completion would clear
-  // the new composer.
+  // Submission fence: if a user navigates while model selection or project
+  // creation is open, a stale continuation must not start a run elsewhere.
   const submissionEpochRef = useRef(0);
   useEffect(() => {
     return () => {
       submissionEpochRef.current += 1;
     };
-  }, [threadId, projectParam]);
+  }, [projectParam, threadId]);
 
   const handleSubmit = useCallback(
     async (message: PromptInputMessage, options?: InputBoxSubmitOptions) => {
@@ -354,25 +299,18 @@ export default function ChatPage() {
       const runModelContext: Record<string, unknown> = {};
       if (choice?.model_name) {
         if (choice.scope === "task") {
-          if (settings.context.mode !== "ultra") {
-            toast.error(
-              locale.startsWith("zh")
-                ? "当前未启用子任务，请先启用 Ultra 模式。"
-                : "Subtasks are disabled. Enable Ultra mode first.",
-            );
-            throw new Error("subtasks-disabled");
-          }
-          runModelContext.subagent_model_name = choice.model_name;
+          toast.error(
+            locale.startsWith("zh")
+              ? "当前页面不支持为子任务指定模型。"
+              : "This page does not support choosing a model for subtasks.",
+          );
+          throw new Error("subtasks-disabled");
         } else {
           runModelContext.model_name = choice.model_name;
           runModelContext.model_selection_requested = choice.model_name;
         }
       }
       await ensureProjectThread();
-      // Conversation switched (or the page unmounted) while the project
-      // pre-create was pending: drop the submission. Reject silently — the
-      // user has already moved on, so a toast would land on the new
-      // conversation — and PromptInput keeps the current composer text.
       if (submissionEpochRef.current !== submissionEpoch) {
         throw new Error("thread-submission-stale");
       }
@@ -456,17 +394,6 @@ export default function ChatPage() {
       }
       const executionOptions = {
         ...scopedOptions,
-        onSent: () => {
-          const url = new URL(window.location.href);
-          url.searchParams.delete("message");
-          url.searchParams.delete("message_seq");
-          history.replaceState(
-            null,
-            "",
-            `${url.pathname}${url.search}${url.hash}`,
-          );
-          scopedOptions?.onSent?.();
-        },
         additionalKwargs: {
           ...scopedOptions?.additionalKwargs,
           ...modelInput.additionalKwargs,
@@ -489,7 +416,6 @@ export default function ChatPage() {
       threadId,
       ensureProjectThread,
       prepareModelControl,
-      settings.context.mode,
       locale,
       isNewThread,
       projectParam,
@@ -497,6 +423,94 @@ export default function ChatPage() {
       setIsNewThread,
     ],
   );
+  const externalAskIdsRef = useRef(new Set<string>());
+  useEffect(() => {
+    const parentOrigin = getCeceMateParentOrigin();
+    if (!parentOrigin) return;
+
+    const respond = (
+      type:
+        | "cecemate:ask:accepted"
+        | "cecemate:ask:failed"
+        | "cecemate:ask:submitted",
+      requestId: string,
+      code?: string,
+    ) => {
+      if (type === "cecemate:ask:failed") {
+        postCeceMateParentMessage({
+          type,
+          version: 1,
+          requestId,
+          code: code ?? "submit_failed",
+        });
+        return;
+      }
+      postCeceMateParentMessage({ type, version: 1, requestId });
+    };
+
+    const handleParentMessage = (event: MessageEvent<unknown>) => {
+      if (event.source !== window.parent || event.origin !== parentOrigin)
+        return;
+      if (!event.data || typeof event.data !== "object") return;
+
+      const data = event.data as Record<string, unknown>;
+      if (
+        data.source !== "insight-web-all" ||
+        data.type !== "cecemate:ask" ||
+        data.version !== 1 ||
+        typeof data.requestId !== "string" ||
+        typeof data.question !== "string" ||
+        data.mode !== "new-task" ||
+        data.autoSubmit !== true
+      ) {
+        return;
+      }
+
+      const requestId = data.requestId.trim();
+      const question = data.question.trim();
+      if (!requestId) return;
+      if (!question || question.length > 20_000) {
+        respond("cecemate:ask:failed", requestId, "invalid_question");
+        return;
+      }
+
+      if (!isNewThread) {
+        router.push("/workspace/chats/new");
+        return;
+      }
+
+      if (externalAskIdsRef.current.has(requestId)) {
+        respond("cecemate:ask:accepted", requestId);
+        return;
+      }
+      externalAskIdsRef.current.add(requestId);
+
+      if (
+        isMock ||
+        !canCreateRuns ||
+        env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true"
+      ) {
+        respond("cecemate:ask:failed", requestId, "runs_unavailable");
+        return;
+      }
+
+      respond("cecemate:ask:accepted", requestId);
+      void handleSubmit(
+        { text: question, files: [] },
+        {
+          onSent: () => respond("cecemate:ask:submitted", requestId),
+        },
+      ).catch(() => {
+        respond("cecemate:ask:failed", requestId);
+      });
+    };
+
+    window.addEventListener("message", handleParentMessage);
+    if (!parentReadyNotifiedRef.current) {
+      parentReadyNotifiedRef.current = notifyCeceMateParentReady();
+    }
+    return () => window.removeEventListener("message", handleParentMessage);
+  }, [canCreateRuns, handleSubmit, isMock, isNewThread, router]);
   const handleSubmitHumanInput = useCallback(
     async (request: HumanInputRequest, response: HumanInputResponse) => {
       let sent = false;
@@ -532,7 +546,11 @@ export default function ChatPage() {
     [submitHitlApproval, threadId],
   );
   const handleStop = useCallback(async () => {
-    await thread.stop();
+    try {
+      await thread.stop();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "停止失败，请重试");
+    }
   }, [thread]);
   const handleRegenerate = useCallback(
     (messageId: string, supersededMessageIds: string[]) =>
@@ -578,9 +596,6 @@ export default function ChatPage() {
     [branchThread, isMock, isNewThread, router, t, threadId],
   );
 
-  const tokenUsageInlineMode = tokenUsageEnabled
-    ? localSettings.tokenUsage.inlineMode
-    : "off";
   const hasTodos = (thread.values.todos?.length ?? 0) > 0;
   const browserEnabled = !isNewThread && !isMock && browserControlEnabled;
   const { activeGoal, hasGoal, goalOutcome, setLocalGoal } = useActiveGoal(
@@ -597,14 +612,24 @@ export default function ChatPage() {
       ),
     [thread.messages],
   );
-
-  // Project affiliation chip: shown once the materialized thread's metadata
-  // carries `deerflow_project_id` (written by the create/move endpoints and
-  // exposed here read-only).
+  const homeSkillDraftSequence = useRef(0);
+  const [homeSkillDraftRequest, setHomeSkillDraftRequest] = useState<{
+    id: number;
+    text: string;
+  } | null>(null);
+  const handleWelcomeTask = useCallback((prompt: string) => {
+    setHomeSkillDraftRequest({
+      id: ++homeSkillDraftSequence.current,
+      text: prompt.trim(),
+    });
+  }, []);
+  const skillWelcome = searchParams.get("mode") === "skill";
+  const showHome = isWelcomeMode && !hasGoal && !hasTodos && !skillWelcome;
   const affiliatedProjectId =
     !isNewThread && !isMock && threadMetadata.data
       ? projectIdOfThread(threadMetadata.data)
       : null;
+
   // A goal blocks edit-and-rerun server-side; show the pencil locked.
   const editBase =
     !isNewThread &&
@@ -623,159 +648,120 @@ export default function ChatPage() {
         context={settings.context}
         isMock={isMock}
       >
-        <ChatBox threadId={threadId} browserEnabled={browserEnabled}>
-          <div className="relative flex size-full min-h-0 justify-between">
-            <header
-              className={cn(
-                "absolute top-0 right-0 left-0 flex h-12 shrink-0 items-center gap-2 px-2 sm:px-4",
-                isWelcomeMode
-                  ? "bg-background/0 z-40 backdrop-blur-none"
-                  : "bg-background/80 z-30 shadow-xs backdrop-blur",
-              )}
-            >
-              {!isMock && <WorkspaceSidebarTrigger className="md:hidden" />}
-              <div className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium">
-                <ThreadTitle
-                  threadId={threadId}
-                  thread={thread}
-                  canonicalTitle={threadMetadata.data?.values?.title}
-                />
-                {!isNewThread &&
-                  !isMock &&
-                  env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
-                    <ThreadArchiveStatus
-                      threadId={threadId}
-                      metadata={threadMetadata.data?.metadata}
-                    />
-                  )}
-                {affiliatedProjectId && (
-                  <ProjectAffiliationBadge projectId={affiliatedProjectId} />
-                )}
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                {!isNewThread &&
-                  !isMock &&
-                  env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
-                    <ThreadBackgroundTasks threadId={threadId} />
-                  )}
-                {!isNewThread &&
-                  !isMock &&
-                  env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
-                    <ThreadSubagentBatches threadId={threadId} />
-                  )}
-                {!isNewThread && !isMock && (
-                  <ThreadScheduledTasksButton threadId={threadId} />
-                )}
-                {tokenUsageEnabled ? (
-                  <TokenUsageIndicator
-                    threadId={isNewThread ? undefined : threadId}
-                    backendUsage={backendTokenUsage}
-                    contextUsage={contextUsage}
-                    enabled={tokenUsageEnabled}
-                    messages={thread.messages}
-                    pendingMessages={pendingUsageMessages}
-                    preferences={localSettings.tokenUsage}
-                    onPreferencesChange={(preferences) =>
-                      setLocalSettings("tokenUsage", preferences)
-                    }
+        <ChatBox
+          threadId={threadId}
+          browserEnabled={browserEnabled}
+          ceceLayout={!showHome}
+        >
+          <div
+            className={cn(
+              "cece-ui relative flex size-full min-h-0 justify-between bg-white",
+              showHome && "cece-home",
+              !showHome && "cecemate-chat-page",
+            )}
+          >
+            {showHome && (
+              <WorkspaceSidebarTrigger
+                ceceMate
+                className="absolute top-[10px] left-[18px] z-40 size-7 text-[#344155] opacity-100"
+              />
+            )}
+            {!isWelcomeMode && (
+              <header className="cecemate-chat-header absolute top-0 right-0 left-0 z-30 flex h-12 shrink-0 items-center gap-2 bg-white px-6">
+                {!isMock && <WorkspaceSidebarTrigger ceceMate />}
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <ThreadTitle
+                    className="cecemate-chat-title"
+                    threadId={threadId}
+                    thread={thread}
+                    canonicalTitle={threadMetadata.data?.values?.title}
                   />
-                ) : (
-                  <ContextUsageBadge contextUsage={contextUsage} />
-                )}
-                <SidecarTrigger />
-                {browserEnabled && <BrowserTrigger />}
-                <ExportTrigger threadId={threadId} />
-                <ThreadExtensionActions threadId={threadId} />
-                <ArtifactTrigger />
-              </div>
-            </header>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <SidecarTrigger />
+                  {browserEnabled && <BrowserTrigger />}
+                  <ArtifactTrigger ceceMate />
+                </div>
+              </header>
+            )}
             <main className="flex min-h-0 max-w-full grow flex-col">
               <div className="flex min-h-0 flex-1 justify-center">
-                <MessageList
-                  activeRunId={activeRunId}
-                  activeRunStartedAt={activeRunStartedAt}
-                  archiveDownloadsEnabled={
-                    isNewThread || isMock || threadMetadata.data != null
-                  }
-                  className={cn("size-full", !isWelcomeMode && "pt-10")}
-                  testId="main-message-list"
-                  threadId={threadId}
-                  thread={thread}
-                  scheduledTaskEvents={scheduledTaskEvents.data}
-                  enableConversationOutline
-                  paddingBottom={MESSAGE_LIST_DEFAULT_PADDING_BOTTOM}
-                  hasMoreHistory={hasMoreHistory}
-                  loadMoreHistory={loadMoreHistory}
-                  isHistoryLoading={isHistoryLoading}
-                  tokenUsageInlineMode={tokenUsageInlineMode}
-                  approvalRequests={approvalRequests}
-                  approvalMetadataLoading={
-                    hasPendingApproval && approvalRequests.length === 0
-                  }
-                  approvalMetadataError={
-                    hasPendingApproval &&
-                    approvalRequests.length === 0 &&
-                    threadMetadata.isError
-                  }
-                  onReloadApprovalMetadata={() => threadMetadata.refetch()}
-                  waitingForInputRunIds={waitingForInputRunIds}
-                  onSubmitApproval={handleSubmitApproval}
-                  canRegenerate={
-                    !isNewThread &&
-                    !isMock &&
-                    env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
-                    !isUploading &&
-                    !thread.isLoading &&
-                    !hasPendingApproval
-                  }
-                  onRegenerateMessage={handleRegenerate}
-                  canEdit={editBase && !hasGoal}
-                  editLockedByGoal={editBase && hasGoal}
-                  onEditAndRegenerateMessage={handleEditAndRegenerate}
-                  onSubmitHumanInput={
-                    isMock || env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true"
-                      ? undefined
-                      : handleSubmitHumanInput
-                  }
-                  canBranch={
-                    !isNewThread &&
-                    !isMock &&
-                    env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
-                    !isUploading &&
-                    !thread.isLoading &&
-                    !branchThread.isPending &&
-                    !hasPendingApproval
-                  }
-                  onBranchTurn={handleBranchTurn}
-                />
+                {isWelcomeMode && !hasGoal && !hasTodos ? (
+                  <Welcome skillMode={skillWelcome} />
+                ) : (
+                  <MessageList
+                    activeRunId={activeRunId}
+                    activeRunStartedAt={activeRunStartedAt}
+                    archiveDownloadsEnabled={
+                      isNewThread || isMock || threadMetadata.data != null
+                    }
+                    className="size-full bg-white pt-12"
+                    testId="main-message-list"
+                    threadId={threadId}
+                    thread={thread}
+                    scheduledTaskEvents={scheduledTaskEvents.data}
+                    enableConversationOutline
+                    paddingBottom={MESSAGE_LIST_DEFAULT_PADDING_BOTTOM}
+                    hasMoreHistory={hasMoreHistory}
+                    loadMoreHistory={loadMoreHistory}
+                    isHistoryLoading={isHistoryLoading}
+                    tokenUsageInlineMode="off"
+                    approvalRequests={approvalRequests}
+                    approvalMetadataLoading={
+                      hasPendingApproval && approvalRequests.length === 0
+                    }
+                    approvalMetadataError={
+                      hasPendingApproval &&
+                      approvalRequests.length === 0 &&
+                      threadMetadata.isError
+                    }
+                    onReloadApprovalMetadata={() => threadMetadata.refetch()}
+                    waitingForInputRunIds={waitingForInputRunIds}
+                    onSubmitApproval={handleSubmitApproval}
+                    canRegenerate={
+                      !isNewThread &&
+                      !isMock &&
+                      env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
+                      !isUploading &&
+                      !thread.isLoading &&
+                      !hasPendingApproval
+                    }
+                    onRegenerateMessage={handleRegenerate}
+                    canEdit={editBase && !hasGoal}
+                    editLockedByGoal={editBase && hasGoal}
+                    onEditAndRegenerateMessage={handleEditAndRegenerate}
+                    onSubmitHumanInput={
+                      isMock || env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true"
+                        ? undefined
+                        : handleSubmitHumanInput
+                    }
+                    canBranch={
+                      !isNewThread &&
+                      !isMock &&
+                      env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
+                      !isUploading &&
+                      !thread.isLoading &&
+                      !branchThread.isPending &&
+                      !hasPendingApproval
+                    }
+                    onBranchTurn={handleBranchTurn}
+                  />
+                )}
               </div>
               <div
                 className={cn(
-                  "right-0 bottom-0 left-0 z-30 flex justify-center px-3 sm:px-4",
-                  isWelcomeMode ? "absolute" : "relative shrink-0 pb-4",
+                  "relative right-0 bottom-0 left-0 z-30 flex shrink-0 justify-center bg-white px-4 pt-2 pb-5",
+                  !showHome && "cecemate-chat-composer-wrap",
+                  showHome && "home-input-wrap",
                 )}
               >
-                <div
-                  className={cn(
-                    "relative w-full",
-                    isWelcomeMode &&
-                      "-translate-y-[calc(50vh-48px)] sm:-translate-y-[calc(50vh-96px)]",
-                    isWelcomeMode
-                      ? "max-w-(--container-width-sm)"
-                      : "max-w-(--container-width-md)",
-                  )}
-                >
+                <div className={cn("relative w-full", "max-w-[920px]")}>
                   {(hasGoal || goalOutcome !== null || hasTodos) && (
-                    <div
-                      className={cn(
-                        "right-0 left-0 z-0",
-                        isWelcomeMode ? "absolute -top-4" : "relative",
-                      )}
-                    >
+                    <div className={cn("right-0 left-0 z-0", "relative")}>
                       <div
                         className={cn(
                           "right-0 bottom-0 left-0 flex flex-col",
-                          isWelcomeMode ? "absolute" : "relative",
+                          "relative",
                         )}
                       >
                         <GoalStatus
@@ -792,7 +778,7 @@ export default function ChatPage() {
                         />
                         {hasTodos && (
                           <TodoList
-                            className="bg-background/5"
+                            className="bg-white"
                             todos={thread.values.todos ?? []}
                             hidden={false}
                           />
@@ -817,7 +803,7 @@ export default function ChatPage() {
                     </p>
                   )}
                   {mountedRef.current ? (
-                    <div className="w-full">
+                    <div className="chat-composer-shell relative w-full">
                       <ThreadRunInputs
                         inputs={runInputs}
                         threadId={isNewThread || isMock ? undefined : threadId}
@@ -825,11 +811,16 @@ export default function ChatPage() {
                         canCreate={canCreateRuns}
                         canCancel={canStopStreaming}
                       />
+                      {!isWelcomeMode && (
+                        <CeceMateAvatar
+                          className="cecemate-chat-composer-avatar"
+                          variant="small"
+                        />
+                      )}
                       <InputBox
-                        className={cn(
-                          "bg-background/5 w-full",
-                          isWelcomeMode && "-translate-y-2 sm:-translate-y-4",
-                        )}
+                        className="w-full"
+                        draftRequest={homeSkillDraftRequest}
+                        homeLayout
                         isWelcomeMode={isWelcomeMode}
                         threadId={threadId}
                         projectId={projectParam ?? affiliatedProjectId}
@@ -857,11 +848,6 @@ export default function ChatPage() {
                               : "ready"
                         }
                         context={settings.context}
-                        extraHeader={
-                          isWelcomeMode &&
-                          !hasGoal &&
-                          !hasTodos && <Welcome mode={settings.context.mode} />
-                        }
                         disabled={
                           isMock ||
                           env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ||
@@ -870,7 +856,6 @@ export default function ChatPage() {
                           (!isNewThread && isHistoryLoading) ||
                           hasPendingApproval
                         }
-                        inputLocked={hasPendingApproval}
                         onContextChange={(context, options) => {
                           if (options?.automatic)
                             resolveThreadContext(threadId, context);
@@ -899,43 +884,28 @@ export default function ChatPage() {
                     <div
                       aria-hidden="true"
                       className={cn(
-                        "bg-background/5 h-32 w-full rounded-2xl",
+                        "h-32 w-full rounded-2xl bg-white",
                         isWelcomeMode && "-translate-y-2 sm:-translate-y-4",
                       )}
                     />
                   )}
                   {env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" && (
-                    <div className="text-muted-foreground/67 w-full translate-y-12 text-center text-xs">
+                    <div
+                      className={cn(
+                        "text-muted-foreground/67 w-full text-center text-xs",
+                        showHome ? "absolute top-full mt-2" : "translate-y-12",
+                      )}
+                    >
                       {t.common.notAvailableInDemoMode}
                     </div>
                   )}
                 </div>
               </div>
+              {showHome && <WelcomeExamples onStartTask={handleWelcomeTask} />}
             </main>
           </div>
         </ChatBox>
       </SidecarProvider>
     </ThreadContext.Provider>
-  );
-}
-
-/**
- * Small chip in the chat header linking to the thread's project. Hidden
- * while the project lookup is pending or when it fails (e.g. the project
- * was deleted) — an unresolvable affiliation degrades silently.
- */
-function ProjectAffiliationBadge({ projectId }: { projectId: string }) {
-  const { data: project } = useProject(projectId);
-  if (!project) {
-    return null;
-  }
-  return (
-    <Link
-      href={`/workspace/projects/${encodeURIComponent(project.id)}`}
-      className="text-muted-foreground hover:text-foreground inline-flex max-w-40 shrink-0 items-center gap-1 truncate rounded-full border px-2 py-0.5 text-xs font-normal transition-colors"
-    >
-      <Folder className="size-3 shrink-0" />
-      <span className="truncate">{project.name}</span>
-    </Link>
   );
 }

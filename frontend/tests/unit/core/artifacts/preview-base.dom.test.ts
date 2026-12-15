@@ -1,3 +1,5 @@
+import { runInNewContext } from "node:vm";
+
 import { expect, rs, test } from "@rstest/core";
 
 import {
@@ -9,6 +11,51 @@ const ARTIFACT_URL = "/api/threads/thread-1/artifacts/report/index.html";
 const CURRENT_HREF = "https://deerflow.example/workspace/chats/thread-1";
 const BASE_ELEMENT =
   '<base href="https://deerflow.example/api/threads/thread-1/artifacts/report/">';
+
+test.each([
+  ["#report-section", true],
+  ["#report%2Dsection", true],
+  ["#missing-section", true],
+  ["https://example.com/report#report-section", false],
+])("report link %s stays local only for fragments", (href, prevented) => {
+  const html = appendHtmlPreviewScrollRestoration(
+    "<html><head></head><body></body></html>",
+  );
+  const script = /<script[^>]*>([\s\S]*?)<\/script>/.exec(html)![1]!;
+  const handlers: Record<string, (event: Event) => void> = {};
+  const target = document.createElement("section");
+  target.id = "report-section";
+  const scroll = rs.fn();
+  target.scrollIntoView = scroll;
+  document.body.append(target);
+  const listen = rs
+    .spyOn(document, "addEventListener")
+    .mockImplementation((type, handler) => {
+      if (typeof handler === "function")
+        handlers[type] = handler as (event: Event) => void;
+    });
+  const windowListen = rs
+    .spyOn(window, "addEventListener")
+    .mockImplementation(rs.fn());
+  const post = rs.spyOn(window, "postMessage").mockImplementation(rs.fn());
+  try {
+    runInNewContext(script, { window, document, Element });
+    const anchor = document.createElement("a");
+    anchor.href = href;
+    const event = new MouseEvent("click", { cancelable: true });
+    Object.defineProperty(event, "target", { value: anchor });
+    handlers.click!(event);
+    expect(event.defaultPrevented).toBe(prevented);
+    expect(scroll).toHaveBeenCalledTimes(
+      prevented && href !== "#missing-section" ? 1 : 0,
+    );
+  } finally {
+    listen.mockRestore();
+    windowListen.mockRestore();
+    post.mockRestore();
+    target.remove();
+  }
+});
 
 // Textarea/title RCDATA is checked in a real browser: happy-dom misparses it here.
 test("skips DOM construction when HTML contains no base text", () => {

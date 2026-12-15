@@ -1,12 +1,14 @@
 import os
 from pathlib import Path
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from deerflow.config.reload_boundary import format_field_description
 from deerflow.config.runtime_paths import project_root, resolve_path
 from deerflow.config.sandbox_config import normalize_container_path
 from deerflow.constants import DEFAULT_SKILLS_CONTAINER_PATH
+
+SKILL_TASK_NOTIFICATION = "deerflow_skill_task_notification"
 
 
 def _legacy_skills_candidates() -> tuple[Path, ...]:
@@ -16,8 +18,22 @@ def _legacy_skills_candidates() -> tuple[Path, ...]:
     return (repo_root / "skills",)
 
 
+class SkillToolPolicy(BaseModel):
+    """Exact names from the agent's authorized tool set."""
+
+    model_config = ConfigDict(extra="forbid")
+    required_tools: list[str] = Field(min_length=1)
+    allowed_tools: list[str] = Field(default_factory=list)
+    notification_tools: list[str] = Field(default_factory=list)
+    notification_required_tools: list[str] = Field(default_factory=list)
+    notification_task: str | None = None
+    notification_recursion_limit: int | None = Field(default=None, ge=1)
+
+
 class SkillsConfig(BaseModel):
     """Configuration for skills system"""
+
+    tool_policies: dict[str, SkillToolPolicy] = Field(default_factory=dict, description="Operator-owned tool restrictions for selected skills and their durable task notifications.")
 
     use: str = Field(
         default="deerflow.skills.storage.local_skill_storage:LocalSkillStorage",

@@ -10,12 +10,15 @@ import { Tooltip } from "../tooltip";
 
 import { useMaybeSidecar } from "./context";
 
+// The side-chat entry is intentionally hidden until the feature is opened to users.
+const SIDECAR_TRIGGER_VISIBLE = false;
+
 export function SidecarTrigger() {
   const { t } = useI18n();
   const sidecar = useMaybeSidecar();
   const [isReconciling, setIsReconciling] = useState(false);
 
-  if (!sidecar?.sidecarThreadId) {
+  if (!SIDECAR_TRIGGER_VISIBLE || !sidecar?.sidecarThreadId) {
     return null;
   }
 

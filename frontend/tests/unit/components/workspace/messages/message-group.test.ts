@@ -650,6 +650,16 @@ describe("MessageGroup", () => {
     expect(html).not.toContain("Check how processing groups convert messages.");
   });
 
+  it("shows the sandbox step label and Bash command", () => {
+    const html = renderToolCall("bash", {
+      description: "Check the sandbox",
+      command: "pwd",
+    });
+
+    expect(html).toContain("Check the sandbox");
+    expect(html).toContain("<code>pwd</code>");
+  });
+
   it("defers browser screenshot previews while the thread is loading", () => {
     const messages = [
       {

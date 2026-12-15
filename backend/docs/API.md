@@ -190,6 +190,22 @@ profile (`/api/user-profile`), agent import and export stay session-only.
 the three managed-subagent write routes: an admin's token holding it still
 gets `403` on every other admin route.
 
+### External user provisioning
+
+When `auth.external_user.enabled` is enabled, an upstream user system can
+provision or resolve a DeerFlow account and issue a one-time browser login. Its
+provisioning endpoint is `POST /api/v1/auth/external/provision`; browser login uses
+`GET /api/v1/auth/external/login?ticket=...`.
+
+The request's `account` is the identity: a canonical account name, a phone-shaped
+identity, or an **email address**. An email address is neither derived nor hashed —
+it resolves the existing row that owns `users.email` (case-insensitive) and creates
+one with that address only when the address is free. That lets the caller bind
+accounts it did not create, including local and OIDC ones, so every cross-provider
+binding is logged (user id, provider and role; never the address). See
+[External User Integration](../../docs/EXTERNAL_USER_INTEGRATION.md) for the
+identity mapping, the legacy-identity fallback and the trust-boundary note.
+
 ## LangGraph-compatible API
 
 Base URL: `/api/langgraph`
@@ -478,8 +494,10 @@ in a single run. The unified Gateway path uses the top-level `recursion_limit`
 from `config.yaml` (default `100`) when a request does not provide one. Clients
 can still set `recursion_limit` explicitly in the request body, and a valid
 request value takes precedence. Scheduled-task launches do not take a client body: they
-use `scheduler.recursion_limit` from `config.yaml` (default `1000`, matching
-the web UI). For safety, the Gateway clamps any supplied
+use `scheduler.recursion_limit` from `config.yaml` (default `1000`). The web UI
+requests `2000`; the CeCe dev172 configuration sets `max_recursion_limit: 2000`
+to allow that request. Other deployments retain their configured ceiling.
+For safety, the Gateway clamps any supplied
 or configured value to a server ceiling (`max_recursion_limit` in `config.yaml`,
 default `1000`) so a single run cannot execute unbounded graph steps (runaway
 LLM cost / DoS); invalid or non-positive request values fall back to the
@@ -1193,6 +1211,7 @@ GET /api/skills
     {
       "name": "pdf-processing",
       "description": "Handle PDF documents efficiently",
+      "example_queries": [],
       "license": "MIT",
       "category": "public",
       "enabled": true,
@@ -1201,6 +1220,7 @@ GET /api/skills
     {
       "name": "frontend-design",
       "description": "Design and build frontend interfaces",
+      "example_queries": [],
       "license": "MIT",
       "category": "public",
       "enabled": false,
@@ -1210,7 +1230,29 @@ GET /api/skills
 }
 ```
 
+`example_queries` comes from the optional `SKILL.md` frontmatter list. It accepts
+up to three nonempty strings, trims surrounding whitespace, and returns `[]`
+when omitted or null. Invalid values fail installation validation and cause the
+runtime loader to skip the skill. List and metadata-detail responses share this
+field. `display_description` and `icon_path` are also returned from frontmatter;
+both accept strings with surrounding whitespace trimmed and return null when
+missing or blank. Non-string values fail validation. Icon paths are metadata
+only: these endpoints do not fetch or serve the referenced image.
+
 #### Get Skill Details
+
+Skill list and metadata detail responses also return `catalog_category`
+(`business_scenario`, `general_tool`, or null), `reference_cases` (default `[]`),
+`starter_prompt` (default null), and `starter_references` (default `[]`).
+Configure them in SKILL.md frontmatter. Each reference case requires `title`
+and `preview_image_path`, with optional nullable `artifact_name` and
+`artifact_path`. Current cases display images from `/images/skills/<skill>/`;
+clicking a case image opens `preview_image_path` in the web preview panel and
+uses `artifact_name` as its tab label when present. Each starter reference
+requires `name` and Agent-readable `path`, with optional nullable `id`. Browser
+image URLs are not Agent file references. Current skills leave starter
+references empty; the API only returns metadata and does not import files into a
+thread sandbox.
 
 Return one skill's metadata. The response does not include `content`; read a
 custom skill's `SKILL.md` with [Get Custom Skill Content](#get-custom-skill-content).

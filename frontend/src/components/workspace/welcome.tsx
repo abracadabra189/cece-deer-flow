@@ -1,99 +1,322 @@
 "use client";
 
+import { SparklesIcon } from "lucide-react";
 import Image from "next/image";
-import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useI18n } from "@/core/i18n/hooks";
+import { useFeaturedSkills } from "@/core/skills/hooks";
+import type { FeaturedSkill } from "@/core/skills/type";
 import { cn } from "@/lib/utils";
 
-import { AuroraText } from "../ui/aurora-text";
+import { referenceToken } from "./mentions/inline-references";
 
-let waved = false;
+const assetRoot = "/images/cecemate-home";
+const defaultAvatarAnimationDurationMs = 4042;
+const defaultAvatarAnimationSrc = `${assetRoot}/cecemate-avatar.webp`;
+const smallAvatarAnimationSrc = `${assetRoot}/cecemate-avatar-samll.apng`;
+const PROMPT_ONLY_FEATURED_SKILL = "商机清单";
+const featuredSkillBadgeDimensions: Record<
+  string,
+  { width: number; height: number }
+> = {
+  [`${assetRoot}/hot-skills/early-stage-project-weekly-badge.svg`]: {
+    width: 43,
+    height: 17,
+  },
+  [`${assetRoot}/hot-skills/business-opportunities-badge.svg`]: {
+    width: 33,
+    height: 17,
+  },
+  [`${assetRoot}/hot-skills/enterprise-risk-scan-badge.svg`]: {
+    width: 33,
+    height: 17,
+  },
+};
 
-function WelcomeDescription({ children }: { children: string }) {
+function HiCeceMateTitle() {
+  const [animationRevision, setAnimationRevision] = useState(0);
+  const [animationReady, setAnimationReady] = useState(false);
+
+  const replayAnimation = () => {
+    setAnimationReady(false);
+    setAnimationRevision((revision) => revision + 1);
+  };
+
   return (
-    <p className="max-w-full text-wrap break-words whitespace-pre-line">
-      {children}
-    </p>
+    <h1 aria-label="Hi, 我是 CeCeMate" onMouseEnter={replayAnimation}>
+      <span className="home-greeting-title-art" aria-hidden="true">
+        <Image
+          src={`${assetRoot}/hicecemate.svg`}
+          alt=""
+          width={380}
+          height={36}
+          unoptimized
+        />
+        {animationRevision > 0 && (
+          <Image
+            key={animationRevision}
+            className="home-greeting-title-animation"
+            data-ready={animationReady ? "true" : undefined}
+            src={`${assetRoot}/hicecemate.svg?shine=${animationRevision}`}
+            alt=""
+            width={380}
+            height={36}
+            onLoad={() => setAnimationReady(true)}
+            unoptimized
+          />
+        )}
+      </span>
+    </h1>
   );
 }
 
-export function Welcome({
+export function CeceMateAvatar({
   className,
-  mode,
+  variant = "default",
 }: {
   className?: string;
-  mode?: "ultra" | "pro" | "thinking" | "flash";
+  variant?: "default" | "small";
 }) {
-  const { t } = useI18n();
-  const searchParams = useSearchParams();
-  const isSkillMode = searchParams.get("mode") === "skill";
-  const isUltra = useMemo(() => mode === "ultra", [mode]);
-  const colors = useMemo(() => {
-    if (isUltra) {
-      return ["#efefbb", "#e9c665", "#e3a812"];
-    }
-    return ["var(--color-foreground)"];
-  }, [isUltra]);
+  const [animationBlob, setAnimationBlob] = useState<Blob | null>(null);
+  const [animationUrl, setAnimationUrl] = useState<string | null>(null);
+  const [animationReady, setAnimationReady] = useState(false);
+  const [initialPlayback, setInitialPlayback] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const sourceAnimationUrl =
+    variant === "small" ? smallAvatarAnimationSrc : defaultAvatarAnimationSrc;
+  const animationVisible =
+    animationUrl !== null && (initialPlayback || previewing);
+  const staticVisible = !animationVisible || !animationReady;
 
   useEffect(() => {
-    waved = true;
-  }, []);
+    const controller = new AbortController();
+    let active = true;
+
+    void fetch(sourceAnimationUrl, {
+      cache: "force-cache",
+      signal: controller.signal,
+    })
+      .then((response) => {
+        if (!response.ok) throw new Error("Unable to preload avatar animation");
+        return response.blob();
+      })
+      .then((blob) => {
+        if (!active) return;
+        setAnimationBlob(blob);
+        if (variant === "default") {
+          setAnimationReady(false);
+          setInitialPlayback(true);
+          setAnimationUrl(URL.createObjectURL(blob));
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [sourceAnimationUrl, variant]);
+
+  useEffect(() => {
+    if (!animationUrl?.startsWith("blob:")) return;
+    return () => URL.revokeObjectURL(animationUrl);
+  }, [animationUrl]);
+
+  useEffect(() => {
+    if (variant !== "default" || !initialPlayback || !animationReady) return;
+    const timer = window.setTimeout(
+      () => setInitialPlayback(false),
+      defaultAvatarAnimationDurationMs,
+    );
+    return () => window.clearTimeout(timer);
+  }, [animationReady, initialPlayback, variant]);
+
+  const showPreview = () => {
+    setPreviewing(true);
+    if (!animationBlob || (variant === "default" && initialPlayback)) return;
+    setAnimationReady(false);
+    setAnimationUrl(URL.createObjectURL(animationBlob));
+  };
+  const hidePreview = () => {
+    setPreviewing(false);
+  };
 
   return (
-    <div
+    <span
+      aria-hidden="true"
       className={cn(
-        "mx-auto flex w-full max-w-full flex-col items-center justify-center gap-2 px-4 py-4 text-center sm:px-8",
+        "cecemate-avatar",
+        variant === "small" && "cecemate-avatar-small",
         className,
       )}
+      onMouseEnter={showPreview}
+      onMouseLeave={hidePreview}
     >
-      {isSkillMode ? (
-        <>
-          <div className="max-w-full text-2xl font-bold">
-            {t.welcome.createYourOwnSkill}
-          </div>
-          <div className="text-muted-foreground max-w-full text-sm">
-            <WelcomeDescription>
-              {t.welcome.createYourOwnSkillDescription}
-            </WelcomeDescription>
-          </div>
-        </>
-      ) : (
-        <div className="flex max-w-3xl items-stretch justify-center gap-4 text-left">
-          <div
-            className={cn(
-              "flex shrink-0 items-center",
-              !waved ? "animate-wave" : "",
-            )}
-          >
-            <Image
-              src="/images/welcome-greeting.png"
-              alt="Welcome"
-              width={72}
-              height={72}
-              priority
-              className="h-full w-auto object-contain"
-            />
-          </div>
-          <div className="flex min-w-0 flex-col justify-center gap-1">
-            <div className="flex flex-wrap items-center gap-3 text-2xl font-bold">
-              <AuroraText colors={colors}>{"hi,\u6211\u662f"}</AuroraText>
-              <Image
-                src="/images/CECE.svg"
-                alt="CECE"
-                width={160}
-                height={48}
-                priority
-                className="h-[1em] w-auto object-contain"
-              />
-            </div>
-            <div className="text-muted-foreground max-w-full text-sm">
-              <WelcomeDescription>{t.welcome.description}</WelcomeDescription>
-            </div>
-          </div>
-        </div>
+      {staticVisible && <span className="cecemate-avatar-static" />}
+      {animationVisible && animationUrl && (
+        <Image
+          alt=""
+          aria-hidden="true"
+          className="cecemate-avatar-animation"
+          data-visible={animationReady ? "true" : undefined}
+          fill
+          onError={() => {
+            setAnimationReady(false);
+            setInitialPlayback(false);
+            setPreviewing(false);
+          }}
+          onLoad={() => setAnimationReady(true)}
+          sizes={variant === "small" ? "140px" : "120px"}
+          src={animationUrl}
+          unoptimized
+        />
       )}
+    </span>
+  );
+}
+
+export function Welcome({ skillMode = false }: { skillMode?: boolean }) {
+  const { t } = useI18n();
+  if (skillMode)
+    return (
+      <div className="mx-auto flex flex-col items-center px-6 pt-7 text-center">
+        <span className="mb-4 flex size-11 items-center justify-center rounded-2xl bg-linear-to-br from-[#2563eb] to-[#7b5cff] text-white shadow-[0_10px_26px_rgb(64_91_238_/_0.24)]">
+          <SparklesIcon className="size-5" />
+        </span>
+        <div className="max-w-full text-2xl font-bold tracking-tight text-[#26324a]">
+          技能任务
+        </div>
+        <div className="mt-2 max-w-full text-sm leading-6 text-[#738099]">
+          <p>{t.welcome.createYourOwnSkillDescription}</p>
+        </div>
+      </div>
+    );
+  return (
+    <header className="home-greeting">
+      <CeceMateAvatar className="home-avatar" />
+      <div>
+        <HiCeceMateTitle />
+        <p>融合全域产业数据，AI深度解答，生成专业报告，让复杂决策有据可依</p>
+      </div>
+    </header>
+  );
+}
+
+export function WelcomeExamples({
+  onStartTask,
+}: {
+  onStartTask: (prompt: string) => void | Promise<void>;
+}) {
+  const { featuredSkills, isLoading, error } = useFeaturedSkills();
+  const [starting, setStarting] = useState(false);
+  async function start(skill: FeaturedSkill) {
+    if (starting) return;
+    setStarting(true);
+    try {
+      const prompt = skill.prompt.trim();
+      const text =
+        skill.name.trim() === PROMPT_ONLY_FEATURED_SKILL
+          ? prompt
+          : `${referenceToken(
+              "skill",
+              skill.skill_name.trim() || skill.name,
+              skill.name,
+            )}${prompt ? ` ${prompt}` : ""}`;
+      await onStartTask(text);
+    } catch {
+      // Keep the cards available when a host callback rejects.
+    } finally {
+      setStarting(false);
+    }
+  }
+  if (isLoading || error || featuredSkills.length === 0) return null;
+  return (
+    <div className="home-examples">
+      {featuredSkills.slice(0, 3).map((skill) => (
+        <FeaturedSkillCard
+          disabled={starting}
+          key={skill.name}
+          onStart={() => void start(skill)}
+          skill={skill}
+        />
+      ))}
     </div>
+  );
+}
+
+function FeaturedSkillCard({
+  disabled,
+  onStart,
+  skill,
+}: {
+  disabled: boolean;
+  onStart: () => void;
+  skill: FeaturedSkill;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const badgeDimensions = skill.badge_icon_path
+    ? (featuredSkillBadgeDimensions[skill.badge_icon_path] ?? {
+        width: 48,
+        height: 18,
+      })
+    : null;
+  const showPreview = () => {
+    if (!skill.hover_video_path) return;
+    setPreviewing(true);
+    void videoRef.current?.play().catch(() => undefined);
+  };
+  const hidePreview = () => {
+    setPreviewing(false);
+    if (!videoRef.current) return;
+    videoRef.current.pause();
+    videoRef.current.currentTime = 0;
+  };
+
+  return (
+    <button
+      disabled={disabled}
+      onClick={onStart}
+      onMouseEnter={showPreview}
+      onMouseLeave={hidePreview}
+      type="button"
+    >
+      <span className="home-card-media" aria-hidden="true">
+        <span
+          className="home-card-static"
+          style={{ backgroundImage: `url(${skill.background_image_path})` }}
+        />
+        {skill.hover_video_path && (
+          <video
+            className="home-card-video"
+            data-visible={previewing ? "true" : undefined}
+            loop
+            muted
+            playsInline
+            preload="auto"
+            ref={videoRef}
+            src={skill.hover_video_path}
+          />
+        )}
+      </span>
+      <div>
+        <strong>
+          <span>{skill.name}</span>
+          {skill.badge_icon_path && badgeDimensions && (
+            <Image
+              alt=""
+              aria-hidden="true"
+              className="home-card-badge"
+              height={badgeDimensions.height}
+              src={skill.badge_icon_path}
+              unoptimized
+              width={badgeDimensions.width}
+            />
+          )}
+        </strong>
+        <p>{skill.description}</p>
+      </div>
+    </button>
   );
 }

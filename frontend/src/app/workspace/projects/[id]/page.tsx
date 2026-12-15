@@ -33,7 +33,6 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ProjectDocumentsSection } from "@/components/workspace/projects/project-documents-section";
-import { ProjectMemorySection } from "@/components/workspace/projects/project-memory-section";
 import { ProjectThreadsSection } from "@/components/workspace/projects/project-threads-section";
 import {
   WorkspaceBody,
@@ -53,7 +52,6 @@ import {
   useRestoreProject,
   type Project,
 } from "@/core/projects";
-import { useProjectMemoryMutationPending } from "@/core/projects/memory";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
 import { isIMEComposing } from "@/lib/ime";
 import { cn } from "@/lib/utils";
@@ -99,7 +97,7 @@ export default function ProjectPage() {
 
   return (
     <WorkspaceContainer>
-      <WorkspaceHeader />
+      <WorkspaceHeader breadcrumbs={false} />
       <WorkspaceBody>
         <ScrollArea className="size-full">
           <div className="mx-auto flex w-full max-w-(--container-width-md) flex-col gap-8 p-6 pt-8">
@@ -372,7 +370,6 @@ function ProjectInstructionsSection({
 }) {
   const { t } = useI18n();
   const patchProject = usePatchProject();
-  const memoryMutationPending = useProjectMemoryMutationPending(project.id);
   const configQuery = useProjectsConfig();
   // The gateway enforces ``projects.instructions_max_bytes`` with a 422, so
   // the editor blocks the save before the round trip; while the config
@@ -406,8 +403,7 @@ function ProjectInstructionsSection({
     !hasConflict &&
     !needsReload &&
     !overCap &&
-    !patchProject.isPending &&
-    !memoryMutationPending;
+    !patchProject.isPending;
   const showSaved = patchProject.isSuccess && !isDirty;
 
   const handleSave = () => {
@@ -453,7 +449,6 @@ function ProjectInstructionsSection({
       </label>
       <Textarea
         id="project-instructions-input"
-        disabled={memoryMutationPending}
         className="min-h-40"
         value={instructions}
         onChange={(e) => {
@@ -534,11 +529,6 @@ function ProjectInstructionsSection({
           {t.projects.instructionsTooLong(maxBytes)}
         </p>
       )}
-      <ProjectMemorySection
-        project={project}
-        hasUnsavedInstructions={isDirty || patchProject.isPending}
-        maxBytes={maxBytes}
-      />
     </section>
   );
 }

@@ -2,6 +2,59 @@ import type { TokenUsage } from "@/core/messages/usage";
 
 import type { ThreadTokenUsageResponse } from "./types";
 
+export interface RunTokenUsageRecord {
+  run_id: string;
+  thread_id: string;
+  status: string;
+  total_input_tokens?: number;
+  total_output_tokens?: number;
+  total_tokens?: number;
+}
+
+export const RUN_TOKEN_BUDGET = 3_000_000;
+
+export function runTokenUsagePercentage(
+  tokens: number,
+  budget: number = RUN_TOKEN_BUDGET,
+): number {
+  return Number.isFinite(tokens) &&
+    typeof budget === "number" &&
+    Number.isFinite(budget) &&
+    budget > 0
+    ? Math.max(0, Math.min(100, (tokens / budget) * 100))
+    : 0;
+}
+
+export function isRunUsageActive(status?: string): boolean {
+  return (
+    status === "pending" ||
+    status === "running" ||
+    status === "waiting_for_input"
+  );
+}
+
+export function runTokenUsageToTokenUsage(
+  run: Partial<RunTokenUsageRecord> | null | undefined,
+): TokenUsage | null {
+  const counts = [
+    run?.total_input_tokens,
+    run?.total_output_tokens,
+    run?.total_tokens,
+  ];
+  if (
+    !counts.every(
+      (count) =>
+        typeof count === "number" && Number.isFinite(count) && count >= 0,
+    )
+  )
+    return null;
+  return {
+    inputTokens: counts[0]!,
+    outputTokens: counts[1]!,
+    totalTokens: counts[2]!,
+  };
+}
+
 export function threadTokenUsageQueryKey(threadId?: string | null) {
   return ["thread-token-usage", threadId] as const;
 }
