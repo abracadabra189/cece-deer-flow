@@ -12,8 +12,6 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
-from uuid import UUID
-from xml.etree import ElementTree
 
 import pytest
 
@@ -170,7 +168,7 @@ def test_word_cover_supports_templates_without_a_font_table(monkeypatch):
     meta = {"title": "封面测试", "date": "2026-11-18"}
     apply_front(doc, select_pair(meta, config, "pair-01"), meta)
     assert doc.paragraphs[1].text == meta["title"]
-    assert doc.paragraphs[2].text == "2026年11月"
+    assert doc.paragraphs[0]._p.xpath(".//wp:docPr/@descr") == ["cecemate-date:2026年11月"]
 
 
 def test_skill_entrypoint_is_discoverable() -> None:
@@ -344,7 +342,7 @@ def test_output_names_follow_title(tmp_path: Path) -> None:
     assert docx.returncode == 0, docx.stderr
     from docx import Document
 
-    assert Document(out / "我的报告.docx").paragraphs[2].text == "2026年11月"
+    assert Document(out / "我的报告.docx").paragraphs[0]._p.xpath(".//wp:docPr/@descr") == ["cecemate-date:2026年11月"]
 
 
 def test_render_defaults_to_docx_only(tmp_path: Path) -> None:
@@ -362,17 +360,11 @@ def test_render_defaults_to_docx_only(tmp_path: Path) -> None:
     doc = Document(path)
     text = "\n".join(paragraph.text for paragraph in doc.paragraphs)
     assert "行业洞察人工智能企业风险研究报告" in text.replace("\n", "")
-    assert doc.paragraphs[2].text == "2026年11月"
-    assert doc.paragraphs[2].runs[0].font.name == "Roboto Medium"
-    with zipfile.ZipFile(path) as archive:
-        namespace = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
-        font_table = ElementTree.fromstring(archive.read("word/fontTable.xml"))
-        font = font_table.find("w:font[@w:name='Roboto Medium']/w:embedRegular", namespace)
-        assert font is not None
-        key = UUID(font.attrib[f"{{{namespace['w']}}}fontKey"]).bytes[::-1]
-        embedded = archive.read(next(name for name in archive.namelist() if name.endswith(".odttf")))
-        original = bytes(byte ^ key[i % len(key)] for i, byte in enumerate(embedded[:32])) + embedded[32:]
-        assert original == (SKILL / "assets" / "fonts" / "Roboto-Medium.ttf").read_bytes()
+    assert doc.paragraphs[0]._p.xpath(".//wp:docPr/@descr") == ["cecemate-date:2026年11月"]
+    assert not doc.paragraphs[1]._p.xpath("./w:pPr/w:framePr")
+    for paragraph in (doc.sections[0].header.paragraphs[0], doc.paragraphs[-1]):
+        assert paragraph._p.xpath(".//wp:anchor/@behindDoc") == ["1"]
+        assert paragraph._p.xpath(".//*[local-name()='imagedata']/@r:id") == paragraph._p.xpath(".//a:blip/@r:embed")
     assert "中国经济信息社上海总部" not in text
     assert not (out / "行业洞察人工智能企业风险研究报告.html").exists()
     assert not (out / "行业洞察人工智能企业风险研究报告.pdf").exists()

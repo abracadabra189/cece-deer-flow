@@ -272,8 +272,10 @@ def _docx_report(path: Path, logo_hash: str) -> dict:
             marker = drawing.find(f".//{WP}docPr")
             description = marker.get("descr", "") if marker is not None else ""
             if description.startswith("cecemate-cover:"):
-                if description.endswith(":front"):
-                    cover_pair = description.removeprefix("cecemate-cover:").removesuffix(":front")
+                if description.endswith((":front", ":back")):
+                    cover_pair = description.removeprefix("cecemate-cover:").rsplit(":", 1)[0]
+                continue
+            if description.startswith("cecemate-date:"):
                 continue
             is_logo = False
             for blip in drawing.findall(f".//{A}blip"):

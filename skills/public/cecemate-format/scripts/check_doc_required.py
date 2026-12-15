@@ -222,9 +222,16 @@ def validate(path: Path, config_path: Path, *, allow_placeholders: bool = False)
                     body_has_cover_logo = True
                     if abs(cx / cy - EXPECTED_RATIO) / EXPECTED_RATIO > RATIO_TOLERANCE:
                         issues.append("D-LOGO-ASPECT：封面 Logo 不得拉伸，必须保持 5.27:1。")
+            sources = []
+            for part_name in dict.fromkeys(_referenced_parts(document, relationships, "header")):
+                header = _xml(archive, part_name)
+                if header is not None:
+                    sources.append((part_name, header, _relationships(archive, part_name)))
+            sources.append(("word/document.xml", body, relationships))
             artwork = [
-                (node.get("descr", ""), parent)
-                for parent in body.findall(f".//{WP}anchor")
+                (node.get("descr", ""), parent, source, rels)
+                for source, root, rels in sources
+                for parent in root.findall(f".//{WP}anchor")
                 for node in parent.findall(f"{WP}docPr")
                 if node.get("descr", "").startswith("cecemate-cover:")
             ]
@@ -233,11 +240,11 @@ def validate(path: Path, config_path: Path, *, allow_placeholders: bool = False)
                 if not pair or pair[1] not in config.get("cover_pairs", {}) or len(artwork) != 2 or artwork[-1][0] != f"cecemate-cover:{pair[1]}:back":
                     issues.append("D-COVER-PAIR：封面和封底必须为同一套。")
                 else:
-                    for side, (_, anchor) in zip(("front", "back"), artwork, strict=True):
+                    for side, (_, anchor, source, rels) in zip(("front", "back"), artwork, strict=True):
                         extent = anchor.find(f"{WP}extent")
                         blip = anchor.find(f".//{A}blip")
-                        relation = relationships.get(blip.get(f"{R}embed", "")) if blip is not None else None
-                        part = _part_path("word/document.xml", relation[1]) if relation and relation[0].endswith("/image") else None
+                        relation = rels.get(blip.get(f"{R}embed", "")) if blip is not None else None
+                        part = _part_path(source, relation[1]) if relation and relation[0].endswith("/image") else None
                         asset = ROOT / "assets" / "covers" / pair[1] / f"{side}.png"
                         cx = extent.get("cx", "") if extent is not None else ""
                         cy = extent.get("cy", "") if extent is not None else ""

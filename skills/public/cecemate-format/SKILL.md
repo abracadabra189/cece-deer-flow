@@ -4,12 +4,12 @@ catalog_category: general_tool
 reference_cases: []
 starter_prompt: 请将我提供的内容整理为 CeCeMate 风格的正式报告，保留原始事实与数据口径。
 starter_references: []
-display_description: display_description_cecemate-format_ABC
+display_description: 通过标准化视觉体系、组件与交互规则，实现跨载体（报告、文档、网页、看板、H5）的一致性管控，减少沟通成本与重复设计，保障交付品质稳定，支撑规模化、可持续的内容与产品输出
 example_queries:
   - cecemate-format_query1
   - cecemate-format_query2
   - cecemate-format_query3
-display_name: CeCeMate 格式交付
+display_name: CeCeMate产物视觉规范
 description: 当用户需要交付 CeCeMate 风格的 Markdown、HTML、DOCX 或 PDF 报告、简报、方案、会议纪要、产品手册或财务附表时使用；适用于需要统一品牌格式与交付校验的正式制品。
 icon_path: /images/skills/cecemate-format.svg
 ---
@@ -75,7 +75,7 @@ PDF 全部由 `scripts/render.py` 从同一份 JSON 确定性渲染。不要手�
 | --- | --- | --- |
 | `md` | `scripts/render_md.py` | 确定性 Markdown；标题、表格、图形链接、分页标记 |
 | `html` | `scripts/content_blocks.py` | 单文件网页；内联 CSS / Logo / SVG，响应式 |
-| `docx` | `scripts/render_docx.py` | Word 文档；可编辑封面标题和日期、页眉、页码域、自动目录、独立封底 |
+| `docx` | `scripts/render_docx.py` | Word 文档；可编辑封面标题、高清年月图片、页眉、页码域、自动目录、独立封底 |
 | `pdf` | `scripts/render_pdf.py` | WeasyPrint 打印版；标题和日期可选中，带独立封底，同时产出 `<名称>.print.html` |
 
 `render.py` 统一运行一次交付校验，各格式的 checker 各执行一次。独立 checker
@@ -145,8 +145,8 @@ PDF 全部由 `scripts/render.py` 从同一份 JSON 确定性渲染。不要手�
 - 通用封面封底素材位于 `assets/covers/`，来自
   [Figma 通用版本](https://www.figma.com/design/PmX9Uvz9l6lwoFsAkyVSbs/cecemate?node-id=48-11708)。
   配置记录每套原画框 ID、标题和日期的字体及定位。标题使用阿里妈妈数黑体，
-  日期数字使用随技能交付的 Roboto Medium，渲染时嵌入 Word 和 PDF，中文日期由 Noto Sans
-  CJK SC 补齐。精确验收标题字形时，生成环境与打开 Word 的设备需安装阿里妈妈数黑体。
+  日期数字使用随技能交付的 Roboto Medium，Word 使用透明年月图片，PDF 嵌入字体。
+  年月汉字优先使用 Noto Sans CJK SC。精确验收标题字形时，生成环境与打开 Word 的设备需安装阿里妈妈数黑体。
   底图保留原画布像素，只延展左右边缘以铺满 A4。
 
 ## 输出命名
