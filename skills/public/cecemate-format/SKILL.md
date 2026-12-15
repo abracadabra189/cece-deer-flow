@@ -145,8 +145,8 @@ PDF 全部由 `scripts/render.py` 从同一份 JSON 确定性渲染。不要手�
 - 通用封面封底素材位于 `assets/covers/`，来自
   [Figma 通用版本](https://www.figma.com/design/PmX9Uvz9l6lwoFsAkyVSbs/cecemate?node-id=48-11708)。
   配置记录每套原画框 ID、标题和日期的字体及定位。标题使用阿里妈妈数黑体，
-  日期使用 Roboto Medium，中文日期由 CJK 字体补齐。生成环境缺少设计字体时，使用
-  Noto Sans CJK SC。按 Figma 字形验收时，生成环境与打开 Word 的设备均需安装设计字体。
+  日期数字使用随技能交付的 Roboto Medium，渲染时嵌入 Word 和 PDF，中文日期由 Noto Sans
+  CJK SC 补齐。精确验收标题字形时，生成环境与打开 Word 的设备需安装阿里妈妈数黑体。
   底图保留原画布像素，只延展左右边缘以铺满 A4。
 
 ## 输出命名

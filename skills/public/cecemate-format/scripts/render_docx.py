@@ -25,7 +25,7 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, Twips
 from docx.section import Section
 from covers import select_pair
-from docx_covers import append_back, apply_front
+from docx_covers import append_back, apply_front, restore_cover_date
 from naming import output_stem
 from numbering import plan_numbering
 from update_docx_fields import update_fields
@@ -661,6 +661,10 @@ class DocxRenderer:
                 staged = Path(directory) / self.docx_path.name
                 self.doc.save(staged)
                 update_fields(staged)
+                if pair:
+                    updated = Document(staged)
+                    restore_cover_date(updated, self.doc, pair)
+                    updated.save(staged)
                 staged.replace(self.docx_path)
         else:
             self.doc.save(self.docx_path)

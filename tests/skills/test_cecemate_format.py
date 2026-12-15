@@ -12,6 +12,8 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
+from uuid import UUID
+from xml.etree import ElementTree
 
 import pytest
 
@@ -361,6 +363,16 @@ def test_render_defaults_to_docx_only(tmp_path: Path) -> None:
     text = "\n".join(paragraph.text for paragraph in doc.paragraphs)
     assert "行业洞察人工智能企业风险研究报告" in text.replace("\n", "")
     assert doc.paragraphs[2].text == "2026年11月"
+    assert doc.paragraphs[2].runs[0].font.name == "Roboto Medium"
+    with zipfile.ZipFile(path) as archive:
+        namespace = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+        font_table = ElementTree.fromstring(archive.read("word/fontTable.xml"))
+        font = font_table.find("w:font[@w:name='Roboto Medium']/w:embedRegular", namespace)
+        assert font is not None
+        key = UUID(font.attrib[f"{{{namespace['w']}}}fontKey"]).bytes[::-1]
+        embedded = archive.read(next(name for name in archive.namelist() if name.endswith(".odttf")))
+        original = bytes(byte ^ key[i % len(key)] for i, byte in enumerate(embedded[:32])) + embedded[32:]
+        assert original == (SKILL / "assets" / "fonts" / "Roboto-Medium.ttf").read_bytes()
     assert "中国经济信息社上海总部" not in text
     assert not (out / "行业洞察人工智能企业风险研究报告.html").exists()
     assert not (out / "行业洞察人工智能企业风险研究报告.pdf").exists()
@@ -751,6 +763,7 @@ def test_pdf_renderer_round_trip(tmp_path: Path) -> None:
 
     with fitz.open(pdf) as document:
         assert document.metadata["keywords"].startswith("cecemate-cover:pair-")
+        assert any("Roboto" in font[3] for font in document[0].get_fonts())
         assert "内容由 AI 生成，请核实重要信息" in document[-2].get_text()
         assert not document[-1].get_text().strip()
 

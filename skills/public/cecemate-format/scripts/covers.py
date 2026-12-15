@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+DATE_FONT_FAMILY = "Roboto Medium"
+DATE_FONT_FILE = ROOT / "assets" / "fonts" / "Roboto-Medium.ttf"
 ART_WIDTH = 826
 ART_HEIGHT = 1173
 PAGE_HEIGHT_PT = 297 / 25.4 * 72
@@ -46,7 +48,7 @@ class TextSlot:
 
     @property
     def weight(self) -> int:
-        if self.font == "Roboto Medium":
+        if self.font == DATE_FONT_FAMILY:
             return 500
         return 700 if self.bold else 400
 

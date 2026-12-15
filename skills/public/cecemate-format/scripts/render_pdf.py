@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from covers import PAGE_HEIGHT_PT, PAGE_WIDTH_PT, cover_date, fit_text, select_pair
+from covers import DATE_FONT_FAMILY, DATE_FONT_FILE, PAGE_HEIGHT_PT, PAGE_WIDTH_PT, cover_date, fit_text, select_pair
 
 import content_blocks
 from naming import output_stem
@@ -66,7 +66,7 @@ def _artwork(catalog, meta: dict, assets: Path, side: str) -> str:
         for text, slot, limit in ((meta["title"], catalog.title, 3), (cover_date(meta), catalog.date, 1)):
             x, y, width, _ = slot.page_box()
             lines, size = fit_text(str(text), slot, limit)
-            font = content_blocks._esc(_css_string("Roboto" if slot.font == "Roboto Medium" else slot.font))
+            font = content_blocks._esc(_css_string(slot.font))
             style = (
                 f"top:{y}pt;left:{x}pt;width:{width}pt;font-size:{size}pt;color:#{slot.color};"
                 f'font-family:&quot;{font}&quot;,&quot;Noto Sans CJK SC&quot;,sans-serif;'
@@ -101,6 +101,13 @@ def render(content_path: Path, out_dir: Path, config_path: Path, template_path: 
     if pair:
         front_cover = _artwork(pair, meta, assets, "front")
         back_cover = _artwork(pair, meta, assets, "back")
+        if pair.date.font == DATE_FONT_FAMILY:
+            shutil.copyfile(DATE_FONT_FILE, assets / DATE_FONT_FILE.name)
+            font_style = (
+                f'<style>@font-face {{font-family: "{DATE_FONT_FAMILY}"; '
+                f'src: url("assets/{DATE_FONT_FILE.name}"); font-weight: 500;}}</style>'
+            )
+            template = template.replace("</head>", f"{font_style}</head>", 1)
         template, count = re.subn(r"<!-- cover:start -->.*?<!-- cover:end -->", lambda _: front_cover, template, count=1, flags=re.S)
         if not count or "{{BACK_COVER}}" not in template:
             raise ValueError("Print template does not support a cover pair")

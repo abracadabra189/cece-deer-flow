@@ -654,12 +654,13 @@ def test_p0_renderer_and_template_fixes(tmp_path: Path) -> None:
     doc = Document(str(out_docx))
     assert not doc.settings.odd_and_even_pages_header_footer
     assert len(doc.sections) == 5
-    # Cover, summary, and TOC anchor their backgrounds in section.header with relativeFrom="margin"
-    # so browser docx-preview aligns them at (0, 0) behind article text without drift
+    # Cover, summary, and TOC anchor their backgrounds in section.header with mc:AlternateContent:
+    # Choice (DrawingML behindDoc="1" relativeFrom="page") for Word/LO + Fallback (position:absolute VML) for docx-preview
     for sec_idx, bg_name in ((0, "cover_bg.png"), (1, "summary_bg.png"), (2, "toc_bg.png")):
         hdr_xml = doc.sections[sec_idx].header._element.xml
         assert 'behindDoc="1"' in hdr_xml
-        assert 'relativeFrom="margin"' in hdr_xml
+        assert 'relativeFrom="page"' in hdr_xml
+        assert "position:absolute;left:0.00cm;top:0.00cm" in hdr_xml
         assert bg_name in hdr_xml
     # Body section (sec 3) has previous cecemate-format header (bottom border E0E6EB + inline logo + title) & pgNumType start=1
     body_hdr_xml = doc.sections[3].header._element.xml
@@ -671,12 +672,13 @@ def test_p0_renderer_and_template_fixes(tmp_path: Path) -> None:
     assert "a:custGeom" not in cover_pill_xml
     if rdr._find_cjk_bold_font_path() is not None:
         assert "wp:inline" in cover_pill_xml
-    # Back cover section (sec 4) uses zero margins and full-bleed anchored picture
+    # Back cover section (sec 4) uses zero margins and full-bleed anchored picture with VML fallback
     assert doc.sections[4].top_margin.cm == 0.0
     assert doc.sections[4].left_margin.cm == 0.0
     assert "wp:anchor" in doc.paragraphs[-1]._p.xml
     assert 'behindDoc="1"' in doc.paragraphs[-1]._p.xml
     assert 'relativeFrom="page"' in doc.paragraphs[-1]._p.xml
+    assert "position:absolute;left:0.00cm;top:0.00cm" in doc.paragraphs[-1]._p.xml
     assert "back_cover.png" in doc.paragraphs[-1]._p.xml
 
 
