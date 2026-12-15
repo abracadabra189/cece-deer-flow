@@ -1064,6 +1064,12 @@ def test_hydc_quarterly_collection_single_quarter_derivation_and_fraud_spike(tmp
     assert "未见异常" in html_text
     assert "基于行业洞察（含 HYDC 公开合并三表）" in html_text
     assert "用户上传《行业洞察" not in html_text
+    # Risk overview pending section must stay synced with eight-dim pending & fraud unknown items
+    expected_map_pending = sum(1 for r in base_fields["risks"] if r["kind"] == "pending")
+    expected_fraud_unknown = sum(1 for s in scans_by_id.values() if s["status"] == "unknown")
+    assert expected_map_pending >= 1
+    assert f"待判断<span>{expected_map_pending}项摘要</span>" in html_text
+    assert f"待判断<span>{expected_fraud_unknown}项摘要</span>" in html_text
 
 
 

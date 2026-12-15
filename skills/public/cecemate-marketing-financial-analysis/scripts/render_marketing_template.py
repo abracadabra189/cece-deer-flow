@@ -240,8 +240,18 @@ def render_risk_overview(risks, scans):
     for source in ("map", "fraud"):
         is_map = source == "map"
         title = "八维扫描" if is_map else "造假排查"
-        entries = [r for r in risks if r["kind"] == "identified" and r.get("conclusionStatus") in ("priority", "attention") and r.get("summary") is True][:4] if is_map else [item for group in scans.values() for item in group["scans"] if item["status"] == "attention"]
-        pending = [r for r in risks if r["kind"] == "pending" and r.get("summary") is True][:3] if is_map else [item for group in scans.values() for item in group["scans"] if item["status"] == "unknown"][:3]
+        if is_map:
+            entries = sorted(
+                [r for r in risks if r["kind"] == "identified" and r.get("conclusionStatus") in ("priority", "attention")],
+                key=lambda r: (not bool(r.get("summary")), risks.index(r)),
+            )
+            pending = sorted(
+                [r for r in risks if r["kind"] == "pending"],
+                key=lambda r: (not bool(r.get("summary")), risks.index(r)),
+            )
+        else:
+            entries = [item for group in scans.values() for item in group["scans"] if item["status"] == "attention"]
+            pending = [item for group in scans.values() for item in group["scans"] if item["status"] == "unknown"]
         out += f'<section class="risk-overview-source {"risk-map-overview" if is_map else "fraud-overview"}"><div class="risk-source-heading"><h4>{title}</h4><span>{len(entries)}项异常点</span></div><div class="risk-overview-groups">'
         out += f'<section><h4>异常点<span>{len(entries)}项摘要</span></h4>'
         for item in entries:
