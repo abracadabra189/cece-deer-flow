@@ -77,4 +77,7 @@ async def login_mcp_platform(request: Request, response: Response) -> dict[str, 
         raise HTTPException(502, _LOGIN_ERROR)
 
     response.headers["Cache-Control"] = "no-store"
-    return {"url": str(page_url.copy_set_param("ticket", token))}
+    login_url = page_url.copy_set_param("ticket", token).copy_set_param(
+        "redirect", "catalog"
+    )
+    return {"url": str(login_url)}

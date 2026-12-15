@@ -501,6 +501,7 @@ export interface Translations {
     mentionNoProject: string;
     mentionUnavailable: string;
     mentionClose: string;
+    webSearch: string;
 
     placeholder: string;
     disclaimer: string;
