@@ -129,8 +129,8 @@ DOCX 和 PDF 通用封面的日期统一为「YYYY年M月」。优先用 `meta.c
 DOCX 根据正文一至三级标题生成自动目录并在交付前更新真实页码，摘要不入目录。
 需要 LibreOffice 和 UNO Python，缺少依赖时明确失败，不能交付占位页码。
 content 里的 `toc` 只作为开关；HTML / PDF 的打印版生成锚点链接，Markdown 生成
-缩进列表（只收录参与编号的标题）。建议把 `toc` 放在正文最前面；如前面还有摘要，
-摘要页也会计入页码。
+缩进列表（只收录参与编号的标题）。建议把 `toc` 放在摘要和正文之前。DOCX 正文从第 1 页开始，
+目录采用无边框表格，保留章节链接和动态页码。增删或改名章节后需重新生成目录。
 
 ### page_break
 
@@ -150,64 +150,9 @@ Markdown 输出 `<!-- pagebreak -->` 标记。
 `tone` 取 `info` / `success` / `warning` / `danger` / `neutral`，只影响描边和图标色。
 DOCX 中按普通正文段落输出，Markdown 输出带语气标签的引用块。
 
-### Web 组件 blocks
+### 扩展组件
 
-以下 block 在 HTML / PDF 中按组件排版；DOCX 与 Markdown 降级为纯文本段落或列表，
-不会新增标题层级，因此标题编号与目录在四种格式中保持一致。
-
-```json
-{ "type": "hero", "title": "产业风险简报", "lead": "一句话导语。",
-  "chips": ["报告编号：A-1", "更新时间：2026-11-24"],
-  "tags": [{ "text": "信息", "tone": "info" }] }
-```
-
-```json
-{ "type": "metrics", "items": [
-  { "label": "成交额", "value": "18,426", "unit": "万元",
-    "change": "↑ 23.8% 同比", "tone": "success" }
-] }
-```
-
-```json
-{ "type": "chart_row",
-  "primary": { "src": "figures/a.svg", "caption": "图 1　趋势", "source": "来源：..." },
-  "secondary": { "src": "figures/b.svg", "caption": "图 2　结构", "source": "来源：..." } }
-```
-
-```json
-{ "type": "conclusion", "title": "综合研判",
-  "paragraphs": ["判断正文。"],
-  "findings_title": "关键发现",
-  "findings": ["发现一", "发现二", "发现三"] }
-```
-
-```json
-{ "type": "matrix", "items": [
-  { "title": "主体 A", "status": "风险", "tone": "danger", "text": "说明。" }
-] }
-```
-
-```json
-{ "type": "timeline", "items": [
-  { "date": "2026-11-24", "title": "事件", "text": "说明。" }
-] }
-```
-
-```json
-{ "type": "data_note", "source": "测试数据", "scope": "全量",
-  "period": "2026 年", "limitations": ["样本有限"] }
-```
-
-```json
-{ "type": "actions", "items": [
-  { "label": "下载", "href": "#", "variant": "primary" }
-] }
-```
-
-### Web 模块
-
-HTML 与 PDF 打印版支持上述扩展内容块；它们是否使用、使用多少由内容需要决定。
-这些块的视觉表达遵循 [`web-spec.md`](web-spec.md)，由确定性模板实现，不由模型手写页面。
+仅在使用高级内容块时查阅[扩展组件](content-web.md)。
 
 ## 固定项
 
@@ -216,6 +161,8 @@ HTML 与 PDF 打印版支持上述扩展内容块；它们是否使用、使用�
 - 表格、图、章节编号：由渲染器落版，输入只提供内容。
 
 ## 输出约定
+
+默认只生成 DOCX。按需指定 `--formats`，封面可用 `--cover-pair pair-01` 至 `pair-08` 或 `classic`。下方是全格式输出示意。
 
 ```
 outputs/<title>/
