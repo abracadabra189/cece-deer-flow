@@ -275,7 +275,7 @@ def _docx_report(path: Path, logo_hash: str) -> dict:
                 if description.endswith((":front", ":back")):
                     cover_pair = description.removeprefix("cecemate-cover:").rsplit(":", 1)[0]
                 continue
-            if description.startswith("cecemate-date:"):
+            if description.startswith("cecemate-date:") or description == "cecemate-notice:background":
                 continue
             is_logo = False
             for blip in drawing.findall(f".//{A}blip"):

@@ -391,6 +391,21 @@ def test_render_defaults_to_docx_only(tmp_path: Path) -> None:
         assert paragraph._p.xpath(".//*[local-name()='imagedata']/@r:id") == paragraph._p.xpath(".//a:blip/@r:embed")
     assert text.rstrip().endswith("内容由 AI 生成，请核实重要信息。内容由 CeCeMate 智能体生成，可能存在遗漏、滞后或理解偏差；不构成决策依据，据此操作风险自担。")
     assert text.count("内容由 AI 生成，请核实重要信息") == 1
+    notice = next(p for p in doc.paragraphs if p.text.startswith("内容由 AI"))
+    assert notice.paragraph_format.keep_together
+    assert not notice._p.xpath("./w:pPr/w:shd | ./w:pPr/w:pBdr")
+    assert notice._p.xpath(".//wp:docPr/@descr") == ["cecemate-notice:background"]
+    assert notice._p.xpath(".//wp:positionV/@relativeFrom") == ["line"]
+    assert notice._p.xpath(".//wp:anchor/@behindDoc") == ["1"]
+    assert notice._p.xpath(".//*[local-name()='imagedata']/@r:id") == notice._p.xpath(".//a:blip/@r:embed")
+    from io import BytesIO
+    from PIL import Image
+
+    image_id = notice._p.xpath(".//a:blip/@r:embed")[0]
+    with Image.open(BytesIO(doc.part.related_parts[image_id].blob)) as image:
+        assert image.size == (706 * 4, 60 * 4)
+        assert image.getpixel((0, 0)) == (255, 255, 255)
+        assert image.getpixel((6 * 4, 0)) == (241, 248, 255)
     assert "中国经济信息社上海总部" not in text
     assert not (out / "行业洞察人工智能企业风险研究报告.html").exists()
     assert not (out / "行业洞察人工智能企业风险研究报告.pdf").exists()

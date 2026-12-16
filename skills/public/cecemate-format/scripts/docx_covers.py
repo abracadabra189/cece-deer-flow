@@ -32,8 +32,12 @@ def _artwork(paragraph, path, label):
     paragraph.paragraph_format.line_spacing = Pt(1)
     paragraph.paragraph_format.space_before = Pt(0)
     paragraph.paragraph_format.space_after = Pt(0)
-    run = paragraph.add_run()
-    inline = run.add_picture(str(path), width=Pt(PAGE_WIDTH_PT), height=Pt(PAGE_HEIGHT_PT))._inline
+    add_background(paragraph.add_run(), str(path), label, PAGE_WIDTH_PT, PAGE_HEIGHT_PT)
+
+
+def add_background(run, source, label, width, height, *, line_offset=None, inset=0):
+    """Anchor full-page art or a paragraph background with a browser fallback."""
+    inline = run.add_picture(source, width=Pt(width), height=Pt(height))._inline
     inline.docPr.set("descr", label)
     anchor = OxmlElement("wp:anchor")
     for key, value in {
@@ -47,9 +51,10 @@ def _artwork(paragraph, path, label):
     anchor.append(point)
     for axis in ("H", "V"):
         position = OxmlElement(f"wp:position{axis}")
-        position.set("relativeFrom", "page")
+        relative = "page" if line_offset is None else ("margin" if axis == "H" else "line")
+        position.set("relativeFrom", relative)
         coordinate = OxmlElement("wp:posOffset")
-        coordinate.text = "0"
+        coordinate.text = str(int(Pt(line_offset))) if axis == "V" and line_offset is not None else "0"
         position.append(coordinate)
         anchor.append(position)
     anchor.append(inline.extent)
@@ -58,13 +63,17 @@ def _artwork(paragraph, path, label):
         anchor.append(child)
     drawing = inline.getparent()
     drawing.replace(inline, anchor)
-    # Native readers use the page anchor. docx-preview needs a positioned VML image.
+    # Native readers use the drawing anchor. docx-preview needs a positioned VML image.
+    style = "left:0;top:0;z-index:0"
+    if line_offset is not None:
+        style = (f"margin-left:-{inset}pt;margin-top:{line_offset}pt;"
+                 "mix-blend-mode:multiply;pointer-events:none")
     alt = parse_xml(
         '<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" '
         'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" '
         'xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
         '<mc:Choice Requires="wps"/><mc:Fallback><w:pict>'
-        f'<v:shape style="position:absolute;left:0;top:0;width:{PAGE_WIDTH_PT}pt;height:{PAGE_HEIGHT_PT}pt;z-index:0">'
+        f'<v:shape style="position:absolute;{style};width:{width}pt;height:{height}pt">'
         '<v:imagedata/></v:shape></w:pict></mc:Fallback></mc:AlternateContent>'
     )
     image_data = alt.find(".//{urn:schemas-microsoft-com:vml}imagedata")

@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 from copy import deepcopy
+from io import BytesIO
 from pathlib import Path
 
 from docx import Document
@@ -26,7 +27,7 @@ from docx.shared import Cm, Pt, RGBColor, Twips
 from docx.section import Section
 from document_notice import DOCUMENT_NOTICE, NOTICE_PREFIX
 from covers import select_pair
-from docx_covers import append_back, apply_front, restore_covers
+from docx_covers import add_background, append_back, apply_front, restore_covers
 from naming import output_stem
 from numbering import plan_numbering
 from update_docx_fields import update_fields
@@ -58,6 +59,22 @@ def _replace_placeholders(doc: Document, values: dict[str, str]) -> None:
             replace_in_paragraph(paragraph)
         for paragraph in section.footer.paragraphs:
             replace_in_paragraph(paragraph)
+
+
+def _notice_background(doc):
+    """Add after TOC refresh so Writer cannot flatten the fallback drawing."""
+    from PIL import Image, ImageDraw
+
+    paragraph = next(p for p in reversed(doc.paragraphs) if p.text == DOCUMENT_NOTICE)
+    scale = CONTENT_TWIPS / 20 / 706
+    image = Image.new("RGB", (706 * 4, 60 * 4), "white")
+    ImageDraw.Draw(image).rounded_rectangle((0, 0, image.width - 1, image.height - 1), radius=6 * 4, fill="#F1F8FF")
+    data = BytesIO()
+    image.save(data, format="PNG")
+    run = paragraph.add_run()
+    paragraph.runs[0]._r.addprevious(run._r)
+    add_background(run, data, "cecemate-notice:background", 706 * scale, 60 * scale,
+                   line_offset=-8 * scale, inset=12 * scale)
 
 
 def _layout_table(table):
@@ -242,25 +259,28 @@ class DocxRenderer:
                 paragraph.clear()
                 paragraph.style = "Normal"
                 props = paragraph._p.get_or_add_pPr()
-                for border in props.findall(qn("w:pBdr")):
-                    props.remove(border)
-                shade = OxmlElement("w:shd")
-                shade.set(qn("w:fill"), "F1F8FF")
-                props.insert_element_before(shade, "w:spacing", "w:ind", "w:jc")
+                for element in props.xpath("./w:pBdr | ./w:shd"):
+                    props.remove(element)
+                scale = CONTENT_TWIPS / 20 / 706
                 fmt = paragraph.paragraph_format
                 fmt.keep_together = True
                 fmt.keep_with_next = False
-                fmt.space_before = Pt(12)
-                fmt.space_after = Pt(0)
+                fmt.space_before = Pt(12 + 8 * scale)
+                fmt.space_after = Pt(8 * scale)
                 fmt.first_line_indent = Pt(0)
-                fmt.line_spacing = Pt(16)
+                fmt.left_indent = fmt.right_indent = Pt(12 * scale)
+                fmt.line_spacing = Pt(22 * scale)
                 fmt.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
                 run = paragraph.add_run(DOCUMENT_NOTICE)
                 run.font.name = "Arial"
                 run._r.rPr.rFonts.set(qn("w:eastAsia"), "Noto Sans CJK SC")
-                run.font.size = Pt(10)
+                run.font.size = Pt(round(14 * scale * 2) / 2)
                 run.font.bold = False
                 run.font.color.rgb = RGBColor.from_string("282B2E")
+                # Compensate for Word's half-point rounding of the design font.
+                tracking = OxmlElement("w:spacing")
+                tracking.set(qn("w:val"), str(round((14 * scale - run.font.size.pt) * 20)))
+                run._r.rPr.insert_element_before(tracking, "w:sz")
                 self._anchor = paragraph._p
                 return
         raise ValueError("模板缺少篇尾免责声明")
@@ -821,10 +841,12 @@ class DocxRenderer:
                     restore_covers(updated, pair, meta)
                 _layout_toc(updated)
                 _layout_headers(updated)
+                _notice_background(updated)
                 updated.save(staged)
                 staged.replace(self.docx_path)
         else:
             _layout_headers(self.doc)
+            _notice_background(self.doc)
             self.doc.save(self.docx_path)
         return self.docx_path
 
