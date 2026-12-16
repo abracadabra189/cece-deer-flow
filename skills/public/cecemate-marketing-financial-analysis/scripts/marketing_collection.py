@@ -554,29 +554,308 @@ def _resolve_upload_path(raw_path: str, workspace_dir: Path | None) -> Path | No
     return None
 
 
-def parse_user_financial_inputs(
+_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
+_PDF_STATEMENT_HEADINGS = (
+    "合并资产负债表",
+    "合并利润表",
+    "合并现金流量表",
+    "资产负债表",
+    "利润表",
+    "现金流量表",
+    "主要会计数据",
+)
+_EVIDENCE_TOPIC_PATTERNS: list[tuple[str, tuple[str, ...]]] = [
+    ("审计意见与机构", ("标准无保留意见", "保留意见", "无法表示意见", "否定意见", "会计师事务所", "审计报告")),
+    ("扣非净利润与非经常损益", ("扣除非经常性损益", "非经常性损益项目", "非经常性损益明细")),
+    ("前五大客户与供应商", ("前五名客户", "前五大客户", "前五名供应商", "前五大供应商", "主要销售客户")),
+    ("货币资金受限与借款担保", ("使用受到限制", "受限货币资金", "担保情况", "对外担保", "保证借款", "抵押借款", "质押借款")),
+    ("监管风险与会计调整", ("行政处罚", "立案调查", "差错更正", "追溯调整", "其他风险警示")),
+]
+
+
+def _extract_key_evidence_snippets(
+    text: str,
+    source_label: str,
+    *,
+    max_per_topic: int = 320,
+) -> list[dict[str, str]]:
+    """Extract compact, topic-labeled evidence snippets from uploaded document text."""
+    if not text or len(text.strip()) < 20:
+        return []
+    compact = re.sub(r"[ \t]+", " ", text)
+    compact = re.sub(r"\n{2,}", "\n", compact)
+    snippets: list[dict[str, str]] = []
+    for topic, keywords in _EVIDENCE_TOPIC_PATTERNS:
+        for kw in keywords:
+            idx = compact.find(kw)
+            if idx >= 0:
+                start = max(0, idx - 60)
+                end = min(len(compact), idx + max_per_topic)
+                excerpt = compact[start:end].replace("\n", " ").strip()
+                snippets.append({"topic": topic, "source": source_label, "excerpt": excerpt})
+                break
+    return snippets
+
+
+def _parse_text_lines_to_matrix(text: str) -> list[list[str]]:
+    """Convert pipe/tab/CSV/multi-space aligned financial text into a 2D cell matrix."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    matrix: list[list[str]] = []
+    for ln in lines:
+        if re.fullmatch(r"[\s|:\-=]+", ln):
+            continue
+        if "|" in ln:
+            cells = [c.strip() for c in ln.strip("|").split("|")]
+        elif "\t" in ln:
+            cells = [c.strip() for c in ln.split("\t")]
+        elif "," in ln and len(ln.split(",")) >= 3 and not re.search(r"\d,\d{3}", ln):
+            cells = [c.strip() for c in ln.split(",")]
+        else:
+            cells = [c.strip() for c in re.split(r"\s{2,}", ln) if c.strip()]
+        if cells:
+            matrix.append(cells)
+    return matrix
+
+
+def _parse_xls_file(path: Path) -> tuple[list[dict[str, Any]], str, str]:
+    """Parse legacy .xls via xlrd (fallback: LibreOffice headless conversion to .xlsx)."""
+    records: list[dict[str, Any]] = []
+    try:
+        import xlrd
+
+        book = xlrd.open_workbook(str(path))
+        for sname in book.sheet_names():
+            sheet = book.sheet_by_name(sname)
+            matrix = [sheet.row_values(r) for r in range(sheet.nrows)]
+            records.extend(_extract_rows_from_matrix(matrix, path.name, sname))
+        return records, "parsed" if records else "no_records", ""
+    except ImportError:
+        pass
+    import shutil
+    import subprocess
+    import tempfile
+
+    soffice = shutil.which("soffice") or shutil.which("libreoffice")
+    if soffice:
+        with tempfile.TemporaryDirectory(prefix="df_xls_") as td:
+            subprocess.run(
+                [soffice, "--headless", "--convert-to", "xlsx", "--outdir", td, str(path)],
+                check=False,
+                capture_output=True,
+                timeout=30,
+            )
+            converted = Path(td) / f"{path.stem}.xlsx"
+            if converted.is_file():
+                from openpyxl import load_workbook
+
+                wb = load_workbook(converted, data_only=True, read_only=True)
+                for sname in wb.sheetnames:
+                    ws = wb[sname]
+                    matrix = [list(r) for r in ws.iter_rows(values_only=True)]
+                    records.extend(_extract_rows_from_matrix(matrix, path.name, sname))
+                wb.close()
+                return records, "parsed" if records else "no_records", "经 LibreOffice 转换解析"
+    return [], "unsupported_missing_xlrd", "环境未安装 xlrd 或 LibreOffice，无法解析 .xls"
+
+
+def _parse_docx_file(path: Path) -> tuple[list[dict[str, Any]], list[dict[str, str]], str, str]:
+    """Parse .docx tables + paragraphs via python-docx (fallback: stdlib zipfile+xml)."""
+    records: list[dict[str, Any]] = []
+    paragraphs_text: list[str] = []
+    try:
+        from docx import Document
+
+        doc = Document(str(path))
+        for idx, tbl in enumerate(doc.tables, 1):
+            matrix = [[cell.text.strip() for cell in row.cells] for row in tbl.rows]
+            records.extend(_extract_rows_from_matrix(matrix, path.name, f"表{idx}"))
+        for para in doc.paragraphs:
+            t = para.text.strip()
+            if t:
+                paragraphs_text.append(t)
+    except ImportError:
+        import xml.etree.ElementTree as ET
+        import zipfile
+
+        ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+        with zipfile.ZipFile(path, "r") as zf:
+            xml_bytes = zf.read("word/document.xml")
+        root = ET.fromstring(xml_bytes)
+        for idx, tbl in enumerate(root.findall(".//w:tbl", ns), 1):
+            matrix: list[list[str]] = []
+            for tr in tbl.findall("./w:tr", ns):
+                row_cells: list[str] = []
+                for tc in tr.findall("./w:tc", ns):
+                    txt = "".join(t.text or "" for t in tc.findall(".//w:t", ns)).strip()
+                    row_cells.append(txt)
+                if row_cells:
+                    matrix.append(row_cells)
+            records.extend(_extract_rows_from_matrix(matrix, path.name, f"表{idx}"))
+        for p_el in root.findall(".//w:body/w:p", ns):
+            txt = "".join(t.text or "" for t in p_el.findall(".//w:t", ns)).strip()
+            if txt:
+                paragraphs_text.append(txt)
+
+    notes = _extract_key_evidence_snippets("\n".join(paragraphs_text), path.name)
+    status = "parsed" if (records or notes) else "no_records"
+    return records, notes, status, ""
+
+
+def _parse_doc_file(path: Path) -> tuple[list[dict[str, Any]], list[dict[str, str]], str, str]:
+    """Parse legacy .doc via LibreOffice conversion to .docx (fallback: antiword)."""
+    import shutil
+    import subprocess
+    import tempfile
+
+    soffice = shutil.which("soffice") or shutil.which("libreoffice")
+    if soffice:
+        with tempfile.TemporaryDirectory(prefix="df_doc_") as td:
+            subprocess.run(
+                [soffice, "--headless", "--convert-to", "docx", "--outdir", td, str(path)],
+                check=False,
+                capture_output=True,
+                timeout=30,
+            )
+            converted = Path(td) / f"{path.stem}.docx"
+            if converted.is_file():
+                recs, notes, st, note = _parse_docx_file(converted)
+                for r in recs:
+                    r["source_location"] = str(r.get("source_location") or "").replace(converted.name, path.name)
+                for n in notes:
+                    n["source"] = path.name
+                return recs, notes, st, note or "经 LibreOffice 转换解析"
+    antiword = shutil.which("antiword")
+    if antiword:
+        proc = subprocess.run([antiword, str(path)], check=False, capture_output=True, timeout=20)
+        if proc.returncode == 0 and proc.stdout:
+            text = proc.stdout.decode("utf-8", errors="replace")
+            recs = _extract_rows_from_matrix(_parse_text_lines_to_matrix(text), path.name)
+            notes = _extract_key_evidence_snippets(text, path.name)
+            return recs, notes, "parsed" if (recs or notes) else "no_records", "经 antiword 抽取"
+    return [], [], "needs_conversion", "环境未安装 LibreOffice/antiword，无法自动解析老版 .doc，请另存为 .docx/.pdf/.xlsx"
+
+
+def _parse_pdf_file(
+    path: Path,
+    *,
+    max_pages: int = 400,
+) -> tuple[list[dict[str, Any]], list[dict[str, str]], str, str]:
+    """Parse text-based PDF 3-statements & key notes via PyMuPDF (fitz); flag scanned PDFs."""
+    try:
+        import fitz  # PyMuPDF
+    except ImportError:
+        return [], [], "unsupported_missing_pymupdf", "环境未安装 PyMuPDF(fitz)，无法自动解析 PDF"
+
+    doc = fitz.open(str(path))
+    try:
+        total_pages = len(doc)
+        if total_pages == 0:
+            return [], [], "no_records", "空 PDF 文件"
+
+        # Sample up to 10 evenly spaced pages to detect scanned PDFs
+        sample_step = max(1, total_pages // 10)
+        sample_indices = list(range(0, total_pages, sample_step))[:10]
+        avg_chars = sum(len(doc[i].get_text("text").strip()) for i in sample_indices) / max(1, len(sample_indices))
+        if avg_chars < 30:
+            return (
+                [],
+                [],
+                "needs_vision_extraction",
+                f"疑似扫描件PDF（共{total_pages}页，页均文本不足30字），需通过视觉识别抽取关键三表",
+            )
+
+        records: list[dict[str, Any]] = []
+        notes: list[dict[str, str]] = []
+        seen_topics: set[str] = set()
+        scan_limit = min(total_pages, max_pages)
+
+        for pno in range(scan_limit):
+            page = doc[pno]
+            text = page.get_text("text") or ""
+            if not text.strip():
+                continue
+
+            # Skip pure table-of-contents pages
+            is_toc = text.count("....") >= 3 or text.count("……") >= 3
+            page_label = f"{path.name} P{pno + 1}"
+
+            # 1) Financial statement table extraction
+            if not is_toc and any(h in text for h in _PDF_STATEMENT_HEADINGS):
+                is_parent_only = (
+                    any(k in text for k in ("母公司资产负债表", "母公司利润表", "母公司现金流量表"))
+                    and not any(k in text for k in ("合并资产负债表", "合并利润表", "合并现金流量表"))
+                )
+                unit_hint = "元"
+                if re.search(r"单位[：:]\s*亿元", text):
+                    unit_hint = "亿元"
+                elif re.search(r"单位[：:]\s*万元", text):
+                    unit_hint = "万元"
+                elif re.search(r"单位[：:]\s*(?:人民币)?元", text):
+                    unit_hint = "元"
+
+                page_recs: list[dict[str, Any]] = []
+                if hasattr(page, "find_tables"):
+                    try:
+                        tables = page.find_tables()
+                        for tbl in getattr(tables, "tables", []) or []:
+                            matrix = tbl.extract()
+                            if matrix and len(matrix) >= 2:
+                                # Prepend unit hint row if table itself doesn't mention unit
+                                top_blob = " ".join(str(c or "") for r in matrix[:2] for c in r)
+                                if "单位" not in top_blob:
+                                    matrix = [[f"单位：{unit_hint}"]] + matrix
+                                page_recs.extend(_extract_rows_from_matrix(matrix, path.name, f"P{pno + 1}"))
+                    except Exception:  # noqa: BLE001
+                        page_recs = []
+
+                if not page_recs:
+                    fallback_matrix = [[f"单位：{unit_hint}"]] + _parse_text_lines_to_matrix(text)
+                    page_recs = _extract_rows_from_matrix(fallback_matrix, path.name, f"P{pno + 1}")
+
+                if is_parent_only:
+                    for r in page_recs:
+                        r["scope"] = "parent"
+                records.extend(page_recs)
+
+            # 2) Key evidence & audit-note snippet extraction (at most 1 snippet per topic per file)
+            if not is_toc and len(seen_topics) < len(_EVIDENCE_TOPIC_PATTERNS):
+                for sn in _extract_key_evidence_snippets(text, page_label):
+                    if sn["topic"] not in seen_topics:
+                        seen_topics.add(sn["topic"])
+                        notes.append(sn)
+
+        # Deduplicate records extracted from overlapping pages (keep first consolidated occurrence)
+        deduped: list[dict[str, Any]] = []
+        seen_keys: set[tuple[str, str, str]] = set()
+        for r in records:
+            k = (str(r["field"]), str(r["period"]), str(r.get("scope") or "consolidated"))
+            if k in seen_keys:
+                continue
+            seen_keys.add(k)
+            deduped.append(r)
+
+        status = "parsed" if (deduped or notes) else "no_records"
+        note_msg = f"文字型PDF（共{total_pages}页，提取三表{len(deduped)}条、附注线索{len(notes)}条）"
+        return deduped, notes, status, note_msg
+    finally:
+        doc.close()
+
+
+def parse_user_financial_inputs_with_notes(
     uploaded_files: list[str] | None,
     pasted_financials: str | None,
     workspace_dir: Path | None,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Parse uploaded Excel/CSV/JSON files and pasted financial text into standard records + inventory."""
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, str]]]:
+    """Parse uploaded xlsx/xls/docx/doc/pdf/csv/json/txt/zip + pasted text into (records, inventory, notes)."""
     all_records: list[dict[str, Any]] = []
     inventory: list[dict[str, Any]] = []
+    all_notes: list[dict[str, str]] = []
 
-    for raw_path in uploaded_files or []:
-        resolved = _resolve_upload_path(raw_path, workspace_dir)
-        if resolved is None:
-            inventory.append(
-                {
-                    "source": raw_path,
-                    "kind": "user_upload",
-                    "status": "not_found",
-                    "record_count": 0,
-                }
-            )
-            continue
+    def _handle_one_file(resolved: Path, display_name: str | None = None) -> None:
+        fname = display_name or resolved.name
         suffix = resolved.suffix.lower()
         file_records: list[dict[str, Any]] = []
+        file_notes: list[dict[str, str]] = []
         status = "parsed"
         note = ""
         try:
@@ -584,11 +863,19 @@ def parse_user_financial_inputs(
                 obj = read_json(resolved)
                 raw_list = obj.get("records") if isinstance(obj, dict) else (obj if isinstance(obj, list) else [])
                 file_records = [r for r in raw_list if isinstance(r, dict) and r.get("field")]
+                if isinstance(obj, dict) and isinstance(obj.get("notes"), list):
+                    file_notes = [n for n in obj["notes"] if isinstance(n, dict) and n.get("excerpt")]
             elif suffix in (".csv", ".tsv"):
                 delim = "\t" if suffix == ".tsv" else ","
                 text = resolved.read_text(encoding="utf-8-sig", errors="replace")
                 matrix = list(csv.reader(io.StringIO(text), delimiter=delim))
-                file_records = _extract_rows_from_matrix(matrix, resolved.name)
+                file_records = _extract_rows_from_matrix(matrix, fname)
+            elif suffix in (".txt", ".md"):
+                text = resolved.read_text(encoding="utf-8-sig", errors="replace")
+                file_records = _extract_rows_from_matrix(_parse_text_lines_to_matrix(text), fname)
+                file_notes = _extract_key_evidence_snippets(text, fname)
+                if not file_records and not file_notes:
+                    status = "no_records"
             elif suffix in (".xlsx", ".xlsm"):
                 try:
                     from openpyxl import load_workbook
@@ -597,65 +884,134 @@ def parse_user_financial_inputs(
                     for sname in wb.sheetnames:
                         ws = wb[sname]
                         matrix = [list(r) for r in ws.iter_rows(values_only=True)]
-                        file_records.extend(_extract_rows_from_matrix(matrix, resolved.name, sname))
+                        file_records.extend(_extract_rows_from_matrix(matrix, fname, sname))
                     wb.close()
                 except ImportError:
                     status = "unsupported_missing_openpyxl"
                     note = "环境未安装 openpyxl，无法解析 xlsx"
+            elif suffix == ".xls":
+                file_records, status, note = _parse_xls_file(resolved)
+            elif suffix == ".docx":
+                file_records, file_notes, status, note = _parse_docx_file(resolved)
+            elif suffix == ".doc":
+                file_records, file_notes, status, note = _parse_doc_file(resolved)
+            elif suffix == ".pdf":
+                file_records, file_notes, status, note = _parse_pdf_file(resolved)
+            elif suffix in _IMAGE_SUFFIXES:
+                status = "needs_vision_extraction"
+                note = f"图片格式({suffix})需通过视觉识别抽取三表或佐证信息"
+            elif suffix == ".zip":
+                import tempfile
+                import zipfile
+
+                max_members, max_bytes = 20, 100 * 1024 * 1024
+                extracted_bytes = 0
+                count = 0
+                with tempfile.TemporaryDirectory(prefix="df_zip_") as td, zipfile.ZipFile(resolved, "r") as zf:
+                    td_root = Path(td).resolve()
+                    for info in zf.infolist():
+                        if info.is_dir() or count >= max_members:
+                            continue
+                        extracted_bytes += info.file_size
+                        if extracted_bytes > max_bytes:
+                            break
+                        safe_name = Path(info.filename).name
+                        if not safe_name or safe_name.startswith("."):
+                            continue
+                        target = (td_root / f"{count:02d}_{safe_name}").resolve()
+                        if not target.is_relative_to(td_root):
+                            continue
+                        target.write_bytes(zf.read(info))
+                        count += 1
+                        _handle_one_file(target, display_name=f"{fname}/{safe_name}")
+                return
             else:
                 status = "unsupported_format"
-                note = f"暂不支持自动解析 {suffix}，需转换为 xlsx/csv/json 或粘贴主表数据"
+                note = f"暂不支持自动解析 {suffix}，需转换为 xlsx/xls/docx/pdf/csv/json 或粘贴主表数据"
         except Exception as exc:  # noqa: BLE001
             status = "parse_error"
             note = str(exc)
 
         all_records.extend(file_records)
+        all_notes.extend(file_notes)
         inventory.append(
             {
-                "source": resolved.name,
+                "source": fname,
+                "name": fname,
                 "kind": "user_upload",
+                "format": suffix.lstrip(".") or "unknown",
                 "status": status,
                 "record_count": len(file_records),
+                "note_count": len(file_notes),
                 **({"note": note} if note else {}),
             }
         )
 
+    for raw_path in uploaded_files or []:
+        resolved = _resolve_upload_path(raw_path, workspace_dir)
+        if resolved is None:
+            inventory.append(
+                {
+                    "source": raw_path,
+                    "name": Path(str(raw_path)).name,
+                    "kind": "user_upload",
+                    "status": "not_found",
+                    "record_count": 0,
+                }
+            )
+            continue
+        _handle_one_file(resolved)
+
     if pasted_financials and pasted_financials.strip():
         pasted = pasted_financials.strip()
         pasted_records: list[dict[str, Any]] = []
+        pasted_notes: list[dict[str, str]] = []
         try:
             if pasted.startswith("{") or pasted.startswith("["):
                 obj = json.loads(pasted)
                 raw_list = obj.get("records") if isinstance(obj, dict) else (obj if isinstance(obj, list) else [])
                 pasted_records = [r for r in raw_list if isinstance(r, dict) and r.get("field")]
+                if isinstance(obj, dict) and isinstance(obj.get("notes"), list):
+                    pasted_notes = [n for n in obj["notes"] if isinstance(n, dict) and n.get("excerpt")]
             else:
-                # Parse Markdown pipe table or TSV/CSV text
-                lines = [ln.strip() for ln in pasted.splitlines() if ln.strip()]
-                matrix = []
-                for ln in lines:
-                    if re.fullmatch(r"[\s|:\-]+", ln):
-                        continue
-                    if "|" in ln:
-                        cells = [c.strip() for c in ln.strip("|").split("|")]
-                    elif "\t" in ln:
-                        cells = [c.strip() for c in ln.split("\t")]
-                    else:
-                        cells = [c.strip() for c in ln.split(",")]
-                    matrix.append(cells)
-                pasted_records = _extract_rows_from_matrix(matrix, "用户粘贴财务三表")
+                pasted_records = _extract_rows_from_matrix(_parse_text_lines_to_matrix(pasted), "用户粘贴财务三表")
+                pasted_notes = _extract_key_evidence_snippets(pasted, "用户粘贴财务资料")
         except Exception:  # noqa: BLE001
             pasted_records = []
         all_records.extend(pasted_records)
+        all_notes.extend(pasted_notes)
         inventory.append(
             {
                 "source": "用户粘贴财务资料",
+                "name": "用户粘贴财务资料",
                 "kind": "user_pasted",
-                "status": "parsed" if pasted_records else "no_records",
+                "status": "parsed" if (pasted_records or pasted_notes) else "no_records",
                 "record_count": len(pasted_records),
+                "note_count": len(pasted_notes),
             }
         )
 
-    return all_records, inventory
+    # Cap total user_notes payload cleanly (<= 4000 chars)
+    capped_notes: list[dict[str, str]] = []
+    total_chars = 0
+    for item in all_notes:
+        chunk_len = len(item.get("excerpt", "")) + len(item.get("topic", "")) + len(item.get("source", ""))
+        if total_chars + chunk_len > 4000:
+            break
+        capped_notes.append(item)
+        total_chars += chunk_len
+
+    return all_records, inventory, capped_notes
+
+
+def parse_user_financial_inputs(
+    uploaded_files: list[str] | None,
+    pasted_financials: str | None,
+    workspace_dir: Path | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Parse uploaded files and pasted financial text into standard records + inventory."""
+    records, inventory, _ = parse_user_financial_inputs_with_notes(uploaded_files, pasted_financials, workspace_dir)
+    return records, inventory
 
 
 def convert_public_finance_report(finance_data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1377,8 +1733,8 @@ def run_collection(
         "as_of": as_of,
     }
 
-    # Parse user-uploaded / pasted financial statements first (highest priority)
-    user_records, upload_inventory = parse_user_financial_inputs(
+    # Parse user-uploaded / pasted financial statements and key evidence notes
+    user_records, upload_inventory, user_notes = parse_user_financial_inputs_with_notes(
         params.get("uploaded_files"),
         params.get("pasted_financials"),
         workspace_dir,
@@ -1466,6 +1822,7 @@ def run_collection(
     bundle: dict[str, Any] = {
         "scope": scope,
         "user_records": user_records,
+        "user_notes": user_notes,
         "public_records": public_records,
         "hydc_records": hydc_records,
         "hydc_notes": hydc_notes,

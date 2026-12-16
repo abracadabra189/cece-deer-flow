@@ -1072,6 +1072,118 @@ def test_hydc_quarterly_collection_single_quarter_derivation_and_fraud_spike(tmp
     assert f"待判断<span>{expected_fraud_unknown}项摘要</span>" in html_text
 
 
+def test_multiformat_uploads_inspect_hydc_priority_and_strict_conflicts(tmp_path: Path) -> None:
+    """Verify .pdf (text/scanned), .docx, .jpg, .zip parsing, inspect_uploads.py, HYDC priority, and strict same-period conflicts."""
+    import zipfile
+    import fitz
+    from docx import Document
+    import inspect_uploads
+
+    uploads_dir = tmp_path / "uploads"
+    uploads_dir.mkdir()
+
+    # 1) Create a text PDF with a financial table + audit opinion note (using builtin CJK font or ASCII/Chinese via fitz)
+    text_pdf = uploads_dir / "demo_2025_report.pdf"
+    doc = fitz.open()
+    p1 = doc.new_page()
+    # Use china-s builtin CJK font so PyMuPDF extracts Chinese cleanly offline
+    p1.insert_text(
+        (50, 60),
+        "合并利润表  单位：万元\n"
+        "项目        2025年        2024年\n"
+        "营业收入    1650000       1200000\n"
+        "净利润      210000        168000\n"
+        "审计报告：天职国际会计师事务所出具了标准无保留意见审计报告。\n"
+        "前五名客户销售额合计34673万元，占年度销售总额6.34%。\n",
+        fontname="china-s",
+        fontsize=11,
+    )
+    doc.save(str(text_pdf))
+    doc.close()
+
+    # 2) Create a scanned (blank-text) PDF + dummy .jpg image
+    scanned_pdf = uploads_dir / "scanned_audit.pdf"
+    sdoc = fitz.open()
+    sdoc.new_page()
+    sdoc.save(str(scanned_pdf))
+    sdoc.close()
+
+    jpg_file = uploads_dir / "balance_sheet_photo.jpg"
+    jpg_file.write_bytes(b"\xff\xd8\xff\xe0" + b"\x00" * 32)
+
+    # 3) Create a .docx with a financial table + note paragraph
+    docx_file = uploads_dir / "demo_financials.docx"
+    wdoc = Document()
+    wdoc.add_paragraph("审计报告说明：天职国际出具标准无保留意见。扣除非经常性损益后净利润为18.5亿元。")
+    tbl = wdoc.add_table(rows=3, cols=3)
+    tbl.rows[0].cells[0].text = "项目（单位：亿元）"
+    tbl.rows[0].cells[1].text = "2025"
+    tbl.rows[0].cells[2].text = "2024"
+    tbl.rows[1].cells[0].text = "营业收入"
+    tbl.rows[1].cells[1].text = "165.0"
+    tbl.rows[1].cells[2].text = "120.0"
+    tbl.rows[2].cells[0].text = "净利润"
+    tbl.rows[2].cells[1].text = "21.0"
+    tbl.rows[2].cells[2].text = "16.8"
+    wdoc.save(str(docx_file))
+
+    # 4) Create a .zip containing a CSV
+    zip_file = uploads_dir / "bundle.zip"
+    with zipfile.ZipFile(zip_file, "w") as zf:
+        zf.writestr("bs.csv", "项目（单位：亿元）,2025-12-31\n资产总计,200.0\n负债合计,90.0\n")
+
+    # A) inspect_uploads.py classification + scanned PDF PNG preview rendering
+    render_dir = tmp_path / "vision_pages"
+    inspected = inspect_uploads.inspect_files(
+        [str(text_pdf), str(scanned_pdf), str(jpg_file), str(docx_file), str(zip_file)],
+        render_dir=render_dir,
+    )
+    direct_fmts = {x["format"] for x in inspected["direct_parse"]}
+    assert {"pdf_text", "docx", "zip"}.issubset(direct_fmts)
+    vision_kinds = {x["kind"] for x in inspected["needs_vision"]}
+    assert vision_kinds == {"scanned_pdf", "image"}
+    scanned_entry = next(x for x in inspected["needs_vision"] if x["kind"] == "scanned_pdf")
+    assert scanned_entry["pages"] and Path(scanned_entry["pages"][0]).is_file()
+
+    # B) Multi-format parser extracts records & notes from text PDF, DOCX, ZIP and flags scanned/jpg
+    recs, inv, notes = marketing_collection.parse_user_financial_inputs_with_notes(
+        [str(text_pdf), str(scanned_pdf), str(jpg_file), str(docx_file), str(zip_file)],
+        None,
+        tmp_path,
+    )
+    inv_by_name = {u["name"]: u for u in inv}
+    assert inv_by_name["demo_2025_report.pdf"]["status"] == "parsed"
+    assert inv_by_name["demo_2025_report.pdf"]["record_count"] >= 2
+    assert inv_by_name["demo_financials.docx"]["status"] == "parsed"
+    assert inv_by_name["demo_financials.docx"]["record_count"] >= 2
+    assert inv_by_name["bundle.zip/bs.csv"]["status"] == "parsed"
+    assert inv_by_name["scanned_audit.pdf"]["status"] == "needs_vision_extraction"
+    assert inv_by_name["balance_sheet_photo.jpg"]["status"] == "needs_vision_extraction"
+    assert any("标准无保留意见" in n["excerpt"] for n in notes)
+
+    # C) HYDC priority merge + strict same-period conflict detection (no fake annual vs quarterly conflict!)
+    hydc_recs = [
+        {"field": "revenue", "period": "2025Q1", "period_type": "single_quarter", "value": 33.0, "unit": "亿元", "scope": "consolidated", "source_type": "public_annual_report", "source_location": "HYDC/2025Q1"},
+        {"field": "revenue", "period": "2025Q1-Q2", "period_type": "cumulative", "value": 72.0, "unit": "亿元", "scope": "consolidated", "source_type": "public_annual_report", "source_location": "HYDC/2025Q1-Q2"},
+        {"field": "revenue", "period": "2025", "period_type": "annual", "value": 150.0, "unit": "亿元", "scope": "consolidated", "source_type": "public_annual_report", "source_location": "HYDC/2025"},
+    ]
+    user_recs = [
+        {"field": "revenue", "period": "2025", "period_type": "annual", "value": 165.0, "unit": "亿元", "scope": "consolidated", "source_type": "user_upload", "source_location": "demo_financials.docx"},
+        {"field": "revenue", "period": "2022", "period_type": "annual", "value": 95.0, "unit": "亿元", "scope": "consolidated", "source_type": "user_upload", "source_location": "demo_financials.docx"},
+    ]
+    conflicts = marketing_brief._detect_dual_source_conflicts(user_recs, hydc_recs, prefer_hydc=True)
+    # Exactly 1 conflict (2025 vs 2025), NOT 3 fake conflicts against 2025Q1 / 2025Q1-Q2!
+    assert len(conflicts) == 1
+    assert conflicts[0]["period"] == "2025"
+    assert conflicts[0]["primary_source"] == "hydc"
+
+    merged = marketing_brief._merge_records_for_normalization(user_recs, hydc_recs, hydc_records=hydc_recs)
+    by_p = {r["period"]: r for r in merged if r["field"] == "revenue"}
+    assert by_p["2025"]["value"] == 150.0  # HYDC wins on overlap!
+    assert by_p["2022"]["value"] == 95.0   # User upload fills uncovered 2022!
+
+
+
 
 
 

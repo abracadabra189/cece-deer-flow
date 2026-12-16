@@ -177,11 +177,14 @@ def _extract_public_ratios(finance_report: dict[str, Any]) -> dict[str, dict[str
 def _detect_dual_source_conflicts(
     user_records: list[dict[str, Any]],
     public_records: list[dict[str, Any]],
+    *,
+    prefer_hydc: bool = False,
 ) -> list[dict[str, Any]]:
-    """Compare same-year overlapping core fields between user upload and MCP public report (>1% diff)."""
+    """Compare strictly matching (period, field, scope) core items between user upload and public data (>1% diff)."""
     if not user_records or not public_records:
         return []
     unit_mult = {"元": 1e-4, "万元": 1.0, "亿元": 1e4}
+    core_fields = {"revenue", "net_profit", "operating_cash_flow", "total_assets", "total_liabilities", "total_equity"}
 
     def to_wan(rec: dict[str, Any]) -> float | None:
         v = _safe_float(rec.get("value"))
@@ -189,44 +192,68 @@ def _detect_dual_source_conflicts(
             return None
         return v * unit_mult.get(str(rec.get("unit") or "万元"), 1.0)
 
-    user_map: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+    def norm_key(rec: dict[str, Any]) -> tuple[str, str, str] | None:
+        f = str(rec.get("field") or "")
+        if f not in core_fields:
+            return None
+        p = str(rec.get("period") or "").strip()
+        if not p:
+            return None
+        if f in INSTANT_FIELDS and re.fullmatch(r"\d{4}", p):
+            p = f"{p}-12-31"
+        sc = str(rec.get("scope") or "consolidated")
+        return p, f, sc
+
+    user_map: dict[tuple[str, str, str], tuple[float, dict[str, Any]]] = {}
     for r in user_records:
-        f = str(r.get("field") or "")
-        p = str(r.get("period") or "")
-        yr = p[:4] if len(p) >= 4 else ""
-        if f in {"revenue", "net_profit", "total_assets", "total_liabilities", "total_equity"} and (
-            re.fullmatch(r"\d{4}", p) or re.fullmatch(r"\d{4}-12-31", p)
-        ):
-            w = to_wan(r)
-            if w is not None:
-                user_map[(yr, f)] = (w, r)
+        k = norm_key(r)
+        if k is None:
+            continue
+        w = to_wan(r)
+        if w is not None and k not in user_map:
+            user_map[k] = (w, r)
 
     conflicts: list[dict[str, Any]] = []
+    seen_pub: set[tuple[str, str, str]] = set()
     for r in public_records:
-        f = str(r.get("field") or "")
-        p = str(r.get("period") or "")
-        yr = p[:4] if len(p) >= 4 else ""
-        if (yr, f) not in user_map:
+        k = norm_key(r)
+        if k is None or k not in user_map or k in seen_pub:
             continue
+        seen_pub.add(k)
         pub_w = to_wan(r)
         if pub_w is None:
             continue
-        usr_w, usr_rec = user_map[(yr, f)]
+        usr_w, usr_rec = user_map[k]
         denom = max(abs(usr_w), abs(pub_w), 1e-6)
         rel_diff = abs(usr_w - pub_w) / denom
         if rel_diff > 0.01:
+            unit_hint = ""
+            if usr_w != 0 and pub_w != 0:
+                ratio = max(abs(usr_w), abs(pub_w)) / min(abs(usr_w), abs(pub_w))
+                for factor in (10, 1000, 10000):
+                    if abs(ratio - factor) / factor <= 0.02:
+                        unit_hint = f"疑似约{factor}倍单位量级差"
+                        break
+            period_str, f, _ = k
             conflicts.append(
                 {
                     "type": "dual_source_conflict",
-                    "item": f"{yr}年 {usr_rec.get('original_label') or f}",
+                    "item": f"{period_str} {usr_rec.get('original_label') or f}",
                     "field": f,
-                    "year": yr,
+                    "period": period_str,
+                    "year": period_str[:4],
                     "user_value_wan": round(usr_w, 2),
                     "public_value_wan": round(pub_w, 2),
                     "relative_diff_pct": round(rel_diff * 100.0, 2),
                     "user_source": usr_rec.get("source_location"),
                     "public_source": r.get("source_location"),
-                    "resolution": "计算默认采用用户上传口径，公开财报差异已留痕待首访核实",
+                    "primary_source": "hydc" if prefer_hydc else "user_upload",
+                    **({"unit_factor_hint": unit_hint} if unit_hint else {}),
+                    "resolution": (
+                        "主计算优先采用HYDC公开三表口径，差异事实已留痕，由AI结合业务语境判断是否影响结论、是否告知或判为无法判断"
+                        if prefer_hydc
+                        else "计算默认采用用户上传口径，公开财报差异已留痕待首访核实"
+                    ),
                 }
             )
     return conflicts
@@ -235,8 +262,15 @@ def _detect_dual_source_conflicts(
 def _merge_records_for_normalization(
     user_records: list[dict[str, Any]],
     public_records: list[dict[str, Any]],
+    *,
+    hydc_records: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Build conflict-free record list for normalize_financials.py (user upload takes precedence)."""
+    """Build conflict-free record list for normalize_financials.py.
+
+    Priority:
+    - When HYDC full statements exist: HYDC > user upload (fills uncovered periods/fields) > MCP summary.
+    - When HYDC is absent (e.g. non-listed company): user upload > MCP summary.
+    """
     merged: list[dict[str, Any]] = []
     seen_keys: set[tuple[str, str, str]] = set()
 
@@ -260,25 +294,24 @@ def _merge_records_for_normalization(
         item["source_location"] = rec.get("source_location") or "用户上传报表"
         return item
 
-    for r in user_records:
-        c = _clean(r)
-        if not c:
-            continue
-        k = (c["field"], c["period"], c["scope"])
-        if k in seen_keys:
-            continue
-        seen_keys.add(k)
-        merged.append(c)
+    def _append_batch(batch: list[dict[str, Any]]) -> None:
+        for r in batch:
+            c = _clean(r)
+            if not c:
+                continue
+            k = (c["field"], c["period"], c["scope"])
+            if k in seen_keys:
+                continue
+            seen_keys.add(k)
+            merged.append(c)
 
-    for r in public_records:
-        c = _clean(r)
-        if not c:
-            continue
-        k = (c["field"], c["period"], c["scope"])
-        if k in seen_keys:
-            continue
-        seen_keys.add(k)
-        merged.append(c)
+    if hydc_records:
+        _append_batch(hydc_records)
+        _append_batch(user_records)
+        _append_batch(public_records)
+    else:
+        _append_batch(user_records)
+        _append_batch(public_records)
 
     return merged
 
@@ -1345,7 +1378,7 @@ def _build_eight_dim_risks(
     risks: list[dict[str, Any]] = []
 
     # 1. data dimension
-    if conflicts:
+    if conflicts and not scope.get("has_full_public_statements"):
         c0 = conflicts[0]
         risks.append(
             {
@@ -2839,11 +2872,15 @@ def _cap_editorial_input(payload: dict[str, Any], max_bytes: int = EDITORIAL_INP
     if len(raw) <= max_bytes:
         return payload
     trimmed = dict(payload)
-    for list_key in ("announcements", "opinions", "credit_lines", "supply_chain_top", "conflicts"):
+    for list_key in ("announcements", "opinions", "credit_lines", "supply_chain_top", "conflicts", "user_evidence_notes"):
         if isinstance(trimmed.get(list_key), list) and len(trimmed[list_key]) > 3:
             trimmed[list_key] = trimmed[list_key][:3]
             if len(json.dumps(trimmed, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) <= max_bytes:
                 return trimmed
+    if len(json.dumps(trimmed, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > max_bytes:
+        trimmed.pop("user_evidence_notes", None)
+        if len(json.dumps(trimmed, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) <= max_bytes:
+            return trimmed
     if len(json.dumps(trimmed, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > max_bytes:
         trimmed.pop("financial_notes_summary", None)
         if len(json.dumps(trimmed, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) <= max_bytes:
@@ -2866,13 +2903,22 @@ def build_materials(work_dir: Path, bundle: dict[str, Any]) -> dict[str, Any]:
     finance_report = bundle.get("finance_report") or {}
     public_ratios = _extract_public_ratios(finance_report)
 
-    conflicts = _detect_dual_source_conflicts(user_records, public_records)
-    merged_records = _merge_records_for_normalization(user_records, public_records)
+    hydc_records = bundle.get("hydc_records") or []
+    prefer_hydc = bool(hydc_records)
+    conflicts = _detect_dual_source_conflicts(user_records, public_records, prefer_hydc=prefer_hydc)
+    merged_records = _merge_records_for_normalization(user_records, public_records, hydc_records=hydc_records)
 
     source_inventory: list[dict[str, Any]] = []
     for u in bundle.get("upload_inventory") or []:
-        source_inventory.append({"type": "user_upload", "name": u.get("name"), "status": u.get("status"), "records": u.get("record_count", 0)})
-    hydc_records = bundle.get("hydc_records") or []
+        source_inventory.append(
+            {
+                "type": "user_upload",
+                "name": u.get("name") or u.get("source"),
+                "status": u.get("status"),
+                "records": u.get("record_count", 0),
+                **({"note": u["note"]} if u.get("note") else {}),
+            }
+        )
     if hydc_records:
         source_inventory.append({"type": "industry_insight", "name": "行业洞察·HYDC公开三表", "status": "ok", "records": len(hydc_records)})
     mcp_only_count = max(0, len(public_records) - len(hydc_records))
@@ -3003,6 +3049,16 @@ def build_materials(work_dir: Path, bundle: dict[str, Any]) -> dict[str, Any]:
 
     note_period, latest_notes = _select_latest_hydc_notes(bundle.get("hydc_notes"))
     notes_summary = {"period": note_period, **latest_notes} if latest_notes else {}
+    user_notes = bundle.get("user_notes") or []
+    upload_inv_compact = [
+        {
+            "name": u.get("name") or u.get("source"),
+            "status": u.get("status"),
+            "records": u.get("record_count", 0),
+            **({"note": u["note"]} if u.get("note") else {}),
+        }
+        for u in (bundle.get("upload_inventory") or [])
+    ]
 
     editorial_input: dict[str, Any] = {
         "company": {
@@ -3017,11 +3073,14 @@ def build_materials(work_dir: Path, bundle: dict[str, Any]) -> dict[str, Any]:
             "has_full_statements": has_full_statements,
             "has_hydc_notes": bool(latest_notes),
             "public_statement_source": public_statement_source,
+            "primary_statement_source": "hydc" if prefer_hydc else ("user_upload" if user_records else "mcp_summary"),
             "data_period": data_period,
             "rating_cap": "D" if data_mode == "limited_no_financials" else ("A" if has_full_statements else "B"),
+            **({"upload_inventory": upload_inv_compact} if upload_inv_compact else {}),
         },
         "financial_series": _select_editorial_financial_series(chart_series),
         **({"financial_notes_summary": notes_summary} if notes_summary else {}),
+        **({"user_evidence_notes": user_notes[:8]} if user_notes else {}),
         "main_business_breakdown": _extract_main_business_breakdown(finance_report),
         "conflicts": conflicts[:5],
         "supply_chain_summary": {
@@ -3061,6 +3120,8 @@ def build_materials(work_dir: Path, bundle: dict[str, Any]) -> dict[str, Any]:
             "forbid_rating_A_when_missing_full_statements": not has_full_statements,
             "no_credit_commitment_or_pricing": True,
             "no_markdown_bold": True,
+            "prefer_hydc_over_user_when_both_exist": bool(prefer_hydc and user_records),
+            "ai_judges_dual_source_conflict_impact": bool(prefer_hydc and user_records and conflicts),
         },
         "override_schema": {
             "decisionReason": {"decision": "一句话完整营销结论（<=80字，直接展示）"},

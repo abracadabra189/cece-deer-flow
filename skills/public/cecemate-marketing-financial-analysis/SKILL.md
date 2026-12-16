@@ -12,7 +12,7 @@ reference_cases: []
 starter_prompt: 请根据我提供的单户企业财务资料开展营销前初筛，说明关键依据、风险线索和需要补充的材料。
 starter_references: []
 description: |
-  面向银行对公客户经理的单户企业营销前财务初筛。支持两种输入模式：（1）仅提供企业名称时，自动通过行业洞察 MCP 获取公开年度财务概览、供应链、授信、司法风险与工商治理信息，并在配置 HYDC 凭据时自动补充上市公司/发债企业近三年及最新一期完整合并三表；（2）用户上传或粘贴财务三表（Excel/CSV/JSON/表格文本）时，优先解析三表并与行业洞察交叉校验。通过后台持久任务自动完成取数、指标计算、八维风险预扫描、三链16项造假预排查与九类全量材料目录，最终一键交付交互式四模块 HTML 报告及配套 Excel 财务指标附件。不适用于正式贷前尽调、额度审批、定价或授信承诺。
+  面向银行对公客户经理的单户企业营销前财务初筛。支持两种输入模式：（1）仅提供企业名称时，自动通过行业洞察 MCP 获取公开年度财务概览、供应链、授信、司法风险与工商治理信息，并在配置 HYDC 凭据时自动补充上市公司/发债企业近三年及当前年度已披露季度的完整合并三表与附注；（2）用户上传财务文件（Excel `.xls/.xlsx`、Word `.doc/.docx`、文字/扫描 `.pdf`、图片 `.jpg/.jpeg`、CSV/JSON/ZIP）或粘贴报表文本时，自动解析三表及关键附注并与公开数据结合（同时存在 HYDC 完整三表与用户数据时默认优先采用 HYDC 口径，差异事实由模型自行判断是否影响结论或需告知）。通过后台持久任务自动完成取数、指标计算、八维风险预扫描、三链16项造假预排查与九类全量材料目录，最终一键交付交互式四模块 HTML 报告及配套 Excel 财务指标附件。不适用于正式贷前尽调、额度审批、定价或授信承诺。
 metadata:
   version: 1.0.0
   scenario: marketing_only
@@ -27,7 +27,11 @@ metadata:
 
 ### 第一轮：识别企业主体并提交后台取数任务
 
-1. 从用户消息中提取目标企业名称，以及用户消息中**明确附带**的财务报表文件路径（`uploaded_files`，如有）或直接粘贴的报表文本（`pasted_financials`，如有）。若用户消息未附带上传文件路径，**禁止**调用 `read_file` 探测 `/mnt/user-data/uploads` 或猜测 `art_*` 句柄。
+1. 从用户消息中提取目标企业名称，以及用户消息中**明确附带**的财务报表文件路径（`uploaded_files`，如有）或直接粘贴的报表文本（`pasted_financials`，如有）。若用户消息未附带上传文件路径，**禁止**调用 `read_file` 探测 `/mnt/user-data/uploads` 或猜测 `art_*` 句柄，直接进入第 2 步。
+   - **仅当用户实际上传了文件时**：先运行一次轻量预检：
+     `python3 /mnt/skills/public/cecemate-marketing-financial-analysis/scripts/inspect_uploads.py <文件路径...> --render-dir /mnt/user-data/workspace/vision_pages`
+     - 若返回 `"all_direct": true`（`.xlsx/.xls/.docx/.doc`/文字 `.pdf`/`.csv/.json`），直接将原路径传给 `marketing_submit_collection`，**禁止**手写 bash 翻读文字 PDF（后台采集脚本会自动提取三表和关键附注）。
+     - 若 `needs_vision` 非空（`.jpg/.jpeg` 图片或扫描件 PDF），仅对这些图片/渲染页调用 `read_file` 视觉抽取关键三表数字与附注线索，保存为 `/mnt/user-data/workspace/user_extracted.json`（含 `records` 与 `notes`），再连同 `direct_parse` 文件一起传给 `marketing_submit_collection`。
 2. 如企业名称为简称、存在歧义或尚未取得信用代码，先调用 `marketing_resolve_scope(company_name=...)`：
    - `status == "unique"`：获得唯一规范企业全称与统一社会信用代码，立即进入第 3 步。
    - `status == "ambiguous"`：调用 `ask_clarification(clarification_type="approach_choice", options=...)` 展示返回的候选列表供用户**一键点选**（首项为推荐主匹配，确认后直接带入该候选的 `company_name` 与 `credit_code` 提交，严禁让用户手输全称或统一社会信用代码）。
@@ -52,6 +56,7 @@ metadata:
    - **评级上限**：严格遵循 `editorial_input.json` 中的 `company.rating_cap`——当缺少完整三表时（`company.has_full_statements == false`，含仅取得 MCP 概览的 `public_only` 或 `limited_no_financials`），`rating` **严禁评为 `A`**（仅概览最高评 `B`，无财报须评 `D`）；当已取得完整三表（用户上传三表或 HYDC 公开完整合并三表）时，按真实财务质量与风险在 `A/B/C/D` 中评定。
    - **合规边界**：严禁出现“批复额度”“授信承诺”“给予授信”“批准贷款”“定价为”“利率为”等越权表述；缺失项明确写“无法判断”或“待核实”，不编造数据、不补零。
    - **首访问题数量**：`questions` 必须保持 `破冰` 3 条、`深入` 4 条、`验证` 3 条，且每条聚焦本户真实财务/业务特征。
+   - **HYDC 与用户上传双源共存规则**：当 `editorial_input.json` 中 `rules.prefer_hydc_over_user_when_both_exist == true` 时，主表与指标已默认优先采用 HYDC 公开完整三表，同时 `conflicts` 记录了同期间客观差异、`user_evidence_notes` 汇集了用户文档中的审计意见/扣非/前五大/担保等附注。**差异大小是否影响分析结果、是否需要在报告中告知、是否因此将某维度判为“无法判断”或调整评级，由你结合业务语境自行判断**（如微小尾差可忽略，单位/母子口径差异作口径说明，实质重大差异在风险/结论中重点提示）。
    - 如对某条八维风险或三链造假扫描有更精准的本户判断，直接参照 `editorial_input.json` 中的 `override_schema` 在 `risk_overrides` / `fraud_overrides` 中按 ID 覆写对应字段（`status == "unknown"` 的造假扫描结论中必须包含“无法判断”）。
 3. **一键渲染 HTML + Excel 并通过门禁**：调用 `bash` 运行单命令渲染器（假设企业全称为 `{企业全称}`）：
    ```bash
