@@ -159,8 +159,8 @@ def test_public_only_end_to_end_html_and_excel(tmp_path: Path) -> None:
     editorial_path = tmp_path / "editorial.json"
     editorial_path.write_text(json.dumps(ed_tpl, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    out_html = tmp_path / "outputs" / "示例科技股份有限公司信贷财务分析报告.html"
-    out_xlsx = tmp_path / "outputs" / "示例科技股份有限公司财务指标附件.xlsx"
+    out_html = tmp_path / "outputs" / "示例科技股份有限公司对公营销财务初筛报告.html"
+    out_xlsx = tmp_path / "outputs" / "示例科技股份有限公司财务分析与首访核查总表.xlsx"
     receipt = render_marketing.render_all(
         data_dir=work_dir,
         output_html=out_html,
@@ -226,8 +226,8 @@ def test_dual_source_csv_upload_with_conflict_detection(tmp_path: Path) -> None:
     risk_ids = [r["id"] for r in base_fields["risks"]]
     assert "data-dual-source-conflict" in risk_ids
 
-    out_html = tmp_path / "outputs_dual" / "示例科技股份有限公司信贷财务分析报告.html"
-    out_xlsx = tmp_path / "outputs_dual" / "示例科技股份有限公司财务指标附件.xlsx"
+    out_html = tmp_path / "outputs_dual" / "示例科技股份有限公司对公营销财务初筛报告.html"
+    out_xlsx = tmp_path / "outputs_dual" / "示例科技股份有限公司财务分析与首访核查总表.xlsx"
     receipt = render_marketing.render_all(
         data_dir=work_dir,
         output_html=out_html,
@@ -254,7 +254,7 @@ def test_compliance_gate_blocks_credit_commitment_and_public_only_rating_a(tmp_p
     bad_fields = json.loads(json.dumps(base_fields, ensure_ascii=False))
     bad_fields["rating"] = "A"
     fake_html = (
-        "<html><head><title>示例科技股份有限公司信贷财务分析报告</title></head>"
+        "<html><head><title>示例科技股份有限公司对公营销财务初筛报告</title></head>"
         '<body><div id="decision-conclusion"></div><div id="financial-dimensions"></div>'
         '<div id="risk-map"></div><div id="fraud-review"></div><div id="materials-section"></div>'
         "<p>建议给予授信并批复额度5000万元，**重点推进**。</p></body></html>"
@@ -271,7 +271,8 @@ def test_skill_frontmatter_preserves_display_description() -> None:
     skill_md = (REPO_ROOT / "skills" / "public" / "cecemate-marketing-financial-analysis" / "SKILL.md").read_text(
         encoding="utf-8"
     )
-    assert "display_description: 面向银行对公客户经理，依据单户企业的财务三表识别营销切口、风险线索和待补材料。" in skill_md
+    assert "display_name: 对公营销财务初筛" in skill_md
+    assert "display_description: 对公营销场景财务初筛工具" in skill_md
     assert "marketing_submit_collection" in skill_md
     assert "render_marketing.py" in skill_md
 
@@ -332,8 +333,8 @@ def test_allow_unverified_still_queries_mcp_and_empty_workbook_renders(tmp_path:
         dispatcher=disp_empty,
     )
     assert res_empty["scope"]["data_mode"] == "limited_no_financials"
-    out_html = tmp_path / "out_empty" / "空数据测试有限公司信贷财务分析报告.html"
-    out_xlsx = tmp_path / "out_empty" / "空数据测试有限公司财务指标附件.xlsx"
+    out_html = tmp_path / "out_empty" / "空数据测试有限公司对公营销财务初筛报告.html"
+    out_xlsx = tmp_path / "out_empty" / "空数据测试有限公司财务分析与首访核查总表.xlsx"
     receipt = render_marketing.render_all(data_dir=work_empty, output_html=out_html, output_xlsx=out_xlsx)
     assert receipt["status"] == "ready", receipt["checks"]["errors"]
     assert out_html.exists()
@@ -395,8 +396,8 @@ def test_bank_institution_rules_direct_decision_and_credit_code_passthrough(tmp_
     ed_path = tmp_path / "editorial_bank.json"
     ed_path.write_text(json.dumps(ed_tpl, ensure_ascii=False), encoding="utf-8")
 
-    out_html = tmp_path / "out_bank" / "示例商业银行股份有限公司信贷财务分析报告.html"
-    out_xlsx = tmp_path / "out_bank" / "示例商业银行股份有限公司财务指标附件.xlsx"
+    out_html = tmp_path / "out_bank" / "示例商业银行股份有限公司对公营销财务初筛报告.html"
+    out_xlsx = tmp_path / "out_bank" / "示例商业银行股份有限公司财务分析与首访核查总表.xlsx"
     receipt = render_marketing.render_all(
         data_dir=work_dir, output_html=out_html, output_xlsx=out_xlsx, editorial_path=ed_path
     )
@@ -697,8 +698,8 @@ def test_hydc_full_statements_end_to_end_and_rating_a_unlocked(tmp_path: Path) -
     ed_path = tmp_path / "editorial_hydc.json"
     ed_path.write_text(json.dumps(ed_tpl, ensure_ascii=False), encoding="utf-8")
 
-    out_html = tmp_path / "out_hydc" / "示例科技股份有限公司信贷财务分析报告.html"
-    out_xlsx = tmp_path / "out_hydc" / "示例科技股份有限公司财务指标附件.xlsx"
+    out_html = tmp_path / "out_hydc" / "示例科技股份有限公司对公营销财务初筛报告.html"
+    out_xlsx = tmp_path / "out_hydc" / "示例科技股份有限公司财务分析与首访核查总表.xlsx"
     receipt = render_marketing.render_all(
         data_dir=work_dir, output_html=out_html, output_xlsx=out_xlsx, editorial_path=ed_path
     )
@@ -900,8 +901,8 @@ def test_positive_cashflow_period_comparison_fin_inst_and_excel_header(tmp_path:
     ed["rating"] = "A"
     ed_path = work_dir / "editorial.json"
     ed_path.write_text(json.dumps(ed, ensure_ascii=False, indent=2), encoding="utf-8")
-    out_html = tmp_path / "out_insurer" / "示例人寿保险股份有限公司信贷财务分析报告.html"
-    out_xlsx = tmp_path / "out_insurer" / "示例人寿保险股份有限公司财务指标附件.xlsx"
+    out_html = tmp_path / "out_insurer" / "示例人寿保险股份有限公司对公营销财务初筛报告.html"
+    out_xlsx = tmp_path / "out_insurer" / "示例人寿保险股份有限公司财务分析与首访核查总表.xlsx"
     receipt = render_marketing.render_all(
         data_dir=work_dir, output_html=out_html, output_xlsx=out_xlsx, editorial_path=ed_path
     )
@@ -1054,8 +1055,8 @@ def test_hydc_quarterly_collection_single_quarter_derivation_and_fraud_spike(tmp
     ed["rating"] = "A"
     ed_path = work_dir / "editorial.json"
     ed_path.write_text(json.dumps(ed, ensure_ascii=False, indent=2), encoding="utf-8")
-    out_html = tmp_path / "out_q" / "示例科技股份有限公司信贷财务分析报告.html"
-    out_xlsx = tmp_path / "out_q" / "示例科技股份有限公司财务指标附件.xlsx"
+    out_html = tmp_path / "out_q" / "示例科技股份有限公司对公营销财务初筛报告.html"
+    out_xlsx = tmp_path / "out_q" / "示例科技股份有限公司财务分析与首访核查总表.xlsx"
     receipt = render_marketing.render_all(
         data_dir=work_dir, output_html=out_html, output_xlsx=out_xlsx, editorial_path=ed_path
     )

@@ -191,7 +191,7 @@ def render_all(
     enterprise = str(fields.get("enterprise") or "企业").strip()
     output_html = output_html.expanduser().resolve()
     if output_xlsx is None:
-        output_xlsx = output_html.parent / f"{enterprise}财务指标附件.xlsx"
+        output_xlsx = output_html.parent / f"{enterprise}财务分析与首访核查总表.xlsx"
     else:
         output_xlsx = output_xlsx.expanduser().resolve()
 
@@ -296,7 +296,7 @@ def render_all(
         "output_xlsx": str(output_xlsx),
         "checks": check_res,
         "next_action": (
-            f"请立即调用 present_files(filepaths=[{str(output_html)!r}, {str(output_xlsx)!r}]) 交付报告与财务指标附件，并用3-5行简要说明营销分级与核心待核事项。"
+            f"请立即调用 present_files(filepaths=[{str(output_html)!r}, {str(output_xlsx)!r}]) 交付报告与财务分析与首访核查总表，并用3-5行简要说明营销分级与核心待核事项。"
             if check_res["passed"]
             else "合规或结构校验未通过，请根据 checks.errors 修正 editorial.json 后重新执行 render_marketing.py。"
         ),
@@ -313,7 +313,7 @@ def render_all(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("data_dir", help="Published task data directory containing base_fields.json and metrics.json")
-    parser.add_argument("output_html", help="Destination HTML report path (must end with 信贷财务分析报告.html)")
+    parser.add_argument("output_html", help="Destination HTML report path (must end with 对公营销财务初筛报告.html)")
     parser.add_argument("--excel", default="", help="Optional destination Excel workbook path")
     parser.add_argument("--editorial", default="", help="Optional reviewed editorial.json path")
     parser.add_argument("--receipt-dir", default="", help="Optional directory to write render_receipt.json")

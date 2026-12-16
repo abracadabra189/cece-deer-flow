@@ -111,8 +111,8 @@ def run_checks(
 
     # 5. Title check
     title_match = re.search(r"<title>(.*?)</title>", html_text, flags=re.S | re.I)
-    if not title_match or not title_match.group(1).strip().endswith("信贷财务分析报告"):
-        errors.append("HTML <title> 必须以“信贷财务分析报告”结尾")
+    if not title_match or not title_match.group(1).strip().endswith("对公营销财务初筛报告"):
+        errors.append("HTML <title> 必须以“对公营销财务初筛报告”结尾")
 
     # 6. Excel workbook existence check
     if xlsx_path is not None:

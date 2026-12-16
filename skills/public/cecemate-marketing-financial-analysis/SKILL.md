@@ -1,7 +1,7 @@
 ---
 name: cecemate-marketing-financial-analysis
-display_name: 营销前财务三表初筛
-display_description: 面向银行对公客户经理，依据单户企业的财务三表识别营销切口、风险线索和待补材料。
+display_name: 对公营销财务分析报告
+display_description: 对公营销场景财务初筛工具，默认基于行业洞察获取企业相关财务数据，同时支持用户自主上传企业财务资料，生成财务研判结果、首访访谈要点、疑点核查清单，辅助人员判断客户营销价值、规划走访思路，不可替代正式贷前尽调。
 icon_path: /images/skills/marketing-financial-analysis.svg
 catalog_category: business_scenario
 example_queries:
@@ -62,16 +62,16 @@ metadata:
    ```bash
    python3 /mnt/skills/public/cecemate-marketing-financial-analysis/scripts/render_marketing.py \
      "{workspace_directory}" \
-     "/mnt/user-data/outputs/{企业全称}信贷财务分析报告.html" \
-     --excel "/mnt/user-data/outputs/{企业全称}财务指标附件.xlsx" \
+     "/mnt/user-data/outputs/{企业全称}对公营销财务初筛报告.html" \
+     --excel "/mnt/user-data/outputs/{企业全称}财务分析与首访核查总表.xlsx" \
      --editorial "/mnt/user-data/workspace/editorial.json"
    ```
    - 仅当返回 JSON 中 `"status": "ready"` 时进入第 4 步；若为 `"blocked"`，按 `checks.errors` 修改 `editorial.json` 后重跑一次。
 4. **双文件交付**：调用 `present_files` 同时交付 HTML 报告与 Excel 指标附件：
    ```text
    present_files(filepaths=[
-     "/mnt/user-data/outputs/{企业全称}信贷财务分析报告.html",
-     "/mnt/user-data/outputs/{企业全称}财务指标附件.xlsx"
+     "/mnt/user-data/outputs/{企业全称}对公营销财务初筛报告.html",
+     "/mnt/user-data/outputs/{企业全称}财务分析与首访核查总表.xlsx"
    ])
    ```
    随后用 3–5 行中文简要概括：营销分级与核心依据、最优先核实的 2–3 项风险/补件，以及数据口径边界（公开财报 vs 双源上传）。

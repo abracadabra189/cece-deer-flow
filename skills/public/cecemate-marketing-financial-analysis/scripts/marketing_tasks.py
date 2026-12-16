@@ -347,7 +347,7 @@ def _run_worker(workspace_arg: str, workspace_path_arg: str | None = None) -> No
             "next_steps": [
                 f"并行 read_file 仅读取 /mnt/user-data/workspace/{pub_name}/editorial_input.json 与 /mnt/user-data/workspace/{pub_name}/editorial.template.json（不读取 references/ 或脚本源码）",
                 "一次 write_file 在 /mnt/user-data/workspace/editorial.json 填写营销评级、一句话决策理由、四维营销解读、八维与造假排查结论及首访10问",
-                f"一次 bash 运行 python3 /mnt/skills/public/cecemate-marketing-financial-analysis/scripts/render_marketing.py /mnt/user-data/workspace/{pub_name} /mnt/user-data/outputs/{summary['scope']['company_name']}信贷财务分析报告.html --excel /mnt/user-data/outputs/{summary['scope']['company_name']}财务指标附件.xlsx --editorial /mnt/user-data/workspace/editorial.json",
+                f"一次 bash 运行 python3 /mnt/skills/public/cecemate-marketing-financial-analysis/scripts/render_marketing.py /mnt/user-data/workspace/{pub_name} /mnt/user-data/outputs/{summary['scope']['company_name']}对公营销财务初筛报告.html --excel /mnt/user-data/outputs/{summary['scope']['company_name']}财务分析与首访核查总表.xlsx --editorial /mnt/user-data/workspace/editorial.json",
                 "收到 status=ready 后立即调用 present_files 同时交付 HTML 报告与 Excel 指标附件",
             ],
         }

@@ -506,7 +506,7 @@ def main():
     rating = fields.get('rating') if fields.get('rating') in RATING else 'B'
     branch = RATING[rating]
     enterprise = re.sub(r'（\d{6}[^）]*）$', '', text(fields.get('enterprise'))).strip()
-    content['REPORT_TITLE'] = f'{enterprise}信贷财务分析报告'
+    content['REPORT_TITLE'] = f'{enterprise}对公营销财务初筛报告'
     content['REPORT_META'] = f'数据期间：{text(fields.get("dataPeriod"))} · 口径：{text(fields.get("scope"))} · 审计状态：{text(fields.get("auditStatus"))}'
     content['GLOBAL_NOTICE'] = '本报告只用于营销前筛客户、找沟通切口和列待核问题；不构成授信意见。'
     label, status = branch['badge'].split('｜')
