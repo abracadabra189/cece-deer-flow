@@ -209,6 +209,7 @@ import {
   referenceEditorClipboardHtml,
   referenceCaret,
   focusReferenceAt,
+  focusReferenceAtPoint,
   renderReferenceEditor,
   selectReferenceForDeletion,
   selectedReferenceEditorText,
@@ -417,6 +418,7 @@ export function InputBox({
   onGoalChange,
   onPrepareThread,
   onReferenceFileAttached,
+  onMouseDown,
   onSubmit,
   onBusySubmit,
   onStop,
@@ -784,38 +786,8 @@ export function InputBox({
         const [reference] = inlineReferences(token.dataset.reference ?? "");
         if (reference) openInlineReferencePreview(reference);
       }
-
-      if (event.target === event.currentTarget) {
-        const editor = inlineSkillTextRef.current;
-        if (!editor) return;
-        const references = inlineReferences(textInput.value);
-        const tokens = Array.from(
-          editor.querySelectorAll<HTMLElement>("[data-reference]"),
-        );
-        const nextTokenIndex = tokens.findIndex((candidate, index) => {
-          const reference = references[index];
-          const previousReference = references[index - 1];
-          if (
-            !reference ||
-            (reference.start !== 0 &&
-              previousReference?.end !== reference.start)
-          ) {
-            return false;
-          }
-          const rect = candidate.getBoundingClientRect();
-          const previousRect = tokens[index - 1]?.getBoundingClientRect();
-          return (
-            event.clientY >= rect.top &&
-            event.clientY <= rect.bottom &&
-            event.clientX <= rect.left &&
-            (!previousRect || event.clientX >= previousRect.right)
-          );
-        });
-        const reference = references[nextTokenIndex];
-        if (reference) focusReferenceAt(editor, reference.start);
-      }
     },
-    [openInlineReferencePreview, textInput.value],
+    [openInlineReferencePreview],
   );
   const hasInlineReferences = inlineRefs.length > 0;
   const conversationReferencesUnavailable =
@@ -2297,6 +2269,27 @@ export function InputBox({
     },
     [],
   );
+  function handleComposerMouseDown(event: ReactMouseEvent<HTMLFormElement>) {
+    onMouseDown?.(event);
+    const editor = inlineSkillTextRef.current;
+    if (
+      !editor ||
+      composerLocked ||
+      inlineSkillComposingRef.current ||
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      !(event.target instanceof HTMLElement) ||
+      event.target === editor ||
+      !event.target.contains(editor)
+    )
+      return;
+
+    // Clicking outside the inline editing host would otherwise blur it.
+    event.preventDefault();
+    focusAfterDraftHydrationRef.current = false;
+    focusReferenceAtPoint(editor, event.clientX, event.clientY);
+    updateMentionQuery(textInput.value, referenceCaret(editor));
+  }
   const focusComposerAt = useCallback((offset: number) => {
     const textarea = textareaRef.current;
     if (textarea) {
@@ -3745,6 +3738,7 @@ export function InputBox({
         }
         globalDrop
         multiple
+        onMouseDown={handleComposerMouseDown}
         onSubmit={handleSubmit}
         {...props}
       >

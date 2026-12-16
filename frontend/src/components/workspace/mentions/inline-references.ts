@@ -221,15 +221,19 @@ export function readReferenceClipboard(data: DataTransfer): string | null {
   }
 }
 
+function referenceOffset(root: HTMLElement, range: Range) {
+  const before = range.cloneRange();
+  before.selectNodeContents(root);
+  before.setEnd(range.endContainer, range.endOffset);
+  return readReferenceEditor(before.cloneContents()).length;
+}
+
 export function referenceCaret(root: HTMLElement): number | null {
   const selection = window.getSelection();
   if (!selection?.isCollapsed || !selection.rangeCount) return null;
   const range = selection.getRangeAt(0);
   if (!root.contains(range.endContainer)) return null;
-  const before = range.cloneRange();
-  before.selectNodeContents(root);
-  before.setEnd(range.endContainer, range.endOffset);
-  return readReferenceEditor(before.cloneContents()).length;
+  return referenceOffset(root, range);
 }
 
 function focusReferenceBoundary(root: HTMLElement, boundary: HTMLElement) {
@@ -341,6 +345,64 @@ export function focusReferenceAt(root: HTMLElement, offset: number) {
   const selection = window.getSelection();
   selection?.removeAllRanges();
   selection?.addRange(range);
+}
+
+function caretRangeAtPoint(x: number, y: number) {
+  const point = document.caretPositionFromPoint?.(x, y);
+  if (!point) return document.caretRangeFromPoint?.(x, y);
+  const range = document.createRange();
+  range.setStart(point.offsetNode, point.offset);
+  range.collapse(true);
+  return range;
+}
+
+/** Resolve blank space against the browser's actual lines, including soft wraps. */
+export function focusReferenceAtPoint(root: HTMLElement, x: number, y: number) {
+  const box = root.parentElement?.getBoundingClientRect();
+  const range =
+    box && y < box.bottom
+      ? caretRangeAtPoint(
+          Math.max(box.left, Math.min(x, box.right - 1)),
+          Math.max(box.top, y),
+        )
+      : null;
+  // The inline polish button follows the editor. Hits there mean end of text.
+  if (!range || !root.contains(range.startContainer)) {
+    focusReferenceAt(root, readReferenceEditor(root).length);
+    return;
+  }
+
+  const node = range.startContainer;
+  const element = node instanceof Element ? node : node.parentElement;
+  const chip = element?.closest("[data-reference]");
+  if (chip) {
+    if (x <= chip.getBoundingClientRect().left) range.setStartBefore(chip);
+    else range.setStartAfter(chip);
+    range.collapse(true);
+  }
+  if (chip || node.nodeType !== Node.TEXT_NODE) {
+    focusReferenceAt(root, referenceOffset(root, range));
+    return;
+  }
+
+  // A soft wrap shares one offset across two lines. Native End keeps the
+  // caret on the upper line instead of painting it at the next line's start.
+  const [end, start] = range.getClientRects();
+  const selection = window.getSelection();
+  root.focus({ preventScroll: true });
+  if (
+    end &&
+    start &&
+    end.top < start.top &&
+    y < start.top &&
+    range.startOffset > 0 &&
+    selection?.modify
+  ) {
+    selection.collapse(node, range.startOffset - 1);
+    selection.modify("move", "forward", "lineboundary");
+    return;
+  }
+  selection?.collapse(node, range.startOffset);
 }
 
 /** Treat each atomic reference chip as one keyboard navigation step. */
