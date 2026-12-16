@@ -68,16 +68,9 @@ def test_default_lead_prompt_hides_framework_branding(monkeypatch):
     assert "github.com/bytedance/deer-flow" not in rendered
 
 
-@pytest.mark.parametrize(
-    "deployment_config",
-    [
-        "deploy/cece-harness-dev172/config.example.yaml",
-        "deploy/cece-harness-test224/config.example.yaml",
-    ],
-)
-def test_cecemate_deployment_baselines_define_product_identity(deployment_config):
+def test_cecemate_test224_baseline_defines_product_identity():
     repository_root = Path(__file__).resolve().parents[2]
-    config_text = (repository_root / deployment_config).read_text(encoding="utf-8")
+    config_text = (repository_root / "deploy/cece-harness-test224/config.example.yaml").read_text(encoding="utf-8")
 
     assert "<cecemate-product-identity>" in config_text
     assert "你的产品名称是 CeCeMate。" in config_text
@@ -96,6 +89,30 @@ def test_cecemate_deployment_baselines_define_product_identity(deployment_config
     # 定时、Webhook 等非交互运行没有澄清工具；身份规则不能要求它们
     # 等待用户回复，否则会和运行时的自主执行策略相冲突。
     assert "非交互运行中，不得等待场景确认" in config_text
+
+
+def test_cecemate_dev172_routes_requests_and_keeps_scenario_capabilities():
+    repository_root = Path(__file__).resolve().parents[2]
+    deployment = repository_root / "deploy/cece-harness-dev172"
+    config_text = (deployment / "config.example.yaml").read_text(encoding="utf-8")
+    soul = (deployment / "SOUL.md").read_text(encoding="utf-8")
+    routing = config_text.split("<cecemate-product-identity>", 1)[1].split("</cecemate-product-identity>", 1)[0]
+
+    assert "通用问题直接给出 CeCeMate 的定位" in routing
+    assert "把用户本轮明确选择的技能作为执行入口" in routing
+    assert "分析目标是企业风险" in routing
+    assert "ask_clarification" in routing
+    assert "定时、Webhook 等非交互任务" in routing
+    assert 'options=["政府产业招商", "银行对公业务", "一级市场投研"]' not in routing
+
+    assert "你是 CeCeMate" in soul
+    for scenario, modules in {
+        "政府产业招商": ["区域经济与产业运行监测", "数智招商", "企业全生命周期管理"],
+        "银行对公业务": ["智慧拓客", "企业尽调", "风险监测"],
+        "一级市场投研": ["项目与机构检索", "赛道与行业研究", "募投管退支持"],
+    }.items():
+        capability_section = soul.split(f"### {scenario}\n", 1)[1].split("\n### ", 1)[0]
+        assert all(f"{module}：" in capability_section for module in modules)
 
 
 @pytest.mark.parametrize("name", ["general-purpose", "bash"])
