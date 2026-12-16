@@ -42,6 +42,7 @@ import { isCompositionConfirmEnter, isIMEComposing } from "@/lib/ime";
 import { cn } from "@/lib/utils";
 
 import { ComposerAssetIcon } from "../cecemate/composer-assets";
+import { SkillDescription } from "../skills/skill-description";
 
 import { MAX_EXPLICIT_SKILLS } from "./inline-references";
 
@@ -447,11 +448,16 @@ export function MentionPicker({
                     <span className="cecemate-skill-title block truncate">
                       {option.label}
                     </span>
-                    {option.description && (
-                      <span className="cecemate-skill-description block truncate">
-                        {option.description}
-                      </span>
-                    )}
+                    {option.description &&
+                      (option.selection.kind === "skill" ? (
+                        <SkillDescription className="cecemate-skill-description block truncate">
+                          {option.description}
+                        </SkillDescription>
+                      ) : (
+                        <span className="cecemate-skill-description block truncate">
+                          {option.description}
+                        </span>
+                      ))}
                   </span>
                   {option.selected &&
                     (ceceMate ? (

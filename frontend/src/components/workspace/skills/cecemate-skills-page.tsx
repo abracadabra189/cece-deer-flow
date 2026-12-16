@@ -17,11 +17,6 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useSkills } from "@/core/skills/hooks";
 import type {
@@ -54,6 +49,8 @@ import {
 } from "../cecemate/composer-assets";
 import { referenceToken } from "../mentions/inline-references";
 import { WorkspaceSidebarTrigger } from "../workspace-sidebar-trigger";
+
+import { SkillDescription } from "./skill-description";
 
 const ASSET_ROOT = "/images/cecemate-home";
 const SKILL_REFERENCE_PREVIEW_THREAD_ID = "skill-reference-preview";
@@ -119,20 +116,9 @@ function SkillCard({
       />
       <span className="cecemate-skill-card-copy">
         <strong>{skillDisplayName(skill)}</strong>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span className="cecemate-skill-card-description">
-              {description}
-            </span>
-          </TooltipTrigger>
-          <TooltipContent
-            className="home-nav-tooltip cecemate-skill-description-tooltip"
-            side="bottom"
-            sideOffset={8}
-          >
-            {description}
-          </TooltipContent>
-        </Tooltip>
+        <SkillDescription className="cecemate-skill-card-description">
+          {description}
+        </SkillDescription>
       </span>
     </>
   );

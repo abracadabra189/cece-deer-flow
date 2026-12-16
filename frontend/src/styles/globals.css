@@ -3095,7 +3095,6 @@ html.cecemate-sidebar-resizing * {
   position: relative;
   display: flex;
   min-width: 0;
-  min-height: 98px;
   padding: 0 20px;
   align-items: center;
   background: #fff;
@@ -3112,11 +3111,10 @@ html.cecemate-sidebar-resizing * {
 .cecemate-skill-card-main {
   display: flex;
   min-width: 0;
-  min-height: 96px;
   padding: 24px 48px 24px 0;
   text-align: left;
   flex: 1;
-  align-items: center;
+  align-items: flex-start;
   gap: 18px;
   color: inherit;
   background: transparent;
@@ -3170,13 +3168,17 @@ button.cecemate-skill-card-main {
   white-space: nowrap;
 }
 .cecemate-skill-card-description {
+  display: -webkit-box;
+  min-height: 40px;
   overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
   color: #7b838c;
   font-size: 12px;
   font-weight: 400;
   line-height: 20px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
 }
 .home-nav-tooltip.cecemate-skill-description-tooltip {
   width: max-content;
