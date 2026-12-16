@@ -507,7 +507,6 @@
       "none": {}
     },
     "disclaimer": {
-      "text": "内容由 AI 生成，请核实重要信息",
       "position": "document_end",
       "count": 1,
       "space_before_pt": 12,

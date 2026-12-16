@@ -3,7 +3,7 @@
 
 校验品牌与交付完整性：
 - 封面 1.10cm Logo、正文页眉 0.55cm Logo，字节一致、比例 5.27:1；
-- 免责短句全文仅一次，且是正文最后一个非空段落；页脚不得重复/隐藏；
+- 完整免责声明全文仅一次，且是正文最后一个非空段落；页脚不得重复/隐藏；
 - 模板占位符未残留；
 - 无外链图片/对象、无 altChunk；
 - 连续分页符之间没有内容（空白页的常见来源）。
@@ -25,6 +25,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from document_notice import DOCUMENT_NOTICE, NOTICE_PREFIX
 from covers import PAGE_HEIGHT_PT, PAGE_WIDTH_PT, ROOT
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -32,7 +33,6 @@ R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 WP = "{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}"
-DISCLAIMER = "内容由 AI 生成，请核实重要信息"
 PLACEHOLDERS = {
     "{{TITLE}}",
     "{{SUBTITLE}}",
@@ -185,6 +185,7 @@ def validate(path: Path, config_path: Path, *, allow_placeholders: bool = False)
     try:
         config = json.loads(config_path.read_text(encoding="utf-8"))
         expected_hash = config["assets"]["logo"]["sha256"]
+        expected_notice = NOTICE_PREFIX if allow_placeholders else DOCUMENT_NOTICE
     except (OSError, KeyError, ValueError) as exc:
         return [f"D-CONFIG：无法读取 brand-config.json 的 logo.sha256：{exc}"]
 
@@ -207,9 +208,9 @@ def validate(path: Path, config_path: Path, *, allow_placeholders: bool = False)
                 remaining = sorted(marker for marker in PLACEHOLDERS if marker in document_text)
                 if remaining:
                     issues.append(f"D-PLACEHOLDER：模板占位符未替换：{', '.join(remaining)}")
-            if document_text.count(DISCLAIMER) != 1:
+            if document_text.count(NOTICE_PREFIX) != 1:
                 issues.append("D-DISCLAIMER：免责声明必须仅出现一次。")
-            if not paragraphs or _paragraph_text(paragraphs[-1]) != DISCLAIMER:
+            if not paragraphs or _paragraph_text(paragraphs[-1]) != expected_notice:
                 issues.append("D-DISCLAIMER：免责声明必须是正文最后一个非空段落。")
             if _has_blank_page(body):
                 issues.append("D-BLANK-PAGE：检测到连续分页符之间没有内容，可能产生空白页。")
@@ -291,7 +292,7 @@ def validate(path: Path, config_path: Path, *, allow_placeholders: bool = False)
                 footer_root = _xml(archive, footer_part)
                 if footer_root is not None:
                     footer_text.append("".join(footer_root.itertext()))
-            if DISCLAIMER in "".join(footer_text):
+            if NOTICE_PREFIX in "".join(footer_text):
                 issues.append("D-DISCLAIMER-FOOTER：页脚不得重复免责声明。")
 
             return issues

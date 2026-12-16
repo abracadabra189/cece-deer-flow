@@ -3,7 +3,7 @@
 
 校验品牌与交付完整性：
 - 封面 1.10cm Logo、每页 0.55cm 页眉 Logo，比例 5.27:1；
-- 免责短句只在最后一页出现一次；
+- 完整免责声明只在最后一页出现一次；
 - 模板占位符未残留；
 - PDF 非空且可打开。
 
@@ -21,9 +21,9 @@ from pathlib import Path
 import fitz
 from PIL import Image
 
+from document_notice import DOCUMENT_NOTICE, NOTICE_PREFIX
 from covers import ROOT
 
-DISCLAIMER = "内容由 AI 生成，请核实重要信息"
 PLACEHOLDERS = {
     "{{TITLE}}",
     "{{SUBTITLE}}",
@@ -72,9 +72,8 @@ def validate(pdf: Path, config_path: Path) -> list[str]:
         return ["P-PACKAGE：请提供存在的 PDF 文件。"]
     try:
         config = json.loads(config_path.read_text(encoding="utf-8"))
-        disclaimer = config["doc"]["disclaimer"]["text"]
     except (OSError, KeyError, ValueError) as exc:
-        return [f"P-CONFIG：无法读取 brand-config.json 的免责声明：{exc}"]
+        return [f"P-CONFIG：无法读取 brand-config.json：{exc}"]
 
     try:
         document = fitz.open(str(pdf))
@@ -124,8 +123,12 @@ def validate(pdf: Path, config_path: Path) -> list[str]:
             issues.append(f"P-LOGO-HEADER：第 {index + 1} 页缺少约 0.55cm 的页眉 Logo。")
 
     last_body = max(0, body_end - 1)
-    if disclaimer not in document[last_body].get_text("text") or all_text.count(disclaimer) != 1:
-        issues.append("P-DISCLAIMER：免责短句必须且只能出现在最后一页正文。")
+    # Line wrapping and font changes can introduce whitespace in extracted PDF text.
+    notice = "".join(DOCUMENT_NOTICE.split())
+    last_text = "".join(document[last_body].get_text("text").split())
+    compact = "".join(all_text.split())
+    if notice not in last_text or compact.count(notice) != 1 or compact.count("".join(NOTICE_PREFIX.split())) != 1:
+        issues.append("P-DISCLAIMER：完整免责声明必须且只能出现在最后一页正文。")
 
     return issues
 

@@ -345,6 +345,30 @@ def test_output_names_follow_title(tmp_path: Path) -> None:
     assert Document(out / "我的报告.docx").paragraphs[0]._p.xpath(".//wp:docPr/@descr") == ["cecemate-date:2026年11月"]
 
 
+def test_legacy_config_cannot_shorten_word_notice(tmp_path: Path) -> None:
+    pytest.importorskip("docx")
+    from docx import Document
+
+    short = "内容由 AI 生成，请核实重要信息"
+    config = json.loads(CONFIG.read_text(encoding="utf-8"))
+    config["doc"]["disclaimer"]["text"] = short
+    legacy = tmp_path / "legacy.json"
+    legacy.write_text(json.dumps(config), encoding="utf-8")
+    content = tmp_path / "content.json"
+    content.write_text(json.dumps(_content_payload()), encoding="utf-8")
+    for fmt in ("docx", "md"):
+        result = _run(SCRIPTS / f"render_{fmt}.py", content, "--out", tmp_path, "--config", legacy)
+        assert result.returncode == 0, result.stderr
+    path = next(tmp_path.glob("*.docx"))
+    doc = Document(path)
+    notice = next(p for p in doc.paragraphs if p.text.startswith(short))
+    assert notice.text.endswith("据此操作风险自担。")
+    notice.text = short
+    doc.save(path)
+    result = _run(SCRIPTS / "check_doc_required.py", path, "--config", legacy)
+    assert result.returncode != 0 and "D-DISCLAIMER" in result.stderr
+
+
 def test_render_defaults_to_docx_only(tmp_path: Path) -> None:
     pytest.importorskip("docx")
     payload = _content_payload()
@@ -365,6 +389,8 @@ def test_render_defaults_to_docx_only(tmp_path: Path) -> None:
     for paragraph in (doc.sections[0].header.paragraphs[0], doc.paragraphs[-1]):
         assert paragraph._p.xpath(".//wp:anchor/@behindDoc") == ["1"]
         assert paragraph._p.xpath(".//*[local-name()='imagedata']/@r:id") == paragraph._p.xpath(".//a:blip/@r:embed")
+    assert text.rstrip().endswith("内容由 AI 生成，请核实重要信息。内容由 CeCeMate 智能体生成，可能存在遗漏、滞后或理解偏差；不构成决策依据，据此操作风险自担。")
+    assert text.count("内容由 AI 生成，请核实重要信息") == 1
     assert "中国经济信息社上海总部" not in text
     assert not (out / "行业洞察人工智能企业风险研究报告.html").exists()
     assert not (out / "行业洞察人工智能企业风险研究报告.pdf").exists()
@@ -761,7 +787,11 @@ def test_pdf_renderer_round_trip(tmp_path: Path) -> None:
     content.write_text(json.dumps(_content_payload(), ensure_ascii=False), encoding="utf-8")
     out = tmp_path / "pdfout"
 
-    result = _run(SKILL / "scripts" / "render_pdf.py", content, "--out", out)
+    legacy = tmp_path / "legacy.json"
+    config = json.loads(CONFIG.read_text(encoding="utf-8"))
+    config["doc"]["disclaimer"]["text"] = "内容由 AI 生成，请核实重要信息"
+    legacy.write_text(json.dumps(config), encoding="utf-8")
+    result = _run(SKILL / "scripts" / "render_pdf.py", content, "--out", out, "--config", legacy)
     assert result.returncode == 0, result.stderr
     pdf = out / "行业洞察人工智能企业风险研究报告.pdf"
     assert pdf.is_file()
@@ -773,7 +803,8 @@ def test_pdf_renderer_round_trip(tmp_path: Path) -> None:
     with fitz.open(pdf) as document:
         assert document.metadata["keywords"].startswith("cecemate-cover:pair-")
         assert any("Roboto" in font[3] for font in document[0].get_fonts())
-        assert "内容由 AI 生成，请核实重要信息" in document[-2].get_text()
+        notice = "内容由 AI 生成，请核实重要信息。内容由 CeCeMate 智能体生成，可能存在遗漏、滞后或理解偏差；不构成决策依据，据此操作风险自担。"
+        assert "".join(notice.split()) in "".join(document[-2].get_text().split())
         assert not document[-1].get_text().strip()
 
     assert _run(SCRIPTS / "render_docx.py", content, "--out", out).returncode == 0

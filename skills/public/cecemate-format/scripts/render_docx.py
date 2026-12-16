@@ -22,8 +22,9 @@ from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Cm, Pt, Twips
+from docx.shared import Cm, Pt, RGBColor, Twips
 from docx.section import Section
+from document_notice import DOCUMENT_NOTICE, NOTICE_PREFIX
 from covers import select_pair
 from docx_covers import append_back, apply_front, restore_covers
 from naming import output_stem
@@ -35,7 +36,6 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIR.parent
 DEFAULT_CONFIG = ROOT / "brand-config.json"
 DEFAULT_TEMPLATE = ROOT / "templates" / "doc.docx"
-DISCLAIMER = "内容由 AI 生成，请核实重要信息"
 CONTENT_TWIPS = 9739
 TWIPS_PER_CM = 566.929
 
@@ -237,7 +237,30 @@ class DocxRenderer:
                     if any(br.attrib.get(qn("w:type")) == "page" for br in page_break.findall(f".//{qn('w:br')}")):
                         page_break.getparent().remove(page_break)
         for paragraph in self.doc.paragraphs:
-            if paragraph.text.strip() == DISCLAIMER:
+            if paragraph.text.strip() in (NOTICE_PREFIX, DOCUMENT_NOTICE):
+                # The template's short sentence marks the final body paragraph.
+                paragraph.clear()
+                paragraph.style = "Normal"
+                props = paragraph._p.get_or_add_pPr()
+                for border in props.findall(qn("w:pBdr")):
+                    props.remove(border)
+                shade = OxmlElement("w:shd")
+                shade.set(qn("w:fill"), "F1F8FF")
+                props.insert_element_before(shade, "w:spacing", "w:ind", "w:jc")
+                fmt = paragraph.paragraph_format
+                fmt.keep_together = True
+                fmt.keep_with_next = False
+                fmt.space_before = Pt(12)
+                fmt.space_after = Pt(0)
+                fmt.first_line_indent = Pt(0)
+                fmt.line_spacing = Pt(16)
+                fmt.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                run = paragraph.add_run(DOCUMENT_NOTICE)
+                run.font.name = "Arial"
+                run._r.rPr.rFonts.set(qn("w:eastAsia"), "Noto Sans CJK SC")
+                run.font.size = Pt(10)
+                run.font.bold = False
+                run.font.color.rgb = RGBColor.from_string("282B2E")
                 self._anchor = paragraph._p
                 return
         raise ValueError("模板缺少篇尾免责声明")

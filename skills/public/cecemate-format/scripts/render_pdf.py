@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from document_notice import DOCUMENT_NOTICE
 from covers import DATE_FONT_FAMILY, DATE_FONT_FILE, PAGE_HEIGHT_PT, PAGE_WIDTH_PT, cover_date, fit_text, select_pair
 
 import content_blocks
@@ -25,7 +26,6 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIR.parent
 DEFAULT_CONFIG = ROOT / "brand-config.json"
 DEFAULT_TEMPLATE = ROOT / "templates" / "print.html"
-DISCLAIMER = "内容由 AI 生成，请核实重要信息"
 
 
 def _css_string(value: str) -> str:
@@ -122,7 +122,7 @@ def render(content_path: Path, out_dir: Path, config_path: Path, template_path: 
         "{{VERSION}}": content_blocks._esc(meta.get("version") or "v1.0"),
         "{{DOC_NAME}}": doc_name,
         "{{CONTENT}}": body,
-        "{{DISCLAIMER}}": content_blocks._esc(config["doc"]["disclaimer"]["text"]),
+        "{{DISCLAIMER}}": content_blocks._esc(DOCUMENT_NOTICE),
         "{{LOGO_SRC}}": "assets/logo.png",
         "{{BACK_COVER}}": back_cover,
     }
