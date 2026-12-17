@@ -1,5 +1,6 @@
 "use client";
 
+import useEmblaCarousel from "embla-carousel-react";
 import { SparklesIcon } from "lucide-react";
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
@@ -16,6 +17,7 @@ const defaultAvatarAnimationDurationMs = 4042;
 const defaultAvatarAnimationSrc = `${assetRoot}/cecemate-avatar.webp`;
 const smallAvatarAnimationSrc = `${assetRoot}/cecemate-avatar-samll.apng`;
 const PROMPT_ONLY_FEATURED_SKILL = "商机清单";
+const VISIBLE_FEATURED_SKILLS = 3;
 const featuredSkillBadgeDimensions: Record<
   string,
   { width: number; height: number }
@@ -210,6 +212,28 @@ export function WelcomeExamples({
 }) {
   const { featuredSkills, isLoading, error } = useFeaturedSkills();
   const [starting, setStarting] = useState(false);
+  const [firstIndex, setFirstIndex] = useState(0);
+  const canSlide = featuredSkills.length > VISIBLE_FEATURED_SKILLS;
+  const [viewportRef, carousel] = useEmblaCarousel({
+    align: "start",
+    loop: true,
+    slidesToScroll: 1,
+    breakpoints: {
+      "(max-width: 767px)": { axis: "y" },
+      "(prefers-reduced-motion: reduce)": { duration: 0 },
+    },
+  });
+
+  useEffect(() => {
+    if (!carousel) return;
+    const syncIndex = () => setFirstIndex(carousel.selectedScrollSnap());
+    syncIndex();
+    carousel.on("select", syncIndex).on("reInit", syncIndex);
+    return () => {
+      carousel.off("select", syncIndex).off("reInit", syncIndex);
+    };
+  }, [carousel]);
+
   async function start(skill: FeaturedSkill) {
     if (starting) return;
     setStarting(true);
@@ -232,15 +256,49 @@ export function WelcomeExamples({
   }
   if (isLoading || error || featuredSkills.length === 0) return null;
   return (
-    <div className="home-examples">
-      {featuredSkills.slice(0, 3).map((skill) => (
-        <FeaturedSkillCard
-          disabled={starting}
-          key={skill.name}
-          onStart={() => void start(skill)}
-          skill={skill}
-        />
-      ))}
+    <div className="home-featured-skills">
+      <div
+        className="home-examples"
+        ref={canSlide ? viewportRef : undefined}
+        data-carousel={canSlide || undefined}
+      >
+        <div className="home-examples-track">
+          {featuredSkills.map((skill, index) => {
+            const position =
+              (index - firstIndex + featuredSkills.length) %
+              featuredSkills.length;
+            const visible = !canSlide || position < VISIBLE_FEATURED_SKILLS;
+            return (
+              <div
+                className="home-examples-slide"
+                inert={!visible}
+                key={skill.name}
+              >
+                <FeaturedSkillCard
+                  disabled={starting}
+                  onStart={() => void start(skill)}
+                  skill={skill}
+                  visible={visible}
+                />
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      {canSlide && (
+        <div className="home-examples-controls">
+          <button
+            aria-label="上一个热门技能"
+            onClick={() => carousel?.scrollPrev()}
+            type="button"
+          />
+          <button
+            aria-label="下一个热门技能"
+            onClick={() => carousel?.scrollNext()}
+            type="button"
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -249,10 +307,12 @@ function FeaturedSkillCard({
   disabled,
   onStart,
   skill,
+  visible,
 }: {
   disabled: boolean;
   onStart: () => void;
   skill: FeaturedSkill;
+  visible: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [previewing, setPreviewing] = useState(false);
@@ -287,7 +347,7 @@ function FeaturedSkillCard({
           className="home-card-static"
           style={{ backgroundImage: `url(${skill.background_image_path})` }}
         />
-        {skill.hover_video_path && (
+        {visible && skill.hover_video_path && (
           <video
             className="home-card-video"
             data-visible={previewing ? "true" : undefined}

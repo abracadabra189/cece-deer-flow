@@ -1388,17 +1388,60 @@ html.cecemate-sidebar-resizing * {
 
   border-radius: 50%;
 }
-.home-examples {
-  display: grid;
+.home-featured-skills {
   flex: none;
-  grid-template-columns: repeat(3, 274px);
-  gap: 16px;
   width: 854px;
   max-width: 100%;
 }
+.home-examples[data-carousel] {
+  display: flow-root;
+  overflow: clip;
+  overflow-clip-margin: 12px;
+}
+.home-examples-track {
+  display: flex;
+  /* Embla measures in whole pixels. With four cards, three must fill the track exactly to loop. */
+  width: round(down, 100% + 16px, 3px);
+  margin-left: -16px;
+}
+.home-examples-slide {
+  flex: 0 0 calc(100% / 3);
+  flex-basis: round(nearest, 100% / 3, 1px);
+  min-width: 0;
+  padding-left: 16px;
+}
+.home-examples-controls {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 32px;
+}
+.home-examples-controls button {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 24px;
+  border: 1px solid var(--color-gray-grey-400, #e0e6eb);
+  border-radius: 16px;
+  background: #fff;
+  cursor: pointer;
+}
+.home-examples-controls button:hover {
+  background: var(--color-gray-grey-200, #f5f8fb);
+}
+.home-examples-controls button::before {
+  content: "";
+  width: 11px;
+  height: 8px;
+  background: url("/images/cecemate-home/arrow-left.svg") center no-repeat;
+}
+.home-examples-controls button:last-child::before {
+  transform: rotate(180deg);
+}
 .home-examples button {
   display: flex;
-  width: 274px;
+  width: 100%;
+  height: 100%;
   flex-direction: column;
   min-width: 0;
   padding: 6px;
@@ -1419,8 +1462,8 @@ html.cecemate-sidebar-resizing * {
 .home-card-media {
   position: relative;
   display: block;
-  width: 260px;
-  height: 140px;
+  width: 100%;
+  aspect-ratio: 260 / 140;
   flex: none;
   overflow: hidden;
   border-radius: 10px;
@@ -1449,6 +1492,7 @@ html.cecemate-sidebar-resizing * {
   opacity: 1;
 }
 .home-examples button > div {
+  width: 100%;
   padding: 16px 10px 10px;
 }
 .home-examples strong {
@@ -1513,9 +1557,21 @@ html.cecemate-sidebar-resizing * {
   .cece-home .home-input-wrap {
     margin: -12px 0 20px;
   }
-  .home-examples {
-    grid-template-columns: 1fr;
-    width: 100%;
+  .home-examples-track {
+    flex-direction: column;
+    width: auto;
+    margin: -16px 0 0;
+  }
+  .home-examples-slide {
+    flex: none;
+    padding: 16px 0 0;
+  }
+  .home-examples[data-carousel] .home-examples-track {
+    height: calc((90px + 16px) * 3);
+  }
+  .home-examples[data-carousel] .home-examples-slide {
+    flex: 0 0 calc(100% / 3);
+    min-height: 0;
   }
   .home-examples button {
     width: 100%;
@@ -1525,12 +1581,18 @@ html.cecemate-sidebar-resizing * {
   }
   .home-card-media {
     width: 27%;
-    height: auto;
-    aspect-ratio: 260/140;
+    max-width: 140px;
     flex: none;
   }
   .home-examples button > div {
+    min-width: 0;
     padding: 8px;
+  }
+  .home-examples[data-carousel] p {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
   }
 }
 
@@ -3278,13 +3340,12 @@ body:has(.cecemate-skill-dialog) [data-slot="dialog-overlay"] {
   line-height: 26px;
 }
 .cecemate-skill-dialog-header [data-slot="dialog-description"] {
-  overflow: hidden;
   color: #7b838c;
   font-size: 12px;
   font-weight: 400;
   line-height: 20px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 .cecemate-skill-examples,
 .cecemate-skill-reference-case {
