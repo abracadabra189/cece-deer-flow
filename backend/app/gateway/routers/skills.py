@@ -1014,6 +1014,14 @@ _FEATURED_SKILLS = [
         "hover_video_path": "/images/cecemate-home/hot-skills/enterprise-risk-scan-hover.mp4",
         "skill_name": "cecemate-enterprise-risk-report",
     },
+    {
+        "name": "商机清单",
+        "badge_icon_path": "/images/cecemate-home/hot-skills/business-opportunities-badge.svg",
+        "description": "上海人工智能产业有哪些重点企业？主要分布在哪些园区？",
+        "background_image_path": "/images/cecemate-home/hot-skills/business-opportunities-background.png",
+        "hover_video_path": "/images/cecemate-home/hot-skills/business-opportunities-hover.mp4",
+        "skill_name": "cece-hydc-data",
+    },
 ]
 
 

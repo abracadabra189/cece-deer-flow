@@ -1,5 +1,8 @@
 # Skills & Tools
 
+The CeCeMate home page includes the 商机清单 card when the industry data
+skill is available to the viewer. Use the featured card carousel to reach it.
+
 The CeCe weekly financing skill covers early-stage financing monitors and dashboards.
 “一级市场早期项目融资看板” defaults to the previous complete calendar
 week in Beijing time. “本周科技赛道天使轮融资监测” covers angel rounds from Monday
