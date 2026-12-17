@@ -18,7 +18,7 @@ rs.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
-function mockFeaturedSkills(count: number) {
+function mockFeaturedSkills(count: number, description = "") {
   rs.mocked(useFeaturedSkills).mockReturnValue({
     featuredSkills: Array.from({ length: count }, (_, index) => ({
       name: index === 1 ? "商机清单" : `Skill ${index}`,
@@ -29,7 +29,7 @@ function mockFeaturedSkills(count: number) {
           : `Prompt ${index}`,
       badge_icon_path: "",
       background_image_path: "",
-      description: "",
+      description,
       hover_video_path: "",
     })),
     isLoading: false,
@@ -64,6 +64,19 @@ describe("Welcome", () => {
     expect(start).toHaveBeenCalledWith(
       "上海人工智能产业有哪些重点企业？主要分布在哪些园区？",
     );
+  });
+
+  it("shows the full featured skill description on hover without starting a task", async () => {
+    const description = "监测国内科技领域早期项目，追踪融资动态。".repeat(5);
+    mockFeaturedSkills(1, description);
+    const start = rs.fn();
+    render(<WelcomeExamples onStartTask={start} />);
+
+    fireEvent.pointerMove(screen.getByText(description), {
+      pointerType: "mouse",
+    });
+    expect((await screen.findByRole("tooltip")).textContent).toBe(description);
+    expect(start).not.toHaveBeenCalled();
   });
 
   it("moves one skill per click and wraps with three visible cards", async () => {
