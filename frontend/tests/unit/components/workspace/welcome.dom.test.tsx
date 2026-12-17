@@ -66,15 +66,24 @@ describe("Welcome", () => {
     );
   });
 
-  it("shows the full featured skill description on hover without starting a task", async () => {
+  it("only shows a tooltip when the featured description exceeds two lines", async () => {
     const description = "监测国内科技领域早期项目，追踪融资动态。".repeat(5);
     mockFeaturedSkills(1, description);
     const start = rs.fn();
     render(<WelcomeExamples onStartTask={start} />);
 
-    fireEvent.pointerMove(screen.getByText(description), {
-      pointerType: "mouse",
+    const trigger = screen.getByText(description);
+    rs.spyOn(trigger, "clientHeight", "get").mockReturnValue(40);
+    const height = rs.spyOn(trigger, "scrollHeight", "get").mockReturnValue(40);
+    await act(async () => {
+      fireEvent.pointerMove(trigger, { pointerType: "mouse" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
+    fireEvent.pointerLeave(trigger, { pointerType: "mouse" });
+    height.mockReturnValue(60);
+    fireEvent.pointerMove(trigger, { pointerType: "mouse" });
     expect((await screen.findByRole("tooltip")).textContent).toBe(description);
     expect(start).not.toHaveBeenCalled();
   });
