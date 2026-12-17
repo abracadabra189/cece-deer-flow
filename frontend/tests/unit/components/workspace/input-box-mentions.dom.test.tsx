@@ -715,6 +715,24 @@ describe("unified composer mentions", () => {
     }
   });
 
+  it("shows the full skill description on hover in the composer picker", async () => {
+    const description = "Research across sources and compare findings. "
+      .repeat(8)
+      .trim();
+    skillCatalog.push({
+      ...skillCatalog[0]!,
+      name: "long-research",
+      description,
+    });
+    renderComposer("skill-description-tooltip");
+    fireEvent.click(screen.getByTestId("mention-button"));
+
+    fireEvent.pointerMove(screen.getByText(description), {
+      pointerType: "mouse",
+    });
+    expect((await screen.findByRole("tooltip")).textContent).toBe(description);
+  });
+
   it("hides legacy skills from the composer picker", () => {
     skillCatalog.push({
       ...skillCatalog[0]!,
