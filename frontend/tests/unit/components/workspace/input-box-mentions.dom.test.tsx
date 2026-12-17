@@ -715,7 +715,7 @@ describe("unified composer mentions", () => {
     }
   });
 
-  it("shows the full skill description on hover in the composer picker", async () => {
+  it("only shows a tooltip for a clipped single-line skill description", async () => {
     const description = "Research across sources and compare findings. "
       .repeat(8)
       .trim();
@@ -727,9 +727,18 @@ describe("unified composer mentions", () => {
     renderComposer("skill-description-tooltip");
     fireEvent.click(screen.getByTestId("mention-button"));
 
-    fireEvent.pointerMove(screen.getByText(description), {
-      pointerType: "mouse",
+    const trigger = screen.getByText(description);
+    rs.spyOn(trigger, "scrollWidth", "get").mockReturnValue(600);
+    const width = rs.spyOn(trigger, "clientWidth", "get").mockReturnValue(600);
+    await act(async () => {
+      fireEvent.pointerMove(trigger, { pointerType: "mouse" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
+    fireEvent.pointerLeave(trigger, { pointerType: "mouse" });
+    width.mockReturnValue(300);
+    fireEvent.pointerMove(trigger, { pointerType: "mouse" });
     expect((await screen.findByRole("tooltip")).textContent).toBe(description);
   });
 

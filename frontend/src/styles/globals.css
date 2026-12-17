@@ -1395,7 +1395,8 @@ html.cecemate-sidebar-resizing * {
 }
 .home-examples[data-carousel] {
   display: flow-root;
-  overflow: clip;
+  /* Clip only the scrolling axis so the card shadows can fade out. */
+  overflow-x: clip;
   overflow-clip-margin: 12px;
 }
 .home-examples-track {
@@ -1561,6 +1562,10 @@ html.cecemate-sidebar-resizing * {
   }
   .cece-home .home-input-wrap {
     margin: -12px 0 20px;
+  }
+  .home-examples[data-carousel] {
+    overflow-x: visible;
+    overflow-y: clip;
   }
   .home-examples-track {
     flex-direction: column;
