@@ -124,18 +124,18 @@ export function WorkspaceNavMenu() {
                   <UnavailableMenuItem
                     icon={BugIcon}
                     label={t.workspace.reportIssue}
-                    tooltip={t.sidebar.agentsDisabledTooltip}
+                    tooltip={t.sidebar.featureDisabledTooltip}
                   />
                   <UnavailableMenuItem
                     icon={MailIcon}
                     label={t.workspace.contactUs}
-                    tooltip={t.sidebar.agentsDisabledTooltip}
+                    tooltip={t.sidebar.featureDisabledTooltip}
                   />
                   <DropdownMenuSeparator />
                   <UnavailableMenuItem
                     icon={InfoIcon}
                     label={t.workspace.about}
-                    tooltip={t.sidebar.agentsDisabledTooltip}
+                    tooltip={t.sidebar.featureDisabledTooltip}
                   />
                 </DropdownMenuGroup>
               </DropdownMenuContent>

@@ -238,7 +238,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
                         <span>{label}</span>
                       </button>
                     ) : (
-                      <Tooltip content={t.sidebar.agentsDisabledTooltip}>
+                      <Tooltip content={t.sidebar.featureDisabledTooltip}>
                         <span className="block cursor-not-allowed">
                           <button
                             type="button"
