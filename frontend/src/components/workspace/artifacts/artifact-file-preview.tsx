@@ -390,10 +390,12 @@ export function ArtifactFilePreview({
           title="Artifact preview"
           // allow-scripts is needed for the scroll-restoration injected
           // script (appendHtmlPreviewScrollRestoration) which communicates
-          // via postMessage. allow-same-origin is deliberately omitted: the
-          // opaque origin prevents access to parent.document and cookies,
-          // and postMessage(..., "*") works fine from it.
-          sandbox="allow-scripts allow-forms"
+          // via postMessage. allow-popups + allow-popups-to-escape-sandbox let
+          // target="_blank" external source links open in a new tab.
+          // allow-same-origin is deliberately omitted: the opaque origin
+          // prevents access to parent.document and cookies, and
+          // postMessage(..., "*") works fine from it.
+          sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
           src={currentPreview?.url}
         />
       </div>

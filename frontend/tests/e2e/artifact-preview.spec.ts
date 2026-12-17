@@ -188,7 +188,7 @@ test.describe("Artifact preview stability", () => {
       const iframe = panel.locator('iframe[title="Artifact preview"]');
       await expect(iframe).toHaveAttribute(
         "sandbox",
-        "allow-scripts allow-forms",
+        "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox",
       );
       const frame = iframe.contentFrame();
       await expect(frame.locator("h1")).toHaveText("Partial report");
@@ -338,7 +338,7 @@ test.describe("Artifact preview stability", () => {
       );
       await expect(iframe).toHaveAttribute(
         "sandbox",
-        "allow-scripts allow-forms",
+        "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox",
       );
       const frame = iframe.contentFrame();
       await expect(
@@ -489,7 +489,10 @@ test.describe("Artifact preview stability", () => {
     ).toBeVisible();
     await expect(
       artifactsPanel.locator('iframe[title="Artifact preview"]'),
-    ).toHaveAttribute("sandbox", "allow-scripts allow-forms");
+    ).toHaveAttribute(
+      "sandbox",
+      "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox",
+    );
   });
 
   test("renders preview iframe after the write artifact succeeds", async ({
