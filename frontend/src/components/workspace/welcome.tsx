@@ -11,6 +11,7 @@ import type { FeaturedSkill } from "@/core/skills/type";
 import { cn } from "@/lib/utils";
 
 import { referenceToken } from "./mentions/inline-references";
+import { SkillDescription } from "./skills/skill-description";
 
 const assetRoot = "/images/cecemate-home";
 const defaultAvatarAnimationDurationMs = 4042;
@@ -379,7 +380,11 @@ function FeaturedSkillCard({
             />
           )}
         </strong>
-        <p>{skill.description}</p>
+        {skill.description && (
+          <SkillDescription className="home-card-description">
+            {skill.description}
+          </SkillDescription>
+        )}
       </div>
     </button>
   );
