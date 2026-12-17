@@ -77,6 +77,7 @@ HTML_IMPORT_RE = re.compile(r"@import\s+[^;]+;", re.IGNORECASE)
 PDF_REMOTE_ACTIONS = (b"/Launch", b"/GoToR", b"/GoToE")
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+WP = "{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
@@ -266,7 +267,16 @@ def _docx_report(path: Path, logo_hash: str) -> dict:
             if style is not None and style.attrib.get(f"{W}val") in DOCX_HEADING_STYLES:
                 headings += 1
         figures = 0
+        cover_pair = None
         for drawing in body.findall(f".//{W}drawing"):
+            marker = drawing.find(f".//{WP}docPr")
+            description = marker.get("descr", "") if marker is not None else ""
+            if description.startswith("cecemate-cover:"):
+                if description.endswith((":front", ":back")):
+                    cover_pair = description.removeprefix("cecemate-cover:").rsplit(":", 1)[0]
+                continue
+            if description.startswith("cecemate-date:") or description == "cecemate-notice:background":
+                continue
             is_logo = False
             for blip in drawing.findall(f".//{A}blip"):
                 relation = relationships.get(blip.attrib.get(f"{R}embed", ""))
@@ -303,6 +313,7 @@ def _docx_report(path: Path, logo_hash: str) -> dict:
             "tables": len(body.findall(f"{W}tbl")),
             "figures": figures,
             "external": external,
+            "cover_pair": cover_pair,
         }
 
 
@@ -313,6 +324,7 @@ def _pdf_report(path: Path) -> dict:
     try:
         text = "".join(page.get_text("text") for page in document)
         pages = document.page_count
+        keywords = (document.metadata or {}).get("keywords") or ""
     finally:
         document.close()
     return {
@@ -323,6 +335,7 @@ def _pdf_report(path: Path) -> dict:
         "figures": None,
         "pages": pages,
         "raw": path.read_bytes(),
+        "cover_pair": keywords.removeprefix("cecemate-cover:") if keywords.startswith("cecemate-cover:") else None,
     }
 
 
@@ -360,9 +373,9 @@ def _remote_issues(fmt: str, report: dict, path: Path) -> list[str]:
     return issues
 
 
-def _run_checker(script: Path, target: Path) -> tuple[bool, str]:
+def _run_checker(script: Path, target: Path, config_path: Path) -> tuple[bool, str]:
     result = subprocess.run(
-        [sys.executable, str(script), str(target)],
+        [sys.executable, str(script), str(target), "--config", str(config_path)],
         text=True,
         capture_output=True,
         encoding="utf-8",
@@ -450,6 +463,8 @@ def check(
             issues.append(f"A-FILE：无法读取 {target.name}：{exc}")
             continue
 
+        if fmt in {"docx", "pdf"}:
+            entry["cover_pair"] = data["cover_pair"]
         text = html_module.unescape(data["text"]) if fmt == "html" else data["text"]
         normalized = _normalize(text)
         entry["title_found"] = bool(_plain(expected["title"]) and _plain(expected["title"]) in normalized)
@@ -497,14 +512,23 @@ def check(
 
         checker = CHECKERS.get(fmt)
         if checker:
-            passed, output = _run_checker(SCRIPT_DIR / checker, target)
+            passed, output = _run_checker(SCRIPT_DIR / checker, target, config_path)
             entry["checker"] = checker
             entry["checker_passed"] = passed
             if not passed:
                 issues.append(f"A-CHECK-{fmt.upper()}：{checker} 未通过：{output}")
 
+    docx = report["artifacts"].get("docx", {})
+    pdf = report["artifacts"].get("pdf", {})
+    if "cover_pair" in docx and "cover_pair" in pdf and docx["cover_pair"] != pdf["cover_pair"]:
+        issues.append("A-COVER-PAIR：Word 和 PDF 的封面封底配对不一致。")
     report["ok"] = not issues
     return report
+
+
+def write_report(report: dict, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def main() -> int:
@@ -529,10 +553,7 @@ def main() -> int:
     report = check(args.content, args.out, formats, args.config)
     destination = args.report or (args.out / "artifact_check.json")
     try:
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(
-            json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-        )
+        write_report(report, destination)
     except OSError as exc:
         print(f"校验失败：无法写入 {destination}：{exc}", file=sys.stderr)
         return 1

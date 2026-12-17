@@ -41,8 +41,8 @@ def main():
     short_name = re.split(r"[（(]", name)[0]
     if name and name not in title and short_name not in title:
         raise ValueError("报告标题与指标主体不一致")
-    if not title.endswith("信贷财务分析报告"):
-        raise ValueError("报告总标题必须以信贷财务分析报告结尾")
+    if not title.endswith("对公营销财务初筛报告"):
+        raise ValueError("报告总标题必须以对公营销财务初筛报告结尾")
     template = (root / "assets" / "marketing-report-template.html").read_text(encoding="utf-8")
     # Content blocks are reviewed template fragments produced by the analysis workflow.
     # Raw user text must be escaped before it is placed into these fragments.

@@ -159,8 +159,8 @@ def test_public_only_end_to_end_html_and_excel(tmp_path: Path) -> None:
     editorial_path = tmp_path / "editorial.json"
     editorial_path.write_text(json.dumps(ed_tpl, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    out_html = tmp_path / "outputs" / "示例科技股份有限公司信贷财务分析报告.html"
-    out_xlsx = tmp_path / "outputs" / "示例科技股份有限公司财务指标附件.xlsx"
+    out_html = tmp_path / "outputs" / "示例科技股份有限公司对公营销财务初筛报告.html"
+    out_xlsx = tmp_path / "outputs" / "示例科技股份有限公司财务分析与首访核查总表.xlsx"
     receipt = render_marketing.render_all(
         data_dir=work_dir,
         output_html=out_html,
@@ -226,8 +226,8 @@ def test_dual_source_csv_upload_with_conflict_detection(tmp_path: Path) -> None:
     risk_ids = [r["id"] for r in base_fields["risks"]]
     assert "data-dual-source-conflict" in risk_ids
 
-    out_html = tmp_path / "outputs_dual" / "示例科技股份有限公司信贷财务分析报告.html"
-    out_xlsx = tmp_path / "outputs_dual" / "示例科技股份有限公司财务指标附件.xlsx"
+    out_html = tmp_path / "outputs_dual" / "示例科技股份有限公司对公营销财务初筛报告.html"
+    out_xlsx = tmp_path / "outputs_dual" / "示例科技股份有限公司财务分析与首访核查总表.xlsx"
     receipt = render_marketing.render_all(
         data_dir=work_dir,
         output_html=out_html,
@@ -254,7 +254,7 @@ def test_compliance_gate_blocks_credit_commitment_and_public_only_rating_a(tmp_p
     bad_fields = json.loads(json.dumps(base_fields, ensure_ascii=False))
     bad_fields["rating"] = "A"
     fake_html = (
-        "<html><head><title>示例科技股份有限公司信贷财务分析报告</title></head>"
+        "<html><head><title>示例科技股份有限公司对公营销财务初筛报告</title></head>"
         '<body><div id="decision-conclusion"></div><div id="financial-dimensions"></div>'
         '<div id="risk-map"></div><div id="fraud-review"></div><div id="materials-section"></div>'
         "<p>建议给予授信并批复额度5000万元，**重点推进**。</p></body></html>"
@@ -271,7 +271,8 @@ def test_skill_frontmatter_preserves_display_description() -> None:
     skill_md = (REPO_ROOT / "skills" / "public" / "cecemate-marketing-financial-analysis" / "SKILL.md").read_text(
         encoding="utf-8"
     )
-    assert "display_description: 面向银行对公客户经理，依据单户企业的财务三表识别营销切口、风险线索和待补材料。" in skill_md
+    assert "display_name: 对公营销财务初筛" in skill_md
+    assert "display_description: 对公营销场景财务初筛工具" in skill_md
     assert "marketing_submit_collection" in skill_md
     assert "render_marketing.py" in skill_md
 
@@ -332,8 +333,8 @@ def test_allow_unverified_still_queries_mcp_and_empty_workbook_renders(tmp_path:
         dispatcher=disp_empty,
     )
     assert res_empty["scope"]["data_mode"] == "limited_no_financials"
-    out_html = tmp_path / "out_empty" / "空数据测试有限公司信贷财务分析报告.html"
-    out_xlsx = tmp_path / "out_empty" / "空数据测试有限公司财务指标附件.xlsx"
+    out_html = tmp_path / "out_empty" / "空数据测试有限公司对公营销财务初筛报告.html"
+    out_xlsx = tmp_path / "out_empty" / "空数据测试有限公司财务分析与首访核查总表.xlsx"
     receipt = render_marketing.render_all(data_dir=work_empty, output_html=out_html, output_xlsx=out_xlsx)
     assert receipt["status"] == "ready", receipt["checks"]["errors"]
     assert out_html.exists()
@@ -395,8 +396,8 @@ def test_bank_institution_rules_direct_decision_and_credit_code_passthrough(tmp_
     ed_path = tmp_path / "editorial_bank.json"
     ed_path.write_text(json.dumps(ed_tpl, ensure_ascii=False), encoding="utf-8")
 
-    out_html = tmp_path / "out_bank" / "示例商业银行股份有限公司信贷财务分析报告.html"
-    out_xlsx = tmp_path / "out_bank" / "示例商业银行股份有限公司财务指标附件.xlsx"
+    out_html = tmp_path / "out_bank" / "示例商业银行股份有限公司对公营销财务初筛报告.html"
+    out_xlsx = tmp_path / "out_bank" / "示例商业银行股份有限公司财务分析与首访核查总表.xlsx"
     receipt = render_marketing.render_all(
         data_dir=work_dir, output_html=out_html, output_xlsx=out_xlsx, editorial_path=ed_path
     )
@@ -697,8 +698,8 @@ def test_hydc_full_statements_end_to_end_and_rating_a_unlocked(tmp_path: Path) -
     ed_path = tmp_path / "editorial_hydc.json"
     ed_path.write_text(json.dumps(ed_tpl, ensure_ascii=False), encoding="utf-8")
 
-    out_html = tmp_path / "out_hydc" / "示例科技股份有限公司信贷财务分析报告.html"
-    out_xlsx = tmp_path / "out_hydc" / "示例科技股份有限公司财务指标附件.xlsx"
+    out_html = tmp_path / "out_hydc" / "示例科技股份有限公司对公营销财务初筛报告.html"
+    out_xlsx = tmp_path / "out_hydc" / "示例科技股份有限公司财务分析与首访核查总表.xlsx"
     receipt = render_marketing.render_all(
         data_dir=work_dir, output_html=out_html, output_xlsx=out_xlsx, editorial_path=ed_path
     )
@@ -868,7 +869,7 @@ def test_positive_cashflow_period_comparison_fin_inst_and_excel_header(tmp_path:
     # 1) Cashflow contradiction fixed in both eight-dim risks & fraud scans
     risk_ids = {r["id"] for r in base_fields["risks"]}
     assert "cashflow-statement-pending" not in risk_ids
-    assert "cashflow-bank-flow-pending" in risk_ids
+    assert "cashflow-operating-positive" in risk_ids
     scans_by_id = {s["id"]: s for g in base_fields["fraudScans"].values() for s in g["scans"]}
     assert scans_by_id["fraud-profit-ocf-gap"]["status"] == "clear"
     assert "净现比" in scans_by_id["fraud-profit-ocf-gap"]["evidence"]
@@ -900,8 +901,8 @@ def test_positive_cashflow_period_comparison_fin_inst_and_excel_header(tmp_path:
     ed["rating"] = "A"
     ed_path = work_dir / "editorial.json"
     ed_path.write_text(json.dumps(ed, ensure_ascii=False, indent=2), encoding="utf-8")
-    out_html = tmp_path / "out_insurer" / "示例人寿保险股份有限公司信贷财务分析报告.html"
-    out_xlsx = tmp_path / "out_insurer" / "示例人寿保险股份有限公司财务指标附件.xlsx"
+    out_html = tmp_path / "out_insurer" / "示例人寿保险股份有限公司对公营销财务初筛报告.html"
+    out_xlsx = tmp_path / "out_insurer" / "示例人寿保险股份有限公司财务分析与首访核查总表.xlsx"
     receipt = render_marketing.render_all(
         data_dir=work_dir, output_html=out_html, output_xlsx=out_xlsx, editorial_path=ed_path
     )
@@ -910,6 +911,280 @@ def test_positive_cashflow_period_comparison_fin_inst_and_excel_header(tmp_path:
     multi_a_col = [row[0] for row in wb["多期报表"].iter_rows(values_only=True) if row and row[0]]
     assert "利润表（年度／累计）" in multi_a_col
     assert "利润表（单季）" not in multi_a_col
+
+
+def test_hydc_quarterly_collection_single_quarter_derivation_and_fraud_spike(tmp_path: Path) -> None:
+    """Verify 3Y(12Q) + current-year YTD quarterly HYDC collection and all downstream consumers."""
+    # 1) Quarter planner: mid-year Q3 -> 15 quarters (26Q3..26Q1 + 25Q4..23Q1); annual Q4 -> 12 quarters
+    q_mid = marketing_collection._plan_hydc_quarters(2026, 9)
+    assert len(q_mid) == 15
+    assert q_mid[:3] == ["26Q3", "26Q2", "26Q1"]
+    assert q_mid[-4:] == ["23Q4", "23Q3", "23Q2", "23Q1"]
+    q_ann = marketing_collection._plan_hydc_quarters(2025, 12)
+    assert len(q_ann) == 12
+    assert q_ann[0] == "25Q4" and q_ann[-1] == "23Q1"
+
+    # 2) Full 15-quarter HYDC mock
+    work_dir = tmp_path / "work_quarterly"
+    work_dir.mkdir()
+    q_dates = {"1": "03月31日", "2": "06月30日", "3": "09月30日", "4": "12月31日"}
+    # Cumulative revenue ratios across Q1/Q2/Q3/Q4: 22%, 48%, 74%, 100% (balanced -> Q4=26% < 45%)
+    cum_share = {"1": 0.22, "2": 0.48, "3": 0.74, "4": 1.00}
+    yr_rev = {2023: 100.0, 2024: 120.0, 2025: 150.0, 2026: 160.0}
+
+    def _quarterly_hydc(cmd: str) -> Any:
+        if "queryCompanyID" in cmd:
+            return {
+                "result": {
+                    "list": [
+                        {
+                            "company_code": "235979",
+                            "credit_code": "91310000MA1FL00001",
+                            "company_name": "示例科技股份有限公司",
+                        }
+                    ]
+                }
+            }
+        import re as _re
+
+        m = _re.search(r"--quarter (\d{2})Q([1-4])", cmd)
+        yr = 2000 + int(m.group(1)) if m else 2026
+        q = m.group(2) if m else "3"
+        cutoff = f"{yr}年{q_dates[q]}"
+        r_val = round(yr_rev[yr] * cum_share[q], 2)
+        c_val = round(r_val * 0.68, 2)
+        np_val = round(r_val * 0.14, 2)
+        ocf_val = round(r_val * 0.16, 2)
+        if "queryBalanceSheet" in cmd:
+            return _sample_hydc_bs(cutoff, 20.0, 8.0, 100.0 + (yr - 2023) * 15.0, 50.0, 50.0 + (yr - 2023) * 15.0)
+        if "queryIncomeStatement" in cmd:
+            return _sample_hydc_is(cutoff, r_val, c_val, np_val)
+        if "queryCashFlowStatement" in cmd:
+            return _sample_hydc_cf(cutoff, round(r_val * 1.05, 2), ocf_val, 3.0)
+        return ""
+
+    marketing_collection.run_collection(
+        work_dir=work_dir,
+        params={"company_name": "示例科技股份有限公司", "credit_code": "91310000MA1FL00001"},
+        check_cancel=lambda: None,
+        dispatcher=FakeDispatcher(_sample_mcp_responses()),
+        hydc_client=FakeHydcClient(_quarterly_hydc),
+    )
+    base_fields = json.loads((work_dir / "base_fields.json").read_text(encoding="utf-8"))
+    ed_in = json.loads((work_dir / "editorial_input.json").read_text(encoding="utf-8"))
+
+    # A) Indicators tab: both report & single-quarter (Q1..Q4) populated with exact derived math
+    catalog_by_id = {m["id"]: m for m in base_fields["metric_catalog"]}
+    rev_ps = catalog_by_id["revenue"]["period_series"]
+    assert "quarter:2025Q1" in rev_ps and "quarter:2025Q2" in rev_ps
+    assert "quarter:2025Q3" in rev_ps and "quarter:2025Q4" in rev_ps
+    assert "quarter:2026Q1" in rev_ps and "quarter:2026Q2" in rev_ps and "quarter:2026Q3" in rev_ps
+    assert abs(rev_ps["quarter:2025Q1"]["value"] - 33.0) < 0.05  # 150 * 0.22
+    assert abs(rev_ps["quarter:2025Q2"]["value"] - 39.0) < 0.05  # 150 * (0.48 - 0.22)
+    assert abs(rev_ps["quarter:2025Q3"]["value"] - 39.0) < 0.05  # 150 * (0.74 - 0.48)
+    assert abs(rev_ps["quarter:2025Q4"]["value"] - 39.0) < 0.05  # 150 * (1.00 - 0.74)
+    # Stock metrics also have quarter-end entries for clustered quarter mode
+    assert "quarter:2025Q3" in catalog_by_id["debt_to_asset_ratio"]["period_series"]
+    assert "quarter:2026Q3" in catalog_by_id["total_assets"]["period_series"]
+
+    # B) Fraud scan R5 (fraud-rev-quarter-spike) is now evaluated instead of unknown
+    scans_by_id = {s["id"]: s for g in base_fields["fraudScans"].values() for s in g["scans"]}
+    assert scans_by_id["fraud-rev-quarter-spike"]["status"] == "clear"
+    assert "2025年" in scans_by_id["fraud-rev-quarter-spike"]["evidence"]
+    assert "Q4" in scans_by_id["fraud-rev-quarter-spike"]["evidence"]
+
+    # C) Sankey & statementTables retain all 15 quarterly periods, while summary & editorial_input stay compact
+    assert len(base_fields["statementTables"]["is"]["periods"]) >= 15
+    assert len(base_fields["flow_period_order"]) >= 15
+    ed_periods = [r["period"] for r in ed_in["financial_series"]]
+    assert len(ed_periods) <= 6
+    assert "2023" in ed_periods and "2025" in ed_periods and "2026Q1-Q3" in ed_periods and "2025Q1-Q3" in ed_periods
+    profit_dim = next(d for d in base_fields["financialAnalysis"] if d["id"] == "profitability")
+    rev_row = next(r for r in profit_dim["rows"] if r["name"] == "营业收入")
+    assert len(rev_row["values"]) <= 6
+
+    # D) 4 upgraded fraud scans are evaluated (not unknown), leaving only truly offline items unknown
+    assert scans_by_id["fraud-profit-margin-anomaly"]["status"] == "clear"
+    assert scans_by_id["fraud-profit-nonrecurring"]["status"] in ("clear", "attention")
+    assert scans_by_id["fraud-debt-maturity-cliff"]["status"] in ("clear", "attention")
+    assert scans_by_id["fraud-debt-other-ar-ap"]["status"] in ("clear", "attention")
+    unknown_ids = {s["id"] for s in scans_by_id.values() if s["status"] == "unknown"}
+    assert unknown_ids == {"fraud-rev-tax-invoice", "fraud-rev-physical-match", "fraud-debt-pledge"}
+
+    # E) calculate_indicators.py now computes quarterly YoY receivables_growth & annual turnover days
+    metrics_data = json.loads((work_dir / "metrics.json").read_text(encoding="utf-8"))
+    metric_ids_by_period = {(m["metric_id"], m["period"]) for m in metrics_data["metrics"]}
+    assert ("revenue_growth", "2026Q1") in metric_ids_by_period
+    assert ("revenue_growth", "2026Q1-Q3") in metric_ids_by_period
+    assert ("receivables_growth", "2026Q1-Q3") in metric_ids_by_period
+    assert ("receivable_turnover_days", "2025") in metric_ids_by_period
+    assert ("inventory_turnover_days", "2025") in metric_ids_by_period
+
+    # F) Supply-chain tiny-sample sanity check catches 1-record 2.9万元 & 2-customer 100% distortion
+    sc_tiny = {
+        "集中度": {"客户前五大占比": "100%"},
+        "客户": [{"名称": "某机构", "金额（万元）": "2.9", "占比": "100%"}],
+    }
+    ok_tiny, reason_tiny = marketing_brief._is_supply_chain_concentration_credible(sc_tiny, 1.0, {"2025": 60.0})
+    assert ok_tiny is False and "抽样口径残缺" in reason_tiny
+    sc_two = {
+        "集中度": {"客户前五大占比": "100%"},
+        "客户": [{"名称": "客户A"}, {"名称": "客户B"}],
+    }
+    ok_two, reason_two = marketing_brief._is_supply_chain_concentration_credible(sc_two, 1.0, {"2025": 1000.0})
+    assert ok_two is False and "抽样口径残缺" in reason_two
+    # Genuine concentration (3.5亿 / 12.5亿 = 28%) remains credible
+    sc_real = _sample_mcp_responses()["get_enterprise_supply_chain"]["数据"]
+    ok_real, _ = marketing_brief._is_supply_chain_concentration_credible(sc_real, 0.562, {"2024": 12.5})
+    assert ok_real is True
+
+    # G) Eight-dim healthy dimensions emit normal/green instead of pending/unknown
+    risks_by_dim = {r["dimension"]: r for r in base_fields["risks"]}
+    for dim in ("data", "operations", "debt", "profit", "cashflow"):
+        assert risks_by_dim[dim]["conclusionStatus"] == "normal", f"{dim} should be normal, got {risks_by_dim[dim]}"
+        assert risks_by_dim[dim]["level"] == "green"
+    assert "缺乏账龄结构" not in risks_by_dim["operations"]["conclusion"]
+    assert "公开附注已披露" in risks_by_dim["operations"]["conclusion"]
+
+    # H) Specialty-note not_calculable items are only emitted for annual periods (no quarterly spam)
+    rd_nc_periods = [x["period"] for x in metrics_data["not_calculable"] if x["metric_id"] == "rd_capitalization_rate"]
+    assert all(len(p) == 4 and p.isdigit() for p in rd_nc_periods)
+
+    # I) Rendered HTML shows 未见异常 for healthy dimensions and 公开数据口径 instead of 用户上传
+    ed = json.loads((work_dir / "editorial.template.json").read_text(encoding="utf-8"))
+    ed["rating"] = "A"
+    ed_path = work_dir / "editorial.json"
+    ed_path.write_text(json.dumps(ed, ensure_ascii=False, indent=2), encoding="utf-8")
+    out_html = tmp_path / "out_q" / "示例科技股份有限公司对公营销财务初筛报告.html"
+    out_xlsx = tmp_path / "out_q" / "示例科技股份有限公司财务分析与首访核查总表.xlsx"
+    receipt = render_marketing.render_all(
+        data_dir=work_dir, output_html=out_html, output_xlsx=out_xlsx, editorial_path=ed_path
+    )
+    assert receipt["status"] == "ready", receipt["checks"]["errors"]
+    html_text = out_html.read_text(encoding="utf-8")
+    assert "未见异常" in html_text
+    assert "基于行业洞察（含 HYDC 公开合并三表）" in html_text
+    assert "用户上传《行业洞察" not in html_text
+    # Risk overview pending section must stay synced with eight-dim pending & fraud unknown items
+    expected_map_pending = sum(1 for r in base_fields["risks"] if r["kind"] == "pending")
+    expected_fraud_unknown = sum(1 for s in scans_by_id.values() if s["status"] == "unknown")
+    assert expected_map_pending >= 1
+    assert f"待判断<span>{expected_map_pending}项摘要</span>" in html_text
+    assert f"待判断<span>{expected_fraud_unknown}项摘要</span>" in html_text
+
+
+def test_multiformat_uploads_inspect_hydc_priority_and_strict_conflicts(tmp_path: Path) -> None:
+    """Verify .pdf (text/scanned), .docx, .jpg, .zip parsing, inspect_uploads.py, HYDC priority, and strict same-period conflicts."""
+    import zipfile
+    import fitz
+    from docx import Document
+    import inspect_uploads
+
+    uploads_dir = tmp_path / "uploads"
+    uploads_dir.mkdir()
+
+    # 1) Create a text PDF with a financial table + audit opinion note (using builtin CJK font or ASCII/Chinese via fitz)
+    text_pdf = uploads_dir / "demo_2025_report.pdf"
+    doc = fitz.open()
+    p1 = doc.new_page()
+    # Use china-s builtin CJK font so PyMuPDF extracts Chinese cleanly offline
+    p1.insert_text(
+        (50, 60),
+        "合并利润表  单位：万元\n"
+        "项目        2025年        2024年\n"
+        "营业收入    1650000       1200000\n"
+        "净利润      210000        168000\n"
+        "审计报告：天职国际会计师事务所出具了标准无保留意见审计报告。\n"
+        "前五名客户销售额合计34673万元，占年度销售总额6.34%。\n",
+        fontname="china-s",
+        fontsize=11,
+    )
+    doc.save(str(text_pdf))
+    doc.close()
+
+    # 2) Create a scanned (blank-text) PDF + dummy .jpg image
+    scanned_pdf = uploads_dir / "scanned_audit.pdf"
+    sdoc = fitz.open()
+    sdoc.new_page()
+    sdoc.save(str(scanned_pdf))
+    sdoc.close()
+
+    jpg_file = uploads_dir / "balance_sheet_photo.jpg"
+    jpg_file.write_bytes(b"\xff\xd8\xff\xe0" + b"\x00" * 32)
+
+    # 3) Create a .docx with a financial table + note paragraph
+    docx_file = uploads_dir / "demo_financials.docx"
+    wdoc = Document()
+    wdoc.add_paragraph("审计报告说明：天职国际出具标准无保留意见。扣除非经常性损益后净利润为18.5亿元。")
+    tbl = wdoc.add_table(rows=3, cols=3)
+    tbl.rows[0].cells[0].text = "项目（单位：亿元）"
+    tbl.rows[0].cells[1].text = "2025"
+    tbl.rows[0].cells[2].text = "2024"
+    tbl.rows[1].cells[0].text = "营业收入"
+    tbl.rows[1].cells[1].text = "165.0"
+    tbl.rows[1].cells[2].text = "120.0"
+    tbl.rows[2].cells[0].text = "净利润"
+    tbl.rows[2].cells[1].text = "21.0"
+    tbl.rows[2].cells[2].text = "16.8"
+    wdoc.save(str(docx_file))
+
+    # 4) Create a .zip containing a CSV
+    zip_file = uploads_dir / "bundle.zip"
+    with zipfile.ZipFile(zip_file, "w") as zf:
+        zf.writestr("bs.csv", "项目（单位：亿元）,2025-12-31\n资产总计,200.0\n负债合计,90.0\n")
+
+    # A) inspect_uploads.py classification + scanned PDF PNG preview rendering
+    render_dir = tmp_path / "vision_pages"
+    inspected = inspect_uploads.inspect_files(
+        [str(text_pdf), str(scanned_pdf), str(jpg_file), str(docx_file), str(zip_file)],
+        render_dir=render_dir,
+    )
+    direct_fmts = {x["format"] for x in inspected["direct_parse"]}
+    assert {"pdf_text", "docx", "zip"}.issubset(direct_fmts)
+    vision_kinds = {x["kind"] for x in inspected["needs_vision"]}
+    assert vision_kinds == {"scanned_pdf", "image"}
+    scanned_entry = next(x for x in inspected["needs_vision"] if x["kind"] == "scanned_pdf")
+    assert scanned_entry["pages"] and Path(scanned_entry["pages"][0]).is_file()
+
+    # B) Multi-format parser extracts records & notes from text PDF, DOCX, ZIP and flags scanned/jpg
+    recs, inv, notes = marketing_collection.parse_user_financial_inputs_with_notes(
+        [str(text_pdf), str(scanned_pdf), str(jpg_file), str(docx_file), str(zip_file)],
+        None,
+        tmp_path,
+    )
+    inv_by_name = {u["name"]: u for u in inv}
+    assert inv_by_name["demo_2025_report.pdf"]["status"] == "parsed"
+    assert inv_by_name["demo_2025_report.pdf"]["record_count"] >= 2
+    assert inv_by_name["demo_financials.docx"]["status"] == "parsed"
+    assert inv_by_name["demo_financials.docx"]["record_count"] >= 2
+    assert inv_by_name["bundle.zip/bs.csv"]["status"] == "parsed"
+    assert inv_by_name["scanned_audit.pdf"]["status"] == "needs_vision_extraction"
+    assert inv_by_name["balance_sheet_photo.jpg"]["status"] == "needs_vision_extraction"
+    assert any("标准无保留意见" in n["excerpt"] for n in notes)
+
+    # C) HYDC priority merge + strict same-period conflict detection (no fake annual vs quarterly conflict!)
+    hydc_recs = [
+        {"field": "revenue", "period": "2025Q1", "period_type": "single_quarter", "value": 33.0, "unit": "亿元", "scope": "consolidated", "source_type": "public_annual_report", "source_location": "HYDC/2025Q1"},
+        {"field": "revenue", "period": "2025Q1-Q2", "period_type": "cumulative", "value": 72.0, "unit": "亿元", "scope": "consolidated", "source_type": "public_annual_report", "source_location": "HYDC/2025Q1-Q2"},
+        {"field": "revenue", "period": "2025", "period_type": "annual", "value": 150.0, "unit": "亿元", "scope": "consolidated", "source_type": "public_annual_report", "source_location": "HYDC/2025"},
+    ]
+    user_recs = [
+        {"field": "revenue", "period": "2025", "period_type": "annual", "value": 165.0, "unit": "亿元", "scope": "consolidated", "source_type": "user_upload", "source_location": "demo_financials.docx"},
+        {"field": "revenue", "period": "2022", "period_type": "annual", "value": 95.0, "unit": "亿元", "scope": "consolidated", "source_type": "user_upload", "source_location": "demo_financials.docx"},
+    ]
+    conflicts = marketing_brief._detect_dual_source_conflicts(user_recs, hydc_recs, prefer_hydc=True)
+    # Exactly 1 conflict (2025 vs 2025), NOT 3 fake conflicts against 2025Q1 / 2025Q1-Q2!
+    assert len(conflicts) == 1
+    assert conflicts[0]["period"] == "2025"
+    assert conflicts[0]["primary_source"] == "hydc"
+
+    merged = marketing_brief._merge_records_for_normalization(user_recs, hydc_recs, hydc_records=hydc_recs)
+    by_p = {r["period"]: r for r in merged if r["field"] == "revenue"}
+    assert by_p["2025"]["value"] == 150.0  # HYDC wins on overlap!
+    assert by_p["2022"]["value"] == 95.0   # User upload fills uncovered 2022!
+
+
+
 
 
 

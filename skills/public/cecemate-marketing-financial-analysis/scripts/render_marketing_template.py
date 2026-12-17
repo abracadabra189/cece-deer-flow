@@ -70,7 +70,7 @@ def validate_fields(fields):
         kind = risk.get("kind")
         if kind not in ("identified", "pending"):
             raise ValueError(f"风险类型必须为identified/pending: {ident}")
-        expected_levels = ("red", "yellow") if kind == "identified" else ("gray",)
+        expected_levels = ("red", "yellow", "green") if kind == "identified" else ("gray",)
         if risk.get("level") not in expected_levels:
             raise ValueError(f"风险灯色与类型不匹配: {ident}")
         required = ("title", "fact", "verify") if kind == "identified" else ("title", "missing", "blockedJudgment", "unlock")
@@ -240,8 +240,18 @@ def render_risk_overview(risks, scans):
     for source in ("map", "fraud"):
         is_map = source == "map"
         title = "八维扫描" if is_map else "造假排查"
-        entries = [r for r in risks if r["kind"] == "identified" and r.get("summary") is True][:4] if is_map else [item for group in scans.values() for item in group["scans"] if item["status"] == "attention"]
-        pending = [r for r in risks if r["kind"] == "pending" and r.get("summary") is True][:3] if is_map else [item for group in scans.values() for item in group["scans"] if item["status"] == "unknown"][:3]
+        if is_map:
+            entries = sorted(
+                [r for r in risks if r["kind"] == "identified" and r.get("conclusionStatus") in ("priority", "attention")],
+                key=lambda r: (not bool(r.get("summary")), risks.index(r)),
+            )
+            pending = sorted(
+                [r for r in risks if r["kind"] == "pending"],
+                key=lambda r: (not bool(r.get("summary")), risks.index(r)),
+            )
+        else:
+            entries = [item for group in scans.values() for item in group["scans"] if item["status"] == "attention"]
+            pending = [item for group in scans.values() for item in group["scans"] if item["status"] == "unknown"]
         out += f'<section class="risk-overview-source {"risk-map-overview" if is_map else "fraud-overview"}"><div class="risk-source-heading"><h4>{title}</h4><span>{len(entries)}项异常点</span></div><div class="risk-overview-groups">'
         out += f'<section><h4>异常点<span>{len(entries)}项摘要</span></h4>'
         for item in entries:
@@ -441,10 +451,10 @@ def fraud_workpaper(source, scans):
 def risk_entry(risk):
     kind, level = risk["kind"], risk["level"]
     ident = e(risk["id"])
-    expanded = "true" if kind == "identified" else "false"
-    label = "已知风险" if kind == "identified" else "待判断"
     conclusion_status = risk["conclusionStatus"]
-    out = f'<article class="risk-entry risk-accordion {kind}" id="{ident}" data-risk-kind="{kind}" data-risk-level="{level}" data-conclusion-status="{conclusion_status}"><h4 class="risk-accordion-heading"><button type="button" class="risk-accordion-trigger" data-risk-toggle aria-expanded="{expanded}" aria-controls="{ident}-panel" id="{ident}-trigger"><span class="risk-entry-title">{e(risk.get("title"))}</span><span class="risk-chevron" aria-hidden="true">⌄</span></button></h4><div class="risk-accordion-panel" id="{ident}-panel" role="region" aria-labelledby="{ident}-trigger"' + ('' if kind == 'identified' else ' hidden') + '>'
+    is_alert = kind == "identified" and conclusion_status in ("priority", "attention")
+    expanded = "true" if is_alert else "false"
+    out = f'<article class="risk-entry risk-accordion {kind}" id="{ident}" data-risk-kind="{kind}" data-risk-level="{level}" data-conclusion-status="{conclusion_status}"><h4 class="risk-accordion-heading"><button type="button" class="risk-accordion-trigger" data-risk-toggle aria-expanded="{expanded}" aria-controls="{ident}-panel" id="{ident}-trigger"><span class="risk-entry-title">{e(risk.get("title"))}</span><span class="risk-chevron" aria-hidden="true">⌄</span></button></h4><div class="risk-accordion-panel" id="{ident}-panel" role="region" aria-labelledby="{ident}-trigger"' + ('' if is_alert else ' hidden') + '>'
     out += f'<div class="model-conclusion {conclusion_status}"><b>判断</b><p>{e(risk.get("conclusion"))}</p></div><div class="risk-guidance"><p><b>对当前展业的影响：</b>{e(risk.get("marketingImpact"))}</p><p><b>什么证据能改变结论：</b>{e(risk.get("changeCondition"))}</p></div>'
     if kind == "identified":
         out += f'<p><b>事实</b>{e(risk.get("fact"))}</p><p><b>要核什么：</b>{e(risk.get("verify"))}</p>'
@@ -456,8 +466,10 @@ def risk_entry(risk):
 
 def dimension_status(risks, dimension):
     entries = [r for r in risks if r.get("dimension") == dimension]
-    counts = {status: sum(r.get("conclusionStatus") == status for r in entries) for status in ("priority", "attention", "unknown")}
+    counts = {status: sum(r.get("conclusionStatus") == status for r in entries) for status in ("priority", "attention", "unknown", "normal")}
     parts = [f'<span class="risk-count-tag {status}">{label}<b>{counts[status]}</b></span>' for status, label in (("priority", "重点关注"), ("attention", "需要关注"), ("unknown", "无法判断")) if counts[status]]
+    if not parts and counts["normal"]:
+        return '<span class="risk-count-tag clear">未见异常</span>', False
     return " · ".join(parts) if parts else "无异常", counts["priority"] + counts["attention"] > 0
 
 
@@ -466,7 +478,8 @@ def render_risk(source, risks, scans):
     for dimension, title in DIMENSIONS:
         guide = DIMENSION_GUIDANCE[dimension]
         status, open_dimension = dimension_status(risks, dimension)
-        evidence_status = "attention" if open_dimension else "unknown"
+        has_unknown = any(r.get("dimension") == dimension and r.get("conclusionStatus") == "unknown" for r in risks)
+        evidence_status = "attention" if open_dimension else ("unknown" if has_unknown else "normal")
         entries = sorted([r for r in risks if r.get("dimension") == dimension], key=lambda r: (("priority", "attention", "normal", "unknown").index(r["conclusionStatus"]), risks.index(r)))
         out += f'<details class="risk-dimension" id="dimension-{dimension}" data-risk-dimension="{dimension}" data-risk-filter-status="{evidence_status}"' + (" open" if open_dimension else "") + f'><summary class="risk-dimension-summary"><h4>{title}</h4><span class="risk-dimension-status">{status}</span><span class="risk-dimension-chevron" aria-hidden="true">⌄</span></summary><div class="risk-dimension-body"><div class="dimension-guide"><p><b>排查什么：</b>{e(guide["description"])}</p><p><b>对展业的指引：</b>{e(guide["guidance"])}</p></div>'
         if entries:
@@ -493,7 +506,7 @@ def main():
     rating = fields.get('rating') if fields.get('rating') in RATING else 'B'
     branch = RATING[rating]
     enterprise = re.sub(r'（\d{6}[^）]*）$', '', text(fields.get('enterprise'))).strip()
-    content['REPORT_TITLE'] = f'{enterprise}信贷财务分析报告'
+    content['REPORT_TITLE'] = f'{enterprise}对公营销财务初筛报告'
     content['REPORT_META'] = f'数据期间：{text(fields.get("dataPeriod"))} · 口径：{text(fields.get("scope"))} · 审计状态：{text(fields.get("auditStatus"))}'
     content['GLOBAL_NOTICE'] = '本报告只用于营销前筛客户、找沟通切口和列待核问题；不构成授信意见。'
     label, status = branch['badge'].split('｜')
@@ -503,8 +516,10 @@ def main():
     content['RISK_CONTENT'] = render_risk(content['RISK_CONTENT'], risks, scans)
     content['TREND_CONTENT'] = render_financial_analysis(fields)
     source = text(fields.get('sourceFile'))
-    catalog = validate_material_catalog(fields)
-    content['DATA_SCOPE'] = '<div class="report-notes"><section><h3>数据与口径</h3><p>用户上传《' + e(source) + '》，按原表实际期间、人民币／合并口径；行业洞察仅作公开信息补充，缺失不补零。</p></section><section><h3>用途</h3><p>仅用于营销前筛选客户、寻找沟通切口、识别待核问题及安排补件。</p></section><section><h3>边界</h3><p>不构成授信或造假结论；交易、融资需求、担保、诉讼及表外义务须另行核实。</p></section><section><h3>分级</h3><p>A优先：可首访并推进立项；B观察：可首访，暂不立项；C暂缓：先补资料；D信息不足：补充资料后判断。仅为营销优先级，不是信用评级。</p></section></div>'
+    validate_material_catalog(fields)
+    data_mode = str(fields.get('dataMode') or '')
+    source_prefix = '公开数据口径《' if data_mode in ('public_only', 'limited_no_financials') else '用户上传《'
+    content['DATA_SCOPE'] = '<div class="report-notes"><section><h3>数据与口径</h3><p>' + source_prefix + e(source) + '》，按原表实际期间、人民币／合并口径；行业洞察公开数据作为核验与补充，缺失不补零。</p></section><section><h3>用途</h3><p>仅用于营销前筛选客户、寻找沟通切口、识别待核问题及安排补件。</p></section><section><h3>边界</h3><p>不构成授信或造假结论；交易、融资需求、担保、诉讼及表外义务须另行核实。</p></section><section><h3>分级</h3><p>A优先：可首访并推进立项；B观察：可首访，暂不立项；C暂缓：先补资料；D信息不足：补充资料后判断。仅为营销优先级，不是信用评级。</p></section></div>'
     content['template_fields'] = fields
     Path(args.output).write_text(json.dumps(content, ensure_ascii=False, indent=2), encoding='utf-8')
     print(json.dumps({'status': 'rendered', 'rating': rating, 'risks': len(risks), 'output': args.output}, ensure_ascii=False))

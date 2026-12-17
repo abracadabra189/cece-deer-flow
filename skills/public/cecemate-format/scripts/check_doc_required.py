@@ -3,7 +3,7 @@
 
 校验品牌与交付完整性：
 - 封面 1.10cm Logo、正文页眉 0.55cm Logo，字节一致、比例 5.27:1；
-- 免责短句全文仅一次，且是正文最后一个非空段落；页脚不得重复/隐藏；
+- 完整免责声明全文仅一次，且是正文最后一个非空段落；页脚不得重复/隐藏；
 - 模板占位符未残留；
 - 无外链图片/对象、无 altChunk；
 - 连续分页符之间没有内容（空白页的常见来源）。
@@ -18,18 +18,21 @@ import argparse
 import hashlib
 import json
 import posixpath
+import re
 import sys
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from document_notice import DOCUMENT_NOTICE, NOTICE_PREFIX
+from covers import PAGE_HEIGHT_PT, PAGE_WIDTH_PT, ROOT
+
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 WP = "{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}"
-DISCLAIMER = "内容由 AI 生成，请核实重要信息"
 PLACEHOLDERS = {
     "{{TITLE}}",
     "{{SUBTITLE}}",
@@ -143,7 +146,7 @@ def _drawings(
 
 
 def _paragraph_text(paragraph: ET.Element) -> str:
-    return "".join(paragraph.itertext()).strip()
+    return "".join(node.text or "" for node in paragraph.iter(f"{W}t")).strip()
 
 
 def _has_page_break(paragraph: ET.Element) -> bool:
@@ -182,6 +185,7 @@ def validate(path: Path, config_path: Path, *, allow_placeholders: bool = False)
     try:
         config = json.loads(config_path.read_text(encoding="utf-8"))
         expected_hash = config["assets"]["logo"]["sha256"]
+        expected_notice = NOTICE_PREFIX if allow_placeholders else DOCUMENT_NOTICE
     except (OSError, KeyError, ValueError) as exc:
         return [f"D-CONFIG：无法读取 brand-config.json 的 logo.sha256：{exc}"]
 
@@ -204,9 +208,9 @@ def validate(path: Path, config_path: Path, *, allow_placeholders: bool = False)
                 remaining = sorted(marker for marker in PLACEHOLDERS if marker in document_text)
                 if remaining:
                     issues.append(f"D-PLACEHOLDER：模板占位符未替换：{', '.join(remaining)}")
-            if document_text.count(DISCLAIMER) != 1:
+            if document_text.count(NOTICE_PREFIX) != 1:
                 issues.append("D-DISCLAIMER：免责声明必须仅出现一次。")
-            if not paragraphs or _paragraph_text(paragraphs[-1]) != DISCLAIMER:
+            if not paragraphs or _paragraph_text(paragraphs[-1]) != expected_notice:
                 issues.append("D-DISCLAIMER：免责声明必须是正文最后一个非空段落。")
             if _has_blank_page(body):
                 issues.append("D-BLANK-PAGE：检测到连续分页符之间没有内容，可能产生空白页。")
@@ -219,7 +223,39 @@ def validate(path: Path, config_path: Path, *, allow_placeholders: bool = False)
                     body_has_cover_logo = True
                     if abs(cx / cy - EXPECTED_RATIO) / EXPECTED_RATIO > RATIO_TOLERANCE:
                         issues.append("D-LOGO-ASPECT：封面 Logo 不得拉伸，必须保持 5.27:1。")
-            if not body_has_cover_logo:
+            sources = []
+            for part_name in dict.fromkeys(_referenced_parts(document, relationships, "header")):
+                header = _xml(archive, part_name)
+                if header is not None:
+                    sources.append((part_name, header, _relationships(archive, part_name)))
+            sources.append(("word/document.xml", body, relationships))
+            artwork = [
+                (node.get("descr", ""), parent, source, rels)
+                for source, root, rels in sources
+                for parent in root.findall(f".//{WP}anchor")
+                for node in parent.findall(f"{WP}docPr")
+                if node.get("descr", "").startswith("cecemate-cover:")
+            ]
+            if artwork:
+                pair = re.fullmatch(r"cecemate-cover:([\w-]+):front", artwork[0][0])
+                if not pair or pair[1] not in config.get("cover_pairs", {}) or len(artwork) != 2 or artwork[-1][0] != f"cecemate-cover:{pair[1]}:back":
+                    issues.append("D-COVER-PAIR：封面和封底必须为同一套。")
+                else:
+                    for side, (_, anchor, source, rels) in zip(("front", "back"), artwork, strict=True):
+                        extent = anchor.find(f"{WP}extent")
+                        blip = anchor.find(f".//{A}blip")
+                        relation = rels.get(blip.get(f"{R}embed", "")) if blip is not None else None
+                        part = _part_path(source, relation[1]) if relation and relation[0].endswith("/image") else None
+                        asset = ROOT / "assets" / "covers" / pair[1] / f"{side}.png"
+                        cx = extent.get("cx", "") if extent is not None else ""
+                        cy = extent.get("cy", "") if extent is not None else ""
+                        if not cx.isdecimal() or not cy.isdecimal() or part not in archive.namelist():
+                            issues.append("D-COVER-ART：封面或封底缺少全页内嵌素材。")
+                        elif abs(int(cy) - PAGE_HEIGHT_PT * 12700) > EMU_TOLERANCE or abs(int(cx) - PAGE_WIDTH_PT * 12700) > EMU_TOLERANCE:
+                            issues.append("D-COVER-ART：封面或封底必须按原比例铺满页面。")
+                        elif not asset.is_file() or archive.read(part) != asset.read_bytes():
+                            issues.append(f"D-COVER-ART：{side} 素材与配对登记的原图不符。")
+            elif not body_has_cover_logo:
                 issues.append("D-LOGO-COVER：封面必须内嵌约 1.10cm 的 CeCeMate Logo。")
 
             header_has_logo = False
@@ -256,7 +292,7 @@ def validate(path: Path, config_path: Path, *, allow_placeholders: bool = False)
                 footer_root = _xml(archive, footer_part)
                 if footer_root is not None:
                     footer_text.append("".join(footer_root.itertext()))
-            if DISCLAIMER in "".join(footer_text):
+            if NOTICE_PREFIX in "".join(footer_text):
                 issues.append("D-DISCLAIMER-FOOTER：页脚不得重复免责声明。")
 
             return issues

@@ -2,6 +2,10 @@ import {
   readConversationReferences,
   type ConversationReference,
 } from "@/core/conversation-references";
+import {
+  readSuggestionTemplatePlaceholder,
+  type SuggestionTemplatePlaceholder,
+} from "@/core/suggestions/placeholders";
 
 const COMPOSER_DRAFT_VERSION = 1;
 const COMPOSER_DRAFT_PREFIX = "deerflow:composer-draft:v1";
@@ -10,6 +14,7 @@ export type ComposerDraft = {
   text: string;
   skillName: string | null;
   conversationReferences?: ConversationReference[];
+  suggestionPlaceholder?: SuggestionTemplatePlaceholder;
   artifactReferences?: ComposerDraftArtifactReference[];
 };
 
@@ -71,6 +76,7 @@ export function readComposerDraft(
       skillName?: unknown;
       conversationReferences?: unknown;
       artifactReferences?: unknown;
+      suggestionPlaceholder?: unknown;
     };
     if (
       parsed.version !== COMPOSER_DRAFT_VERSION ||
@@ -95,6 +101,10 @@ export function readComposerDraft(
           ),
         })
       : [];
+    const suggestionPlaceholder = readSuggestionTemplatePlaceholder(
+      parsed.suggestionPlaceholder,
+      parsed.text,
+    );
     const artifactReferences = Array.isArray(parsed.artifactReferences)
       ? parsed.artifactReferences.flatMap((item: unknown) => {
           if (!item || typeof item !== "object") return [];
@@ -109,6 +119,7 @@ export function readComposerDraft(
     return {
       ...(references.length ? { conversationReferences: references } : {}),
       ...(artifactReferences.length ? { artifactReferences } : {}),
+      ...(suggestionPlaceholder ? { suggestionPlaceholder } : {}),
       text: parsed.text,
       skillName: parsed.skillName,
     };
@@ -148,6 +159,7 @@ export function writeComposerDraft(
         ...(draft.artifactReferences?.length
           ? { artifactReferences: draft.artifactReferences }
           : {}),
+        suggestionPlaceholder: draft.suggestionPlaceholder,
       }),
     );
   } catch {
@@ -170,7 +182,8 @@ export function clearComposerDraft(
 }
 
 /**
- * Clear a stored draft only while it still holds the text that was sent.
+ * Clear a stored draft only while it still holds the text that was sent and
+ * has no unfinished template of its own.
  * A send can be dispatched after its composer is gone, by which time another
  * composer may have saved a different draft under the same key.
  */
@@ -180,7 +193,12 @@ export function retireSentComposerDraft(
   sentTexts: readonly string[],
 ) {
   const stored = readComposerDraft(storage, key);
-  if (stored && (stored.skillName || !sentTexts.includes(stored.text))) {
+  if (
+    stored &&
+    (stored.skillName ||
+      stored.suggestionPlaceholder ||
+      !sentTexts.includes(stored.text))
+  ) {
     return;
   }
   clearComposerDraft(storage, key);

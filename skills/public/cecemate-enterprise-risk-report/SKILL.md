@@ -46,6 +46,7 @@ description: 当用户要求对单家或多家企业生成风险监控报告、�
 
 1. **并行只读 2 个文件**：用并行 `read_file` 读取 `<材料目录>/statistics/editorial-input.json`（≤16KB 紧凑事实包）和 `<材料目录>/statistics/editorial.template.json`。**严禁**读取 `SKILL.md`、`scripts/`、`references/` 或 `report-data.json`，也**严禁**用 `bash` 探测目录或自写统计脚本。
 2. **编写增量 `editorial.json`**：在材料目录之外写出 `/mnt/user-data/workspace/editorial.json`（严格保持模板键名）。所有统计数字、动态事实表、股东结构表与附录名录均由程序确定性渲染，你只需撰写高价值研判：
+   - 注册资本统计以事实包的 `new_registered.capital_stats` 为准，样本均值和中位数仅含已披露值。实缴缺失保留「未披露」或「登记未显示实缴」，只有明确记录为 0 才写「实缴为零」。
    - `overview_summary` / `overall_judgment`：总体判断式结论（附关键数据，说明核心风险特征与后续分优先级监测建议）；
    - `industries[i]`：`industry_trend`（【行业动态】，融合事实包中的 `policies`、`reports` 与 `web_news`，写清驱动因素及**至少 1 个当期具体数据或具名大事件**，机构/媒体名自然入句）、`local_dynamics`（【区内动态】，落到本集合实际企业动态，各行业结论互不雷同）、`table_judgments`（分类计数 + 经营含义，专利不计入涉诉）；
    - `focus_enterprises[i]`：`business_layout`（对外投资/实控/主营点评）与 `risk_analysis`（**强制四步齐全且各企业互不雷同**：`event_restore` 事件还原禁用“上述事件”指代 / `impact` 影响判断 / `transmission` 传导路径 / `action` 处置建议）；工商/司法计数一律以内网事实为准，`web_highlights` 仅作公开背景佐证；

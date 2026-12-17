@@ -189,6 +189,12 @@ GROUP BY 1
 ORDER BY 2 DESC
 """
 
+TREND_DURATIONS = """
+SELECT extract(epoch FROM (r.updated_at - r.created_at)) AS seconds
+FROM runs r
+WHERE __WHERE__ AND r.status = 'success'
+"""
+
 SKILL_USED_CTE = """
 WITH used AS (
   SELECT e.run_id, e.thread_id, e.user_id, e.created_at, s

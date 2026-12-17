@@ -94,8 +94,8 @@ HTML 由 `scripts/content_blocks.py` + `templates/web.html` 从 `content.json` �
 
 ## 7. 交付检查
 
-运行 `scripts/check_artifact.py content.json --out OUT --formats html`：它调用
-`check_web_required.py`，并校验远程资源、占位符、HTML 自包含与跨格式一致性。
+运行 `scripts/render.py content.json --out OUT --formats html`，渲染后统一调用
+`check_web_required.py`，并校验远程资源、占位符和 HTML 自包含。
 脚本只覆盖品牌与工程约束，不覆盖视觉质量。
 
-品牌校验后检查宽屏、预览窄栏、窄屏与 A4 打印预览。确认标题、来源与单位清楚，图表值与正文一致，长名称和表格可完整查看，页面没有整体横向溢出或文字重叠。检查筛选和展开，确认离线资源完整。
+模板回归时检查宽屏、预览窄栏、窄屏与 A4 打印预览。确认标题、来源与单位清楚，图表值与正文一致，长名称和表格可完整查看，页面没有整体横向溢出或文字重叠。检查筛选和展开，确认离线资源完整。

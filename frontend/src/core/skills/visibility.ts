@@ -20,5 +20,6 @@ export function skillDisplayDescription(
   skill: Pick<Skill, "description" | "display_description">,
 ): string {
   const displayDescription = skill.display_description?.trim();
-  return displayDescription || skill.description;
+  if (!displayDescription) return skill.description;
+  return displayDescription;
 }

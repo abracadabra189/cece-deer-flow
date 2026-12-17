@@ -477,7 +477,8 @@ def test_failed_notification_denies_with_explicit_stop_guidance():
     )
     state = {"messages": [h_fail]}
     state.update(mw.before_model(state, None) or {})
-    assert state["skill_tool_policy"]["phase"] == "failed"
+    # Non-completed updates share the tool-free status phase.
+    assert state["skill_tool_policy"]["phase"] == "status"
 
     req = SimpleNamespace(
         state=state,

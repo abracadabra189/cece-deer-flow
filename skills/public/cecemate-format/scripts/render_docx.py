@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 from copy import deepcopy
+from io import BytesIO
 from pathlib import Path
 
 from docx import Document
@@ -22,8 +23,11 @@ from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Cm, Pt, Twips
+from docx.shared import Cm, Pt, RGBColor, Twips
 from docx.section import Section
+from document_notice import DOCUMENT_NOTICE, NOTICE_PREFIX
+from covers import select_pair
+from docx_covers import add_background, append_back, apply_front, restore_covers
 from naming import output_stem
 from numbering import plan_numbering
 from update_docx_fields import update_fields
@@ -33,7 +37,6 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIR.parent
 DEFAULT_CONFIG = ROOT / "brand-config.json"
 DEFAULT_TEMPLATE = ROOT / "templates" / "doc.docx"
-DISCLAIMER = "内容由 AI 生成，请核实重要信息"
 CONTENT_TWIPS = 9739
 TWIPS_PER_CM = 566.929
 
@@ -56,6 +59,154 @@ def _replace_placeholders(doc: Document, values: dict[str, str]) -> None:
             replace_in_paragraph(paragraph)
         for paragraph in section.footer.paragraphs:
             replace_in_paragraph(paragraph)
+
+
+def _notice_background(doc):
+    """Add after TOC refresh so Writer cannot flatten the fallback drawing."""
+    from PIL import Image, ImageDraw
+
+    paragraph = next(p for p in reversed(doc.paragraphs) if p.text == DOCUMENT_NOTICE)
+    scale = CONTENT_TWIPS / 20 / 706
+    image = Image.new("RGB", (706 * 4, 60 * 4), "white")
+    ImageDraw.Draw(image).rounded_rectangle((0, 0, image.width - 1, image.height - 1), radius=6 * 4, fill="#F1F8FF")
+    data = BytesIO()
+    image.save(data, format="PNG")
+    run = paragraph.add_run()
+    paragraph.runs[0]._r.addprevious(run._r)
+    add_background(run, data, "cecemate-notice:background", 706 * scale, 60 * scale,
+                   line_offset=-8 * scale, inset=12 * scale)
+
+
+def _layout_table(table):
+    """Use fixed widths because the browser renderer ignores Word tab stops."""
+    table.autofit = False
+    props = table._tbl.tblPr
+    margins = OxmlElement("w:tblCellMar")
+    for side in ("top", "left", "bottom", "right"):
+        margin = OxmlElement("w:" + side)
+        margin.set(qn("w:type"), "dxa")
+        margin.set(qn("w:w"), "0")
+        margins.append(margin)
+    props.append(margins)
+
+
+def _layout_headers(doc):
+    seen = set()
+    for section in doc.sections:
+        header = section.header
+        if header.part in seen:
+            continue
+        seen.add(header.part)
+        for paragraph in header.paragraphs:
+            if not paragraph._p.xpath(".//w:drawing") or not paragraph._p.xpath("./w:r/w:tab"):
+                continue
+            width = section.page_width - section.left_margin - section.right_margin
+            table = header.add_table(1, 2, width)
+            _layout_table(table)
+            row = table.rows[0]
+            for column, cell, size in zip(table.columns, row.cells, (Cm(3.2), width - Cm(3.2))):
+                column.width = cell.width = size
+                cell.vertical_alignment = WD_ALIGN_VERTICAL.BOTTOM
+                cell._tc.remove(cell.paragraphs[0]._p)
+            for index, cell in enumerate(row.cells):
+                part = deepcopy(paragraph._p)
+                for run in part.xpath("./w:r"):
+                    if bool(run.xpath("./w:drawing")) != (index == 0):
+                        part.remove(run)
+                for tab in part.xpath("./w:r/w:tab"):
+                    tab.getparent().remove(tab)
+                cell._tc.append(part)
+                cell.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT if index else WD_ALIGN_PARAGRAPH.LEFT
+            paragraph._p.addprevious(table._tbl)
+            paragraph.clear()
+            if paragraph._p.pPr is not None:
+                paragraph._p.remove(paragraph._p.pPr)
+            paragraph.style = "Normal"
+            paragraph.paragraph_format.line_spacing = Pt(1)
+            paragraph.paragraph_format.space_after = Pt(0)
+
+
+def _page_reference(paragraph, anchor, number):
+    for kind in ("begin", "separate", "end"):
+        field = OxmlElement("w:fldChar")
+        field.set(qn("w:fldCharType"), kind)
+        paragraph.add_run()._r.append(field)
+        if kind == "begin":
+            instruction = OxmlElement("w:instrText")
+            instruction.set(qn("xml:space"), "preserve")
+            instruction.text = f" PAGEREF {anchor} \\h "
+            paragraph.add_run()._r.append(instruction)
+        elif kind == "separate":
+            paragraph.add_run(number).font.size = Pt(10)
+
+
+def _layout_toc(doc):
+    """Reuse Writer's heading bookmarks and cached numbers, including body page resets."""
+    from covers import _advance
+
+    for content in doc._element.xpath("//w:sdtContent[w:p/w:r/w:instrText[contains(., 'TOC ')]]"):
+        # Writer leaves an empty TOCEntry after the index. Keep section boundaries.
+        container = content.getparent()
+        after = container.getnext()
+        if (after is not None and after.tag == qn("w:p")
+                and after.xpath("./w:pPr/w:pStyle/@w:val") == ["TOCEntry"]
+                and not after.xpath(".//w:t | .//w:sectPr | .//w:br | .//w:drawing")):
+            after.getparent().remove(after)
+        entries = []
+        for paragraph in content.findall(qn("w:p")):
+            links = paragraph.xpath("./w:hyperlink[@w:anchor]")
+            if not links:
+                raise ValueError("Missing TOC heading link")
+            link = links[0]
+            label, separator, number = "".join(
+                "\t" if node.tag == qn("w:tab") else node.text or ""
+                for node in link.xpath(".//w:t | .//w:tab")
+            ).rpartition("\t")
+            if not separator or not label or not number.isdecimal():
+                raise ValueError("Invalid TOC entry")
+            style = paragraph.xpath("./w:pPr/w:pStyle/@w:val")[0]
+            level = int(style[-1]) if style[-1].isdigit() else 1
+            entries.append((label, number, link.get(qn("w:anchor")), level))
+
+        for paragraph in content.findall(qn("w:p")):
+            content.remove(paragraph)
+        for label, number, anchor, level in entries:
+            table = doc.add_table(rows=1, cols=3)
+            _layout_table(table)
+            content.append(table._tbl)
+            row = table.rows[0]
+            row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+            indent = 14 * (level - 1)
+            size = 10.5 if level == 1 else 10
+            label_width = min(416, indent + _advance(label) * size + 10)
+            widths = (Pt(label_width), Twips(CONTENT_TWIPS) - Pt(label_width + 28), Pt(28))
+            for column, cell, width in zip(table.columns, row.cells, widths):
+                column.width = cell.width = width
+                cell.vertical_alignment = WD_ALIGN_VERTICAL.BOTTOM
+                fmt = cell.paragraphs[0].paragraph_format
+                fmt.space_before = fmt.space_after = Pt(0)
+                fmt.line_spacing = Pt(19)
+                fmt.first_line_indent = Pt(0)
+            title, leader, page = (cell.paragraphs[0] for cell in row.cells)
+            title.paragraph_format.left_indent = Pt(indent)
+            run = title.add_run(label)
+            run.bold = level == 1
+            run.font.size = Pt(size)
+            hyperlink = OxmlElement("w:hyperlink")
+            hyperlink.set(qn("w:anchor"), anchor)
+            hyperlink.append(run._r)
+            title._p.append(hyperlink)
+            borders = OxmlElement("w:pBdr")
+            bottom = OxmlElement("w:bottom")
+            for key, value in dict(val="dotted", sz="5", color="8494AA", space="0").items():
+                bottom.set(qn("w:" + key), value)
+            borders.append(bottom)
+            leader._p.get_or_add_pPr().insert(0, borders)
+            leader.paragraph_format.space_after = Pt(5)
+            leader.paragraph_format.line_spacing = Pt(10)
+            leader.add_run(" ").font.size = Pt(1)
+            page.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            _page_reference(page, anchor, number)
 
 
 def _cover_meta(meta: dict) -> str:
@@ -103,7 +254,33 @@ class DocxRenderer:
                     if any(br.attrib.get(qn("w:type")) == "page" for br in page_break.findall(f".//{qn('w:br')}")):
                         page_break.getparent().remove(page_break)
         for paragraph in self.doc.paragraphs:
-            if paragraph.text.strip() == DISCLAIMER:
+            if paragraph.text.strip() in (NOTICE_PREFIX, DOCUMENT_NOTICE):
+                # The template's short sentence marks the final body paragraph.
+                paragraph.clear()
+                paragraph.style = "Normal"
+                props = paragraph._p.get_or_add_pPr()
+                for element in props.xpath("./w:pBdr | ./w:shd"):
+                    props.remove(element)
+                scale = CONTENT_TWIPS / 20 / 706
+                fmt = paragraph.paragraph_format
+                fmt.keep_together = True
+                fmt.keep_with_next = False
+                fmt.space_before = Pt(12 + 8 * scale)
+                fmt.space_after = Pt(8 * scale)
+                fmt.first_line_indent = Pt(0)
+                fmt.left_indent = fmt.right_indent = Pt(12 * scale)
+                fmt.line_spacing = Pt(22 * scale)
+                fmt.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                run = paragraph.add_run(DOCUMENT_NOTICE)
+                run.font.name = "Arial"
+                run._r.rPr.rFonts.set(qn("w:eastAsia"), "Noto Sans CJK SC")
+                run.font.size = Pt(round(14 * scale * 2) / 2)
+                run.font.bold = False
+                run.font.color.rgb = RGBColor.from_string("282B2E")
+                # Compensate for Word's half-point rounding of the design font.
+                tracking = OxmlElement("w:spacing")
+                tracking.set(qn("w:val"), str(round((14 * scale - run.font.size.pt) * 20)))
+                run._r.rPr.insert_element_before(tracking, "w:sz")
                 self._anchor = paragraph._p
                 return
         raise ValueError("模板缺少篇尾免责声明")
@@ -565,7 +742,7 @@ class DocxRenderer:
         source_paragraph = self.doc.add_paragraph(source, style="Source")
         self._insert_before_anchor(source_paragraph._p)
 
-    def render(self, content: dict) -> Path:
+    def render(self, content: dict, cover_pair: str = "auto") -> Path:
         meta = content.get("meta") or {}
         if not meta.get("title"):
             raise ValueError("meta.title 必填")
@@ -578,6 +755,9 @@ class DocxRenderer:
         self._find_anchor()
         if self._include_toc:
             self._add_toc()
+        pair = select_pair(content, self.config, cover_pair)
+        if pair:
+            apply_front(self.doc, pair, meta)
         plan = plan_numbering(blocks, mode)
         title = str(meta["title"])
         _replace_placeholders(
@@ -649,13 +829,24 @@ class DocxRenderer:
             if kind not in {"page_break", "toc"}:
                 self._body_has_content = True
 
+        if pair:
+            append_back(self.doc, pair)
         if self._include_toc:
             with tempfile.TemporaryDirectory(prefix=".docx-layout-", dir=self.out_dir) as directory:
                 staged = Path(directory) / self.docx_path.name
                 self.doc.save(staged)
                 update_fields(staged)
+                updated = Document(staged)
+                if pair:
+                    restore_covers(updated, pair, meta)
+                _layout_toc(updated)
+                _layout_headers(updated)
+                _notice_background(updated)
+                updated.save(staged)
                 staged.replace(self.docx_path)
         else:
+            _layout_headers(self.doc)
+            _notice_background(self.doc)
             self.doc.save(self.docx_path)
         return self.docx_path
 
@@ -666,6 +857,7 @@ def main() -> int:
     parser.add_argument("--out", type=Path, required=True, help="输出目录")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--template", type=Path, default=DEFAULT_TEMPLATE)
+    parser.add_argument("--cover-pair", default="auto")
     parser.add_argument("--skip-check", action="store_true")
     args = parser.parse_args()
 
@@ -674,14 +866,14 @@ def main() -> int:
         config = json.loads(args.config.read_text(encoding="utf-8"))
         stem = output_stem(content.get("meta") or {})
         renderer = DocxRenderer(args.content, args.out, config, args.template, stem)
-        document = renderer.render(content)
+        document = renderer.render(content, args.cover_pair)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         print(f"DOCX 渲染失败：{exc}", file=sys.stderr)
         return 1
 
     if not args.skip_check:
         result = subprocess.run(
-            [sys.executable, str(SCRIPT_DIR / "check_doc_required.py"), str(document)],
+            [sys.executable, str(SCRIPT_DIR / "check_doc_required.py"), str(document), "--config", str(args.config)],
             text=True,
             capture_output=True,
             encoding="utf-8",

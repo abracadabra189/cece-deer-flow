@@ -30,6 +30,10 @@ const featuredSkillBadgeDimensions: Record<
     width: 33,
     height: 17,
   },
+  [`${assetRoot}/hot-skills/region-industry-monitor-badge.svg`]: {
+    width: 53,
+    height: 17,
+  },
   [`${assetRoot}/hot-skills/enterprise-risk-scan-badge.svg`]: {
     width: 33,
     height: 17,

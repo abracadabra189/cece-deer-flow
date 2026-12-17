@@ -15,6 +15,7 @@ import shutil
 import sys
 from pathlib import Path
 
+from document_notice import NOTICE_PREFIX
 from naming import output_stem
 from numbering import numbered_blocks
 
@@ -298,7 +299,7 @@ class MarkdownRenderer:
                 raise ValueError(f"未知 block type：{kind!r}")
 
         self.emit("---")
-        self.emit(str(self.config["doc"]["disclaimer"]["text"]))
+        self.emit(NOTICE_PREFIX)
 
         target = self.out_dir / f"{output_stem(meta)}.md"
         target.write_text("\n\n".join(self.chunks) + "\n", encoding="utf-8")

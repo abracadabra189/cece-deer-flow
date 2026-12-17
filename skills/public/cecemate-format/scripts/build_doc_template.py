@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from document_notice import NOTICE_PREFIX
 from docx import Document
 from docx.enum.section import WD_SECTION
 from docx.enum.style import WD_STYLE_TYPE
@@ -24,7 +25,6 @@ from docx.shared import Cm, Pt, RGBColor
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_LOGO = ROOT / "assets" / "logo.png"
 DEFAULT_OUTPUT = ROOT / "templates" / "doc.docx"
-DISCLAIMER = "内容由 AI 生成，请核实重要信息"
 
 COLOR_TEXT = RGBColor(0x3F, 0x44, 0x49)
 COLOR_MUTED = RGBColor(0x7B, 0x83, 0x8C)
@@ -363,7 +363,7 @@ def build(output: Path = DEFAULT_OUTPUT) -> Path:
     placeholder.paragraph_format.space_after = Pt(610)
     placeholder.paragraph_format.first_line_indent = Cm(0)
 
-    disclaimer = doc.add_paragraph(DISCLAIMER, style="Disclaimer")
+    disclaimer = doc.add_paragraph(NOTICE_PREFIX, style="Disclaimer")
     _set_top_border(disclaimer)
 
     # 让 Word 打开文档时更新 TOC/PAGE 等域。

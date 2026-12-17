@@ -346,6 +346,17 @@ def test_new_registered_tiering() -> None:
     assert large["needs_excel_export"] is True
 
 
+def test_new_registered_capital_statistics_exclude_undisclosed_values() -> None:
+    amounts = [500, 300, 300, 200, 100, 100, 30, 10, 10, 5, 5, 5, 2, 1, 1, 1]
+    sample = [{"企业名称": f"测试企业{i}", "注册资本": f"{value}万元"} for i, value in enumerate(amounts)]
+    sample.append({"企业名称": "未披露资本的企业", "注册资本": "未披露"})
+    report = rb.tier_new_registered(17, sample)
+
+    assert report["capital_stats"] == {"disclosed_count": 16, "total_wan": 1570, "mean_wan": 98.13, "median_wan": 10}
+    assert report["capital_distribution"]["未披露"] == 1
+    assert rb.tier_new_registered(1, sample[-1:])["capital_stats"] is None
+
+
 def test_collection_overview_mode_and_editorial_size_cap(tmp_path: Path) -> None:
     fake = FakeUpstreams(total_matched=350)
     params = rt.build_collection_params(
@@ -643,25 +654,55 @@ def test_p0_renderer_and_template_fixes(tmp_path: Path) -> None:
     doc = Document(str(out_docx))
     assert not doc.settings.odd_and_even_pages_header_footer
     assert len(doc.sections) == 5
-    # Summary section (sec 1) anchors summary_bg.png in its header so page 2 never loses background
-    sum_hdr_xml = doc.sections[1].header._element.xml
-    assert "behindDoc=\"1\"" in sum_hdr_xml
+    # Cover, summary, and TOC anchor their backgrounds in section.header with mc:AlternateContent:
+    # Choice (DrawingML behindDoc="1" relativeFrom="page") for Word/LO + Fallback (position:absolute VML) for docx-preview
+    for sec_idx, bg_name in ((0, "cover_bg.png"), (1, "summary_bg.png"), (2, "toc_bg.png")):
+        hdr_xml = doc.sections[sec_idx].header._element.xml
+        assert 'behindDoc="1"' in hdr_xml
+        assert 'relativeFrom="page"' in hdr_xml
+        assert "position:absolute;left:0.00cm;top:0.00cm" in hdr_xml
+        assert bg_name in hdr_xml
     # Body section (sec 3) has previous cecemate-format header (bottom border E0E6EB + inline logo + title) & pgNumType start=1
     body_hdr_xml = doc.sections[3].header._element.xml
     assert "E0E6EB" in body_hdr_xml
     assert "header_logo.png" in body_hdr_xml
     assert 'w:start="1"' in doc.sections[3]._sectPr.xml
-    # Cover date pill renders as bbox-measured inline PNG (or fallback table if no CJK font) without custGeom
-    cover_pill_xml = doc.paragraphs[1]._p.xml
+    # Cover date pill is now the first body paragraph (background moved to section.header)
+    cover_pill_xml = doc.paragraphs[0]._p.xml
     assert "a:custGeom" not in cover_pill_xml
     if rdr._find_cjk_bold_font_path() is not None:
         assert "wp:inline" in cover_pill_xml
-    # Back cover section (sec 4) uses zero margins and full-bleed page-anchored picture
+    # Back cover section (sec 4) uses zero margins and full-bleed anchored picture with VML fallback
     assert doc.sections[4].top_margin.cm == 0.0
     assert doc.sections[4].left_margin.cm == 0.0
     assert "wp:anchor" in doc.paragraphs[-1]._p.xml
     assert 'behindDoc="1"' in doc.paragraphs[-1]._p.xml
+    assert 'relativeFrom="page"' in doc.paragraphs[-1]._p.xml
+    assert "position:absolute;left:0.00cm;top:0.00cm" in doc.paragraphs[-1]._p.xml
     assert "back_cover.png" in doc.paragraphs[-1]._p.xml
+
+    # 5. TOC page-number parser maps LibreOffice PDF text cleanly back to bookmark -> page number
+    sample_pdf_pages = [
+        "封面",
+        "摘要\n内容",
+        "目录\n一、报告概述\n1\n1.1 监测说明\n1\n二、行业分析\n3\n2.1 生物医药\n3\n",
+        "一、报告概述\n正文",
+    ]
+    parsed_pages = rdr._parse_toc_page_numbers(
+        sample_pdf_pages,
+        [
+            (1, "一、报告概述", "_sec_h_11"),
+            (2, "1.1 监测说明", "_sec_h_12"),
+            (1, "二、行业分析", "_sec_h_13"),
+            (2, "2.1 生物医药", "_sec_h_14"),
+        ],
+    )
+    assert parsed_pages == {
+        "_sec_h_11": "1",
+        "_sec_h_12": "1",
+        "_sec_h_13": "3",
+        "_sec_h_14": "3",
+    }
 
 
 def test_web_news_extraction_auth_and_url_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

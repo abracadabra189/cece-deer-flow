@@ -4,165 +4,51 @@ catalog_category: general_tool
 reference_cases: []
 starter_prompt: 请将我提供的内容整理为 CeCeMate 风格的正式报告，保留原始事实与数据口径。
 starter_references: []
-display_description: display_description_cecemate-format_ABC
+display_description: 通过标准化视觉体系、组件与交互规则，实现跨载体（报告、文档、网页、看板、H5）的一致性管控，减少沟通成本与重复设计，保障交付品质稳定，支撑规模化、可持续的内容与产品输出
 example_queries:
   - cecemate-format_query1
   - cecemate-format_query2
   - cecemate-format_query3
-display_name: CeCeMate 格式交付
+display_name: CeCeMate产物视觉规范
 description: 当用户需要交付 CeCeMate 风格的 Markdown、HTML、DOCX 或 PDF 报告、简报、方案、会议纪要、产品手册或财务附表时使用；适用于需要统一品牌格式与交付校验的正式制品。
 icon_path: /images/skills/cecemate-format.svg
 ---
 
 # CeCeMate 格式交付
 
-本技能把正式文档内容与版式分开：`content.json` 是唯一事实源，Markdown、HTML、DOCX、
-PDF 全部由 `scripts/render.py` 从同一份 JSON 确定性渲染。不要手写 DOCX，也不要手写 HTML。
+直接将已核验的内容写入 `/mnt/user-data/workspace/<名称>/content.json`，所有格式复用这一份。已有 JSON 就复用或局部修改，不先写完整 Markdown 再重写 JSON，不在回复里复述全文。转版保留原稿结构、数字、口径和结论，冲突处注明位置请用户核对。
 
-## 工作流程
+## 常用输入
 
-1. 先读 [content.json 结构](references/content-schema.md)，把内容写成结构化 JSON。
-2. 在 `/mnt/user-data/workspace/` 下创建工作目录：
+按需增删内容块，替换示例值。普通报告只需本页。
 
-   ```text
-   <名称>/
-   ├── content.json
-   └── figures/
-       ├── chart-01.svg
-       └── chart-02.svg
-   ```
-
-   图形路径相对 `content.json`，只接受 SVG / PNG / JPG / WEBP。
-
-3. **默认只生成 DOCX，绝不默认四件套。** 用户明确要哪种格式才加哪种：
-
-   ```bash
-   # 默认只出 DOCX
-   python /mnt/skills/public/cecemate-format/scripts/render.py \
-     /mnt/user-data/workspace/<名称>/content.json \
-     --out /mnt/user-data/outputs/<名称>
-
-   # 明确要 Markdown + HTML + DOCX + PDF
-   python /mnt/skills/public/cecemate-format/scripts/render.py \
-     /mnt/user-data/workspace/<名称>/content.json \
-     --out /mnt/user-data/outputs/<名称> \
-     --formats md,html,docx,pdf
-   ```
-
-   输出文件名固定为 `<meta.title 或 meta.filename>.<ext>`，渲染器不会改写内容。
-
-4. 交付前跑一次整体校验（`--formats` 要与渲染时一致）：
-
-   ```bash
-   python /mnt/skills/public/cecemate-format/scripts/check_artifact.py \
-     /mnt/user-data/workspace/<名称>/content.json \
-     --out /mnt/user-data/outputs/<名称> \
-     --formats md,html,docx,pdf
-   ```
-
-   脚本写出 `artifact_check.json`，失败时退出码非零。
-
-5. HTML 由 `scripts/content_blocks.py` + `templates/web.html` 确定性生成，标题编号与
-   DOCX / PDF 一致，SVG 经既有消毒逻辑内联，响应式与单文件约束由模板保证。
-   [网页规范](references/web-spec.md) 是这套确定性输出的视觉契约；[报告组件示例](references/html-report-patterns.md)
-   说明各内容块对应的视觉表达。HTML 不再由模型直接生成。
-
-6. PDF 使用 WeasyPrint 从同一份 `content.json` 生成独立打印版，不要求 DOCX→PDF 同源。
-   Markdown 使用与 DOCX / PDF 相同的标题编号规则，图形以相对链接交付。
-
-## 四种格式
-
-| 格式 | 渲染器 | 说明 |
-| --- | --- | --- |
-| `md` | `scripts/render_md.py` | 确定性 Markdown；标题、表格、图形链接、分页标记 |
-| `html` | `scripts/content_blocks.py` | 单文件网页；内联 CSS / Logo / SVG，响应式 |
-| `docx` | `scripts/render_docx.py` | Word 文档；封面、页眉、页码域、自动目录 |
-| `pdf` | `scripts/render_pdf.py` | WeasyPrint 打印版；同时产出 `<名称>.print.html` |
-
-`render.py` 会按请求顺序逐个调用渲染器，并自动运行对应 checker（`--skip-check` 可跳过）。
-Markdown 没有独立 checker。
-
-## 代码校验（品牌与交付完整性）
-
-`check_artifact.py` 汇总以下机械可判定的检查，并写 `artifact_check.json`：
-
-- `content.json` 的结构必需项（`meta.title`、`meta.date`、block 类型、表格与图形的必填字段）；
-- 请求的格式文件存在且非空；
-- 产物中没有未替换的 `{{...}}` 占位符；
-- 产物不引用远程资源；HTML 自包含（无外链脚本/样式/iframe，本地引用可解析）；
-- DOCX / PDF / HTML 各自的既有 checker 通过；
-- 跨格式一致性：标题、表格、图形数量与关键标题。
-
-各 checker 的品牌与交付完整性要求：
-
-- 行业洞察 Logo：Web 页头/页脚各一次，支持内联 base64（单文件交付例外），
-  alt 非空、hash 一致、未隐藏/拉伸；DOCX 封面 1.10cm、页眉 0.55cm，字节与
-  `assets/logo.png` 一致、比例 5.27:1；PDF 封面/页眉同理；
-- 免责声明：Web 在 `<main>` 最后一节；DOCX 在正文最后一个非空段落；PDF 在
-  最后一页；全文仅一次，页脚不得重复，不得隐藏；
-- DOCX 不得外链图片/对象；HTML 的视觉与工程约束见网页规范，人工复核；
-- DOCX 是有效 zip，PDF 非空且可打开；
-- DOCX 连续分页符之间没有内容（空白页的常见来源）。
-
-**脚本不检查** A4、页边距、字体、字号、页码域、表格网格、分页、留白、颜色、无障碍、
-图表数据正确性等。这些由模板、渲染器和下面的文本要求负责。
-
-## 文本要求（模型遵守，不由脚本强制）
-
-- 封面按团队要求不绘制 0.5pt 分隔线，只保留大 Logo；正文页眉文档名右侧；
-- DOCX 封面独立成节，A4，上下 2.40cm、左右 1.91cm，页脚只有 PAGE 域；
-- 正文 10.5pt / 17.3pt 固定行距 / 首行缩进 2 字符；
-- 表格 `tblLayout=fixed`、`tblGrid` 列宽、表头跨页重复、行不跨页，数值右对齐；
-- DOCX/PDF 图形宽度不超过 17.18cm、等比缩放；HTML 图形按容器响应式适配。
-  静态 SVG 不含脚本、foreignObject、外链；
-- 目录页、分页、空白页、孤行、图表跨页、HTML 视觉层级与响应式等，按
-  `references/doc-spec.md` 和 `references/web-spec.md` 人工复核。
-
-## 边界
-
-- `templates/doc.docx` 是骨架（封面 + 可选目录 + 正文占位），不是固定页数交付物；
-  Word 会按内容自动续页。摘要用 `heading` + `paragraph` 表达。
-- 目录是可选的：内容里给 `toc` 才生成；没有 `toc` 时，DOCX 模板的目录页
-  会整页删除。
-- PDF 打印版可使用标题区、指标卡、静态 SVG、结论、矩阵、时间线、数据说明、
-  标签、提示块与动作按钮等结构化内容块；DOCX 与 Markdown 把这些块降级为
-  纯文本段落或列表，不新增标题层级。
-- `meta.chapter_page_break` 默认 `false`，正文连续排版；设为 `true` 可恢复每章分页。
-  摘要标题标记 `region: summary`，正文首标题标记 `region: body`，具体见内容结构规范。
-  封面、目录、摘要不显示页码，正文从 1 开始，目录只收录正文标题。
-  目录交付前由 LibreOffice 更新，沙箱需有 LibreOffice 和 UNO Python（Linux 为 python3-uno）。
-  可用 `CECE_UNO_PYTHON` 指定 UNO Python，依赖缺失时渲染明确报错，不会交付占位页码。
-- `check_web_required.py` 只检查 Logo 与免责声明；`check_doc_required.py`、
-  `check_pdf_required.py` 保持各自现有的品牌与交付完整性检查。HTML 的版式、字体、
-  表格、颜色、图表数据正确性和实际预览仍需人工复核。
-- DOCX 模板在 `templates/doc.docx`，由 `scripts/build_doc_template.py` 生成；
-  不要直接手改模板。
-- 模板与 `assets/logo.png` 在技能目录中是只读的；渲染输出必须写到
-  `/mnt/user-data/outputs/`。
-
-## 输出命名
-
-文件名为 `<meta.filename 或 meta.title>.<ext>`；标题里的 Windows 非法字符会替换为 `-`，
-没有标题时回退为 `文档.<ext>`，最长 80 字符。例如：
-
-```text
-行业洞察人工智能企业风险研究报告.md
-行业洞察人工智能企业风险研究报告.html
-行业洞察人工智能企业风险研究报告.docx
-行业洞察人工智能企业风险研究报告.pdf
-行业洞察人工智能企业风险研究报告.print.html
+```json
+{
+  "meta":{"title":"企业监测月报","date":"2026-12-01","period":"2026-11-01 至 2026-11-30"},
+  "blocks":[
+    {"type":"toc","title":"目录"},
+    {"type":"heading","level":1,"region":"summary","text":"摘要"},
+    {"type":"paragraph","text":"本期新增企业 12 家。"},
+    {"type":"heading","level":1,"region":"body","text":"新增企业"},
+    {"type":"table","caption":"表 1 新增企业","source":"来源：示例数据","columns":[{"label":"区域","align":"left","width_cm":10},{"label":"数量（家）","align":"right","width_cm":7.18}],"rows":[["甲区","12"]]},
+    {"type":"list","ordered":false,"items":["统计范围为甲区。"]}
+  ]
+}
 ```
 
-## 示例与评测
+- 标题和制稿日期必填。统计期写全起止日期，封面取截止月，必要时用 `meta.cover_month`（YYYY-MM）指定。补导出保留原 `meta.report_id`。
+- 目录、摘要可选。标题 1–3 级自动编号，不手写编号，免编号用 `"numbered":false`。段落只支持 `**加粗**`。不重复添加 Logo、免责声明或分页符。
+- 表格每行与列数一致，DOCX 每列必填正数 `width_cm`。图用 `{"type":"figure","src":"figures/a.svg","caption":"图 1 趋势","source":"来源：…" }`，路径相对 JSON，支持静态无外链 SVG、PNG、JPG、WEBP。
+- 特殊编号、分页或其他字段才查 [结构说明](references/content-schema.md)。需要指标卡、并排图、矩阵、时间线等才查 [扩展组件](references/content-web.md)。
 
-- `examples/sample-content.json`：最小可跑输入；
-- `evals/evals.json`：4 条评测提示词。
+## 渲染与交付
 
-## 校验命令
+默认只出 DOCX。用户指定时追加 `--formats`，从 `md,html,docx,pdf` 只选所需格式，一次执行。
 
 ```bash
-python scripts/build_doc_template.py
-python scripts/check_doc_required.py templates/doc.docx --allow-placeholders
-python scripts/check_web_required.py /path/to/<title>.html
-python scripts/check_artifact.py content.json --out OUT --formats md,html,docx,pdf
+python /mnt/skills/public/cecemate-format/scripts/render.py "/mnt/user-data/workspace/<名称>/content.json" --out "/mnt/user-data/outputs/<名称>"
 ```
+
+- 退出码 0 即已校验。立即调用 `present_files` 交付返回路径中的所需文件。不要回读全文、检查报告、解包、重复校验或逐页预览。
+- 仅用户要求视觉验收或已有明确版式缺陷时定点查看，最多封面、目录及一页相关正文。正常续表、留白无需重做。
+- 失败只看对应错误与相关片段，修正后仅重试失败格式一次。不跳过校验、不手写成品。仍失败说明原因，只交付已验证的文件，必要时提供已核验正文。

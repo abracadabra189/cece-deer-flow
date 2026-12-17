@@ -104,6 +104,11 @@ h2 { font-size: 18px; margin: 26px 0 12px; }
 .scope-banner .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--watch); box-shadow: 0 0 0 3px rgba(106, 75, 214, .14); }
 .scope-banner b { color: var(--watch); }
 .scope-banner a { margin-left: auto; font-size: 11px; white-space: nowrap; }
+.subtabs { display: flex; flex-wrap: wrap; gap: 6px; margin: -8px 0 18px; }
+.subtabs a { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line-strong);
+  background: var(--surface); font-size: 12px; color: var(--ink-2); }
+.subtabs a:hover { color: var(--blue); text-decoration: none; border-color: rgba(1, 106, 222, .35); }
+.subtabs a.active { background: var(--blue); border-color: var(--blue); color: #fff; }
 .pager { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 14px 0;
   font-size: 12px; color: var(--ink-2); }
 .pager a { font-family: var(--mono); font-size: 11px; }
@@ -180,6 +185,7 @@ form.filters label { display: flex; flex-direction: column; gap: 6px; font-size:
 .multi-search:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px rgba(1, 106, 222, .10); }
 .multi-head { display: flex; justify-content: space-between; align-items: center; padding: 2px 8px 8px; font-size: 10px; }
 .multi-head a { font-size: 10px; }
+.multi-status { padding: 0 8px 6px; font-size: 10px; color: var(--muted); }
 .multi-menu .multi-option { display: flex; flex-direction: row; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px;
   font-size: 12px; color: var(--ink-2); cursor: pointer; }
 .multi-option:hover { background: var(--surface-3); }
@@ -434,12 +440,12 @@ def stacked_bar(ok: int, bad: int, width: int = 140) -> str:
 
 
 NAV_ITEMS = [
-    ("runs", "/", "运营台"),
+    ("trends", "/", "趋势"),
+    ("runs", "/runs", "运营台"),
     ("users", "/users", "用户"),
     ("skills", "/skills", "技能"),
-    ("errors", "/errors", "错误"),
-    ("outliers", "/outliers", "异常"),
-    ("trends", "/trends", "趋势"),
+    ("abnormal", "/abnormal", "异常"),
+    ("usage", "/usage", "用量"),
 ]
 
 
@@ -528,17 +534,130 @@ document.addEventListener('click', (event) => {{
     if (!node.contains(event.target)) node.open = false;
   }});
 }});
-document.addEventListener('input', (event) => {{
-  const input = event.target.closest('[data-multi-search]');
-  if (!input) return;
-  const query = input.value.trim().toLowerCase();
-  input.closest('.multi-menu').querySelectorAll('.multi-option').forEach((label) => {{
-    label.style.display = !query || label.textContent.toLowerCase().includes(query) ? '' : 'none';
+(() => {{
+  const list = document.querySelector('[data-company-options]');
+  const values = document.querySelector('[data-company-values]');
+  const summary = document.querySelector('[data-company-summary]');
+  const status = document.querySelector('[data-company-status]');
+  const search = document.querySelector('[data-company-search]');
+  const dataNode = document.getElementById('company-initial');
+  if (!list || !values || !summary || !status || !search || !dataNode) return;
+  let initial = [];
+  try {{
+    initial = JSON.parse(dataNode.textContent || '[]');
+  }} catch (error) {{
+    initial = [];
+  }}
+  const total = Number(status.dataset.companyTotal || 0);
+  const selected = new Set(initial.filter((item) => item.selected).map((item) => item.name));
+  const counts = new Map(initial.map((item) => [item.name, item.count]));
+  let timer = 0;
+  let request = 0;
+
+  const syncHidden = () => {{
+    values.replaceChildren();
+    selected.forEach((name) => {{
+      const input = document.createElement('input');
+      input.type = 'hidden';
+      input.name = 'company';
+      input.value = name;
+      values.appendChild(input);
+    }});
+    if (selected.size === 0) summary.textContent = '全部公司';
+    else if (selected.size === 1) summary.textContent = [...selected][0];
+    else summary.textContent = `已选 ${{selected.size}} 家公司`;
+  }};
+
+  const render = (items) => {{
+    list.replaceChildren();
+    if (!items.length) {{
+      const empty = document.createElement('div');
+      empty.className = 'muted';
+      empty.style.padding = '8px';
+      empty.textContent = '没有可选公司';
+      list.appendChild(empty);
+      return;
+    }}
+    items.forEach((item) => {{
+      const label = document.createElement('label');
+      label.className = 'multi-option';
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.dataset.company = item.name;
+      box.checked = selected.has(item.name);
+      box.addEventListener('change', () => {{
+        if (box.checked) selected.add(item.name);
+        else selected.delete(item.name);
+        counts.set(item.name, item.count);
+        syncHidden();
+      }});
+      const name = document.createElement('span');
+      name.className = 'multi-name';
+      name.textContent = item.name;
+      const count = document.createElement('span');
+      count.className = 'muted';
+      count.textContent = String(item.count);
+      label.append(box, name, count);
+      list.appendChild(label);
+    }});
+  }};
+
+  const withSelected = (results) => {{
+    const seen = new Set();
+    const items = [];
+    selected.forEach((name) => {{
+      items.push({{ name, count: counts.get(name) || 0 }});
+      seen.add(name);
+    }});
+    results.forEach((item) => {{
+      if (!seen.has(item.name)) {{
+        items.push(item);
+        seen.add(item.name);
+      }}
+    }});
+    return items;
+  }};
+
+  const runSearch = async (query) => {{
+    const seq = ++request;
+    status.textContent = '搜索中…';
+    try {{
+      const response = await fetch(`/api/companies?q=${{encodeURIComponent(query)}}`);
+      if (!response.ok) throw new Error(String(response.status));
+      const payload = await response.json();
+      if (seq !== request) return;
+      const results = Array.isArray(payload.items) ? payload.items : [];
+      results.forEach((item) => counts.set(item.name, item.count));
+      render(withSelected(results));
+      status.textContent = payload.total > results.length
+        ? `找到 ${{payload.total}} 家，显示前 ${{results.length}} 家`
+        : `找到 ${{payload.total}} 家`;
+    }} catch (error) {{
+      if (seq !== request) return;
+      status.textContent = '搜索失败，请重试';
+    }}
+  }};
+
+  search.addEventListener('input', () => {{
+    request += 1;
+    window.clearTimeout(timer);
+    const query = search.value.trim();
+    timer = window.setTimeout(() => {{
+      if (!query) {{
+        render(withSelected(initial));
+        status.textContent = `Top 15 · 输入关键词搜索全部 ${{total}} 家`;
+      }} else {{
+        runSearch(query);
+      }}
+    }}, 250);
   }});
-}});
-document.addEventListener('keydown', (event) => {{
-  if (event.key === 'Enter' && event.target.closest('[data-multi-search]')) event.preventDefault();
-}});
+  search.addEventListener('keydown', (event) => {{
+    if (event.key === 'Enter') event.preventDefault();
+  }});
+
+  render(initial);
+  syncHidden();
+}})();
 </script>
 </body>
 </html>""",

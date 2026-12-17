@@ -57,12 +57,124 @@ def test_brand_config_and_logo_hash_match() -> None:
     assert config["assets"]["logo"]["sha256"] == hashlib.sha256(LOGO.read_bytes()).hexdigest()
     assert config["assets"]["logo"]["width"] == 2529
     assert config["assets"]["logo"]["height"] == 480
+    assert set(config["cover_pairs"]) == {f"pair-{i:02d}" for i in range(1, 9)}
+    for name in config["cover_pairs"]:
+        for side in ("front", "back"):
+            data = (SKILL / "assets" / "covers" / name / f"{side}.png").read_bytes()
+            assert data.startswith(b"\x89PNG\r\n\x1a\n")
+            assert tuple(int.from_bytes(data[i:i + 4], "big") for i in (16, 20)) == (2488, 3519)
+
+
+@pytest.mark.parametrize(
+    ("period", "expected"),
+    [
+        ("2026-11-01 至 2026-11-30", "2026年11月"),
+        ("2028-02-01–2028-02-29", "2028年2月"),
+        ("2026-12-08 至 2026-12-15", "2026年12月"),
+        ("2026-11-23–2026-11-29", "2026年11月"),
+        ("2026-12-28 至 2027-01-03", "2027年1月"),
+        ("2026年12月28日至2027年1月3日", "2027年1月"),
+        ("2026-09", "2026年9月"),
+        ("最近一周", "2026年11月"),
+        ("", "2026年11月"),
+    ],
+)
+def test_cover_date_always_displays_year_and_month(monkeypatch, period, expected):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    from covers import cover_date
+
+    assert cover_date({"period": period, "date": "2026-11-18"}) == expected
+
+
+def test_cover_uses_reporting_month_without_changing_the_observation_period(monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    from covers import cover_date
+
+    period = "2026-12-01 至 2026-12-15"
+    meta = {"title": "江苏省生物制造产业新成立企业风险监控月报", "period": period, "date": "2027-01-02"}
+    assert cover_date(meta) == "2026年12月"
+    assert meta["period"] == period
+    assert cover_date({**meta, "title": "企业风险简报"}) == "2026年12月"
+    assert cover_date({**meta, "period": "2026-12-20 至 2027-01-02"}) == "2027年1月"
+    assert cover_date({**meta, "cover_month": "2026-11"}) == "2026年11月"
+    with pytest.raises(ValueError, match="meta.cover_month"):
+        cover_date({**meta, "cover_month": "2026-13"})
+    with pytest.raises(ValueError, match="meta.cover_month"):
+        cover_date({"period": "最近一周", "date": "待定"})
+
+
+def test_all_cover_pairs_keep_figma_type_and_wrap_report_titles(monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    from covers import ART_SCALE, fit_text, select_pair
+
+    config = json.loads(CONFIG.read_text(encoding="utf-8"))
+    reference = "徐汇区重点行业企业\n动态监测分析月报"
+    title = "上海市类脑智能产业企业月度风险监测报告"
+    for key in config["cover_pairs"]:
+        pair = select_pair({}, config, key)
+        assert pair.title.font == "Alimama ShuHeiTi"
+        assert pair.date.font == "Roboto Medium"
+        lines, size = fit_text(reference, pair.title, 3)
+        assert lines == reference.splitlines()
+        assert size == 64 * ART_SCALE
+        lines, size = fit_text("2026年11月", pair.date, 1)
+        assert lines == ["2026年11月"]
+        assert size == 32 * ART_SCALE
+        lines, _ = fit_text(title, pair.title, 3)
+        assert "".join(lines) == title
+        assert any("企业" in line for line in lines)
+
+
+@pytest.mark.parametrize("installed", ["Alimama ShuHeiTi\n", ""])
+def test_word_cover_uses_a_known_font_when_design_font_is_absent(monkeypatch, installed):
+    pytest.importorskip("docx")
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    import docx_covers
+
+    monkeypatch.setattr(docx_covers, "check_output", lambda *args, **kwargs: installed)
+    assert docx_covers._cover_font.__wrapped__("Alimama ShuHeiTi") == (
+        "Alimama ShuHeiTi" if installed else "Noto Sans CJK SC"
+    )
+
+
+def test_word_cover_font_probe_failure_keeps_the_configured_font(monkeypatch):
+    pytest.importorskip("docx")
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    import docx_covers
+
+    def fail(*args, **kwargs):
+        raise subprocess.CalledProcessError(1, "fc-list")
+
+    monkeypatch.setattr(docx_covers, "check_output", fail)
+    assert docx_covers._cover_font.__wrapped__("Alimama ShuHeiTi") == "Alimama ShuHeiTi"
+
+
+def test_word_cover_supports_templates_without_a_font_table(monkeypatch):
+    pytest.importorskip("docx")
+    from docx import Document
+    from docx.opc.constants import RELATIONSHIP_TYPE as RT
+
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    from covers import select_pair
+    from docx_covers import apply_front
+
+    doc = Document(TEMPLATE)
+    font_table = next(rel for rel in doc.part.rels.values() if rel.reltype == RT.FONT_TABLE)
+    doc.part.drop_rel(font_table.rId)
+    with pytest.raises(KeyError):
+        doc.part.part_related_by(RT.FONT_TABLE)
+
+    config = json.loads(CONFIG.read_text(encoding="utf-8"))
+    meta = {"title": "封面测试", "date": "2026-11-18"}
+    apply_front(doc, select_pair(meta, config, "pair-01"), meta)
+    assert doc.paragraphs[1].text == meta["title"]
+    assert doc.paragraphs[0]._p.xpath(".//wp:docPr/@descr") == ["cecemate-date:2026年11月"]
 
 
 def test_skill_entrypoint_is_discoverable() -> None:
     content = (SKILL / "SKILL.md").read_text(encoding="utf-8")
     assert "name: cecemate-format" in content
-    assert "display_name: CeCeMate 格式交付" in content
+    assert "display_name: CeCeMate产物视觉规范" in content
     assert "references/content-schema.md" in content
 
 
@@ -220,6 +332,7 @@ def _content_payload() -> dict:
 def test_output_names_follow_title(tmp_path: Path) -> None:
     payload = _content_payload()
     payload["meta"]["title"] = "我的报告"
+    del payload["meta"]["period"]
     content = tmp_path / "content.json"
     content.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     out = tmp_path / "out"
@@ -227,7 +340,33 @@ def test_output_names_follow_title(tmp_path: Path) -> None:
     pytest.importorskip("docx")
     docx = _run(SKILL / "scripts" / "render_docx.py", content, "--out", out)
     assert docx.returncode == 0, docx.stderr
-    assert (out / "我的报告.docx").is_file()
+    from docx import Document
+
+    assert Document(out / "我的报告.docx").paragraphs[0]._p.xpath(".//wp:docPr/@descr") == ["cecemate-date:2026年11月"]
+
+
+def test_legacy_config_cannot_shorten_word_notice(tmp_path: Path) -> None:
+    pytest.importorskip("docx")
+    from docx import Document
+
+    short = "内容由 AI 生成，请核实重要信息"
+    config = json.loads(CONFIG.read_text(encoding="utf-8"))
+    config["doc"]["disclaimer"]["text"] = short
+    legacy = tmp_path / "legacy.json"
+    legacy.write_text(json.dumps(config), encoding="utf-8")
+    content = tmp_path / "content.json"
+    content.write_text(json.dumps(_content_payload()), encoding="utf-8")
+    for fmt in ("docx", "md"):
+        result = _run(SCRIPTS / f"render_{fmt}.py", content, "--out", tmp_path, "--config", legacy)
+        assert result.returncode == 0, result.stderr
+    path = next(tmp_path.glob("*.docx"))
+    doc = Document(path)
+    notice = next(p for p in doc.paragraphs if p.text.startswith(short))
+    assert notice.text.endswith("据此操作风险自担。")
+    notice.text = short
+    doc.save(path)
+    result = _run(SCRIPTS / "check_doc_required.py", path, "--config", legacy)
+    assert result.returncode != 0 and "D-DISCLAIMER" in result.stderr
 
 
 def test_render_defaults_to_docx_only(tmp_path: Path) -> None:
@@ -239,7 +378,35 @@ def test_render_defaults_to_docx_only(tmp_path: Path) -> None:
 
     result = _run(SKILL / "scripts" / "render.py", content, "--out", out)
     assert result.returncode == 0, result.stderr
-    assert (out / "行业洞察人工智能企业风险研究报告.docx").is_file()
+    path = out / "行业洞察人工智能企业风险研究报告.docx"
+    from docx import Document
+
+    doc = Document(path)
+    text = "\n".join(paragraph.text for paragraph in doc.paragraphs)
+    assert "行业洞察人工智能企业风险研究报告" in text.replace("\n", "")
+    assert doc.paragraphs[0]._p.xpath(".//wp:docPr/@descr") == ["cecemate-date:2026年11月"]
+    assert not doc.paragraphs[1]._p.xpath("./w:pPr/w:framePr")
+    for paragraph in (doc.sections[0].header.paragraphs[0], doc.paragraphs[-1]):
+        assert paragraph._p.xpath(".//wp:anchor/@behindDoc") == ["1"]
+        assert paragraph._p.xpath(".//*[local-name()='imagedata']/@r:id") == paragraph._p.xpath(".//a:blip/@r:embed")
+    assert text.rstrip().endswith("内容由 AI 生成，请核实重要信息。内容由 CeCeMate 智能体生成，可能存在遗漏、滞后或理解偏差；不构成决策依据，据此操作风险自担。")
+    assert text.count("内容由 AI 生成，请核实重要信息") == 1
+    notice = next(p for p in doc.paragraphs if p.text.startswith("内容由 AI"))
+    assert notice.paragraph_format.keep_together
+    assert not notice._p.xpath("./w:pPr/w:shd | ./w:pPr/w:pBdr")
+    assert notice._p.xpath(".//wp:docPr/@descr") == ["cecemate-notice:background"]
+    assert notice._p.xpath(".//wp:positionV/@relativeFrom") == ["line"]
+    assert notice._p.xpath(".//wp:anchor/@behindDoc") == ["1"]
+    assert notice._p.xpath(".//*[local-name()='imagedata']/@r:id") == notice._p.xpath(".//a:blip/@r:embed")
+    from io import BytesIO
+    from PIL import Image
+
+    image_id = notice._p.xpath(".//a:blip/@r:embed")[0]
+    with Image.open(BytesIO(doc.part.related_parts[image_id].blob)) as image:
+        assert image.size == (706 * 4, 60 * 4)
+        assert image.getpixel((0, 0)) == (255, 255, 255)
+        assert image.getpixel((6 * 4, 0)) == (241, 248, 255)
+    assert "中国经济信息社上海总部" not in text
     assert not (out / "行业洞察人工智能企业风险研究报告.html").exists()
     assert not (out / "行业洞察人工智能企业风险研究报告.pdf").exists()
 
@@ -515,10 +682,12 @@ def test_docx_summary_is_unnumbered_and_body_chapters_flow(tmp_path: Path) -> No
     document = Document(out / "分页测试.docx")
     page_breaks = sum(1 for paragraph in document.paragraphs if any(br.attrib.get(qn("w:type")) == "page" for br in paragraph._p.findall(f".//{qn('w:br')}")))
     assert page_breaks == 0
-    assert len(document.sections) == 3
+    assert len(document.sections) == 4
     assert not document.sections[1].footer.paragraphs[0].text
     assert document.sections[1]._sectPr.find(qn("w:pgNumType")) is None
     assert document.sections[2]._sectPr.find(qn("w:pgNumType")).get(qn("w:start")) == "1"
+    assert document.sections[-1]._sectPr.find(qn("w:pgNumType")) is None
+    assert not document.sections[-1].footer.paragraphs[0].text
     assert next(p for p in document.paragraphs if p.text == "摘要").style.name == "TOC Heading"
 
 
@@ -589,6 +758,23 @@ def test_docx_toc_is_updated_before_delivery(tmp_path: Path) -> None:
     assert "TOC" in document
     assert "TOC " not in document.split("</w:sectPr>", 1)[0]
     assert "_Toc" in document
+    from docx import Document
+
+    rendered = Document(out / f"{payload['meta']['title']}.docx")
+    toc = rendered._element.xpath("//w:sdtContent/w:tbl")
+    assert len(toc) == 1
+    row = toc[0].tr_lst[0]
+    label, leader, page = row.tc_lst
+    anchor = label.xpath(".//w:hyperlink/@w:anchor")[0]
+    assert anchor in rendered._element.xpath("//w:bookmarkStart/@w:name")
+    assert leader.xpath(".//w:pBdr/w:bottom/@w:val") == ["dotted"]
+    assert page.xpath(".//w:jc/@w:val") == ["right"]
+    assert page.xpath(".//w:t/text()") == ["1"]
+    assert f"PAGEREF {anchor}" in page.xpath(".//w:instrText/text()")[0]
+    header = rendered.sections[1].header.tables[0]
+    assert header.cell(0, 0)._tc.xpath(".//w:drawing")
+    assert header.cell(0, 1).text == payload["meta"]["title"]
+    assert header.cell(0, 1)._tc.xpath(".//w:jc/@w:val") == ["right"]
     assert "右键更新目录" not in document
     assert "updateFields" in settings
 
@@ -616,13 +802,31 @@ def test_pdf_renderer_round_trip(tmp_path: Path) -> None:
     content.write_text(json.dumps(_content_payload(), ensure_ascii=False), encoding="utf-8")
     out = tmp_path / "pdfout"
 
-    result = _run(SKILL / "scripts" / "render_pdf.py", content, "--out", out)
+    legacy = tmp_path / "legacy.json"
+    config = json.loads(CONFIG.read_text(encoding="utf-8"))
+    config["doc"]["disclaimer"]["text"] = "内容由 AI 生成，请核实重要信息"
+    legacy.write_text(json.dumps(config), encoding="utf-8")
+    result = _run(SKILL / "scripts" / "render_pdf.py", content, "--out", out, "--config", legacy)
     assert result.returncode == 0, result.stderr
     pdf = out / "行业洞察人工智能企业风险研究报告.pdf"
     assert pdf.is_file()
 
     check = _run(SKILL / "scripts" / "check_pdf_required.py", pdf)
     assert check.returncode == 0, check.stderr
+    import fitz
+
+    with fitz.open(pdf) as document:
+        assert document.metadata["keywords"].startswith("cecemate-cover:pair-")
+        assert any("Roboto" in font[3] for font in document[0].get_fonts())
+        notice = "内容由 AI 生成，请核实重要信息。内容由 CeCeMate 智能体生成，可能存在遗漏、滞后或理解偏差；不构成决策依据，据此操作风险自担。"
+        assert "".join(notice.split()) in "".join(document[-2].get_text().split())
+        assert not document[-1].get_text().strip()
+
+    assert _run(SCRIPTS / "render_docx.py", content, "--out", out).returncode == 0
+    result = _run(SCRIPTS / "check_artifact.py", content, "--out", out, "--formats", "docx,pdf")
+    assert result.returncode == 0, result.stderr
+    artifacts = json.loads((out / "artifact_check.json").read_text(encoding="utf-8"))["artifacts"]
+    assert artifacts["docx"]["cover_pair"] == artifacts["pdf"]["cover_pair"]
 
 
 def _numbered_payload(with_toc: bool = False) -> dict:
@@ -799,12 +1003,12 @@ def test_check_artifact_accepts_a_consistent_multi_format_delivery(tmp_path: Pat
     content = _write_numbered_content(tmp_path)
     out = tmp_path / "out"
 
-    render = _run(SCRIPTS / "render.py", content, "--out", out, "--formats", "md,html,docx")
+    receipt = tmp_path / "review" / "artifact_check.json"
+    render = _run(SCRIPTS / "render.py", content, "--out", out, "--formats", "md,html,docx", "--check-report", receipt)
     assert render.returncode == 0, render.stderr
 
-    result = _run(SCRIPTS / "check_artifact.py", content, "--out", out, "--formats", "md,html,docx")
-    assert result.returncode == 0, result.stderr
-    report = json.loads((out / "artifact_check.json").read_text(encoding="utf-8"))
+    assert not (out / "artifact_check.json").exists()
+    report = json.loads(receipt.read_text(encoding="utf-8"))
     assert report["ok"] is True
     assert report["expected"]["headings"] == 4
     assert report["expected"]["tables"] == 1
@@ -812,6 +1016,22 @@ def test_check_artifact_accepts_a_consistent_multi_format_delivery(tmp_path: Pat
     for fmt in ("md", "html", "docx"):
         assert report["artifacts"][fmt]["counts"] == {"headings": 4, "tables": 1, "figures": 1}
         assert report["artifacts"][fmt]["title_found"] is True
+
+
+def test_render_returns_checker_failure_without_printing_a_delivery_path(tmp_path: Path) -> None:
+    payload = _content_payload()
+    payload["blocks"].append({"type": "paragraph", "text": "{{template_placeholder}}"})
+    content = tmp_path / "content.json"
+    content.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    out = tmp_path / "out"
+
+    result = _run(SCRIPTS / "render.py", content, "--out", out, "--formats", "md")
+
+    assert result.returncode == 1
+    assert "A-PLACEHOLDER" in result.stderr
+    assert not result.stdout.strip()
+    report = json.loads((out / "artifact_check.json").read_text(encoding="utf-8"))
+    assert report["ok"] is False
 
 
 def test_check_artifact_reports_missing_artifact(tmp_path: Path) -> None:

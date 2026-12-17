@@ -12,6 +12,9 @@ from io import BytesIO
 from pathlib import Path
 import random
 import re
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from docx import Document
@@ -135,7 +138,13 @@ def _add_behind_page_image(
     pos_x_cm: float = 0.0,
     pos_y_cm: float = 0.0,
 ) -> None:
-    """Insert an image anchored behind page text at exact page coordinates (Word & LibreOffice compatible)."""
+    """Insert an image anchored behind page text at exact page coordinates.
+
+    Uses ECMA-376 mc:AlternateContent:
+    - Word / WPS / LibreOffice take mc:Choice (DrawingML wp:anchor behindDoc="1" relativeFrom="page").
+    - Browser docx-preview takes mc:Fallback (VML v:shape with position:absolute;left/top;z-index:0),
+      so background images never inflate header height or push body content down.
+    """
     run = paragraph.add_run()
     inline_shape = run.add_picture(str(image_path), width=Cm(width_cm), height=Cm(height_cm))
     inline = inline_shape._inline
@@ -148,6 +157,8 @@ def _add_behind_page_image(
     doc_id = doc_pr.get("id", "1") if doc_pr is not None else "1"
     doc_name = doc_pr.get("name", image_path.name) if doc_pr is not None else image_path.name
     graphic = inline.find(qn("a:graphic"))
+    blip = inline.find(".//" + qn("a:blip"))
+    r_id = blip.get(qn("r:embed")) if blip is not None else ""
 
     anchor = parse_xml(
         f'<wp:anchor {nsdecls("wp")} distT="0" distB="0" distL="0" distR="0" '
@@ -164,8 +175,58 @@ def _add_behind_page_image(
         '</wp:anchor>'
     )
     anchor.append(graphic)
-    parent = inline.getparent()
-    parent.replace(inline, anchor)
+    drawing = inline.getparent()
+    drawing.replace(inline, anchor)
+
+    if r_id:
+        mc_ns = (
+            'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" '
+            'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" '
+            'xmlns:v="urn:schemas-microsoft-com:vml" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+            'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+        )
+        vml_style = (
+            f"position:absolute;left:{pos_x_cm:.2f}cm;top:{pos_y_cm:.2f}cm;"
+            f"width:{width_cm:.2f}cm;height:{height_cm:.2f}cm;z-index:0"
+        )
+        alt = parse_xml(
+            f"<mc:AlternateContent {mc_ns}>"
+            '<mc:Choice Requires="wps"/>'
+            "<mc:Fallback>"
+            "<w:pict>"
+            f'<v:shape style="{vml_style}">'
+            f'<v:imagedata r:id="{r_id}"/>'
+            "</v:shape>"
+            "</w:pict>"
+            "</mc:Fallback>"
+            "</mc:AlternateContent>"
+        )
+        choice = alt[0]
+        run_el = drawing.getparent()
+        idx = list(run_el).index(drawing)
+        run_el.remove(drawing)
+        choice.append(drawing)
+        run_el.insert(idx, alt)
+
+
+def _attach_section_background(
+    section: Any,
+    image_path: Path,
+    *,
+    width_cm: float = A4_WIDTH_CM,
+    height_cm: float = A4_HEIGHT_CM,
+) -> None:
+    """Anchor a full-bleed background image in section.header at exact page (0, 0)."""
+    if not image_path.is_file():
+        return
+    section.header.is_linked_to_previous = False
+    bg_p = section.header.paragraphs[0] if section.header.paragraphs else section.header.add_paragraph()
+    bg_p.text = ""
+    bg_p.paragraph_format.space_before = Pt(0)
+    bg_p.paragraph_format.space_after = Pt(0)
+    bg_p.paragraph_format.line_spacing = Pt(1)
+    _add_behind_page_image(bg_p, image_path, width_cm=width_cm, height_cm=height_cm, pos_x_cm=0.0, pos_y_cm=0.0)
 
 
 def _set_cell_shading(cell: Any, fill_hex: str) -> None:
@@ -244,8 +305,15 @@ def _set_row_header(row: Any) -> None:
     tr_pr.append(parse_xml(f'<w:tblHeader {nsdecls("w")}/>'))
 
 
-def _add_pageref_field(paragraph: Any, bookmark_name: str, *, size_pt: float = 10.0, bold: bool = False, color: RGBColor = C_HEADING) -> None:
-    """Insert a dynamic Word PAGEREF field pointing to a heading bookmark."""
+def _add_pageref_field(
+    paragraph: Any,
+    bookmark_name: str,
+    *,
+    size_pt: float = 10.0,
+    bold: bool = False,
+    color: RGBColor = C_HEADING,
+) -> Any:
+    """Insert a dynamic Word PAGEREF field pointing to a heading bookmark and return its cached text run."""
     r1 = paragraph.add_run()
     _set_run_font(r1, size_pt=size_pt, bold=bold, color=color)
     r1._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="begin"/>'))
@@ -261,12 +329,149 @@ def _add_pageref_field(paragraph: Any, bookmark_name: str, *, size_pt: float = 1
     _set_run_font(r3, size_pt=size_pt, bold=bold, color=color)
     r3._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="separate"/>'))
 
-    r4 = paragraph.add_run("01")
+    r4 = paragraph.add_run("—")
     _set_run_font(r4, size_pt=size_pt, bold=bold, color=color)
 
     r5 = paragraph.add_run()
     _set_run_font(r5, size_pt=size_pt, bold=bold, color=color)
     r5._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="end"/>'))
+    return r4
+
+
+def _extract_pdf_pages_text(pdf_path: Path) -> list[str]:
+    """Extract per-page plain text from a rendered PDF using whichever backend is installed."""
+    try:
+        import fitz  # type: ignore[import-untyped]
+
+        with fitz.open(str(pdf_path)) as pdf:
+            return [page.get_text("text") or "" for page in pdf]
+    except Exception:
+        pass
+    try:
+        import pdfplumber  # type: ignore[import-untyped]
+
+        with pdfplumber.open(str(pdf_path)) as pdf:
+            return [(page.extract_text() or "") for page in pdf.pages]
+    except Exception:
+        pass
+    try:
+        from pypdf import PdfReader  # type: ignore[import-untyped]
+
+        reader = PdfReader(str(pdf_path))
+        return [(page.extract_text() or "") for page in reader.pages]
+    except Exception:
+        pass
+    pdftotext = shutil.which("pdftotext")
+    if pdftotext:
+        try:
+            proc = subprocess.run(
+                [pdftotext, str(pdf_path), "-"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout:
+                return proc.stdout.split("\x0c")
+        except Exception:
+            pass
+    return []
+
+
+def _parse_toc_page_numbers(pages_text: list[str], toc_items: list[tuple[int, str, str]]) -> dict[str, str]:
+    """Match LibreOffice-evaluated TOC entries in PDF text back to bookmark -> page number."""
+    if not pages_text or not toc_items:
+        return {}
+    toc_start = None
+    for idx, page_txt in enumerate(pages_text):
+        first_lines = [ln.strip() for ln in page_txt.splitlines() if ln.strip()][:3]
+        if any(ln == "目录" for ln in first_lines):
+            toc_start = idx
+            break
+    if toc_start is None:
+        return {}
+
+    # Collect lines from the TOC page (and a second page if TOC ever spills over, stopping before body)
+    toc_lines: list[str] = []
+    for page_txt in pages_text[toc_start : toc_start + 2]:
+        toc_lines.extend(ln.strip() for ln in page_txt.splitlines() if ln.strip())
+
+    def _norm(s: str) -> str:
+        return re.sub(r"\s+", "", s)
+
+    resolved: dict[str, str] = {}
+    cursor = 0
+    total = len(toc_lines)
+    for _, label, bm_name in toc_items:
+        target = _norm(label)
+        if not target:
+            continue
+        found_idx = None
+        for i in range(cursor, total):
+            cur = _norm(toc_lines[i])
+            if cur == target or (len(target) >= 4 and cur.startswith(target)):
+                found_idx = i
+                break
+            if i + 1 < total and _norm(toc_lines[i] + toc_lines[i + 1]) == target:
+                found_idx = i + 1
+                break
+        if found_idx is None:
+            continue
+        # Look for the page number on the same line (trailing digits) or the immediately following line
+        m_same = re.search(r"(\d+)\s*$", toc_lines[found_idx])
+        if m_same and _norm(toc_lines[found_idx][: m_same.start()]) == target:
+            resolved[bm_name] = m_same.group(1)
+            cursor = found_idx + 1
+        elif found_idx + 1 < total and re.fullmatch(r"\d+", toc_lines[found_idx + 1]):
+            resolved[bm_name] = toc_lines[found_idx + 1]
+            cursor = found_idx + 2
+        else:
+            cursor = found_idx + 1
+    return resolved
+
+
+def _backfill_toc_page_numbers(
+    doc: Document,
+    output_path: Path,
+    toc_items: list[tuple[int, str, str]],
+    pageref_runs: dict[str, Any],
+) -> bool:
+    """Evaluate real PAGEREF page numbers via headless LibreOffice PDF export and write them into the DOCX cache."""
+    if not toc_items or not pageref_runs:
+        return False
+    soffice = shutil.which("soffice") or shutil.which("libreoffice")
+    if not soffice:
+        return False
+    try:
+        with TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            proc = subprocess.run(
+                [soffice, "--headless", "--convert-to", "pdf", "--outdir", str(tmp_path), str(output_path)],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            pdf_path = tmp_path / f"{output_path.stem}.pdf"
+            if proc.returncode != 0 or not pdf_path.is_file():
+                return False
+            pages_text = _extract_pdf_pages_text(pdf_path)
+            resolved = _parse_toc_page_numbers(pages_text, toc_items)
+            if not resolved:
+                return False
+            updated = False
+            for bm_name, page_str in resolved.items():
+                run = pageref_runs.get(bm_name)
+                if run is not None:
+                    run.text = page_str
+                    updated = True
+            if updated:
+                doc.save(str(output_path))
+            return updated
+    except Exception:
+        return False
 
 
 def _add_bookmark(paragraph: Any, bookmark_id: int, bookmark_name: str) -> None:
@@ -692,16 +897,11 @@ def _render_cover_section(
 ) -> None:
     sec = doc.sections[0]
     right_cm = 4.8 if len((title or "").strip()) <= 20 else 2.6
-    _configure_section_a4(sec, top_cm=4.4, bottom_cm=2.0, left_cm=1.52, right_cm=right_cm)
+    _configure_section_a4(sec, top_cm=4.4, bottom_cm=2.0, left_cm=1.52, right_cm=right_cm, header_cm=1.1)
     _clear_header_footer(sec)
 
-    # Full-bleed cover background (bottom-right dual logo already composited at exact Figma coordinates)
-    bg_p = doc.add_paragraph()
-    bg_p.paragraph_format.space_before = Pt(0)
-    bg_p.paragraph_format.space_after = Pt(0)
-    cover_bg = theme_dir / "cover_bg.png"
-    if cover_bg.is_file():
-        _add_behind_page_image(bg_p, cover_bg, width_cm=A4_WIDTH_CM, height_cm=A4_HEIGHT_CM)
+    # Full-bleed cover background anchored in section.header (Choice for Word/LO, absolute VML Fallback for docx-preview)
+    _attach_section_background(sec, theme_dir / "cover_bg.png")
 
     # Date badge matching Figma 6721:84907 (bbox-measured transparent PNG for 4-viewer parity & zero clipping)
     _add_cover_date_pill(doc, month_label)
@@ -725,20 +925,13 @@ def _render_cover_section(
 def _render_summary_section(doc: Document, *, shared_dir: Path, summary_paragraphs: list[str]) -> None:
     sec = doc.add_section(WD_SECTION.NEW_PAGE)
     # Keep right margin open for the Figma light-beam while giving enough width to stay on 1 page
-    _configure_section_a4(sec, top_cm=4.5, bottom_cm=2.2, left_cm=2.3, right_cm=4.8)
+    _configure_section_a4(sec, top_cm=4.5, bottom_cm=2.2, left_cm=2.3, right_cm=4.8, header_cm=1.1)
     _clear_header_footer(sec)
     for el in sec._sectPr.findall(qn("w:pgNumType")):
         sec._sectPr.remove(el)
 
-    # Anchor summary_bg.png in the section header so it repeats automatically if summary ever spans 2 pages
-    summary_bg = shared_dir / "summary_bg.png"
-    if summary_bg.is_file():
-        sec.header.is_linked_to_previous = False
-        bg_p = sec.header.paragraphs[0] if sec.header.paragraphs else sec.header.add_paragraph()
-        bg_p.text = ""
-        bg_p.paragraph_format.space_before = Pt(0)
-        bg_p.paragraph_format.space_after = Pt(0)
-        _add_behind_page_image(bg_p, summary_bg, width_cm=A4_WIDTH_CM, height_cm=A4_HEIGHT_CM)
+    # Anchor summary_bg.png in section.header so it repeats on overflow and aligns at (0, 0) in docx-preview
+    _attach_section_background(sec, shared_dir / "summary_bg.png")
 
     hp = doc.add_paragraph()
     hp.paragraph_format.space_before = Pt(0)
@@ -758,20 +951,15 @@ def _render_summary_section(doc: Document, *, shared_dir: Path, summary_paragrap
         _add_inline_markdown_runs(p, cleaned, size_pt=10.5, color=C_BODY)
 
 
-def _render_toc_section(doc: Document, *, shared_dir: Path, toc_items: list[tuple[int, str, str]]) -> None:
+def _render_toc_section(doc: Document, *, shared_dir: Path, toc_items: list[tuple[int, str, str]]) -> dict[str, Any]:
     sec = doc.add_section(WD_SECTION.NEW_PAGE)
-    _configure_section_a4(sec, top_cm=2.2, bottom_cm=2.0, left_cm=1.6, right_cm=1.6)
+    _configure_section_a4(sec, top_cm=2.2, bottom_cm=2.0, left_cm=1.6, right_cm=1.6, header_cm=1.1)
     _clear_header_footer(sec)
     for el in sec._sectPr.findall(qn("w:pgNumType")):
         sec._sectPr.remove(el)
 
-    bg_p = doc.add_paragraph()
-    bg_p.paragraph_format.space_before = Pt(0)
-    bg_p.paragraph_format.space_after = Pt(0)
-    toc_bg = shared_dir / "toc_bg.png"
-    if toc_bg.is_file():
-        # Figma 6721:84760 is 826x200 -> 21.0cm x 5.08cm at top of page
-        _add_behind_page_image(bg_p, toc_bg, width_cm=A4_WIDTH_CM, height_cm=5.08, pos_x_cm=0.0, pos_y_cm=0.0)
+    # Figma 6721:84760 is 826x200 -> 21.0cm x 5.08cm top banner anchored in header for docx-preview parity
+    _attach_section_background(sec, shared_dir / "toc_bg.png", width_cm=A4_WIDTH_CM, height_cm=5.08)
 
     compact = len(toc_items) > 24
     hp = doc.add_paragraph()
@@ -780,26 +968,60 @@ def _render_toc_section(doc: Document, *, shared_dir: Path, toc_items: list[tupl
     hr = hp.add_run("目录")
     _set_run_font(hr, size_pt=24.0, bold=True, color=C_HEADING)
 
-    # Figma-style TOC entries with dynamic PAGEREF fields (auto-evaluated by Word & LibreOffice)
-    for level, label, bm_name in toc_items:
-        p = doc.add_paragraph()
-        p.paragraph_format.tab_stops.add_tab_stop(Cm(BODY_WIDTH_CM), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
-        if level == 1:
-            p.paragraph_format.left_indent = Cm(0.0)
-            p.paragraph_format.space_before = Pt(4 if compact else 7)
-            p.paragraph_format.space_after = Pt(2 if compact else 3.5)
-            p.paragraph_format.line_spacing = 1.05 if compact else 1.15
-            r = p.add_run(f"{label}\t")
-            _set_run_font(r, size_pt=10.5 if compact else 11.5, bold=True, color=C_HEADING)
-            _add_pageref_field(p, bm_name, size_pt=10.0 if compact else 10.5, bold=True, color=C_HEADING)
-        else:
-            p.paragraph_format.left_indent = Cm(0.9)
-            p.paragraph_format.space_before = Pt(1 if compact else 2)
-            p.paragraph_format.space_after = Pt(1.5 if compact else 2.5)
-            p.paragraph_format.line_spacing = 1.05 if compact else 1.15
-            r = p.add_run(f"{label}\t")
-            _set_run_font(r, size_pt=9.0 if compact else 9.8, bold=False, color=C_TOC_L2)
-            _add_pageref_field(p, bm_name, size_pt=8.8 if compact else 9.5, bold=False, color=C_TOC_L2)
+    # 2-column borderless table with subtle dotted row divider:
+    # aligns titles & page numbers identically in Word, LibreOffice, AND browser docx-preview
+    # (docx-preview collapses right-aligned tab stops + dot leaders into a single em-space).
+    pageref_runs: dict[str, Any] = {}
+    if toc_items:
+        tbl = doc.add_table(rows=len(toc_items), cols=2)
+        tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        _set_table_fixed_width(tbl, BODY_WIDTH_CM)
+        _set_table_borders(
+            tbl,
+            inside_h=("dotted", "6", "C8D4E3"),
+        )
+        col_widths = (BODY_WIDTH_CM - 1.6, 1.6)
+        for row_idx, (level, label, bm_name) in enumerate(toc_items):
+            row = tbl.rows[row_idx]
+            _set_row_cant_split(row)
+            c_title, c_page = row.cells[0], row.cells[1]
+            c_title.width = Cm(col_widths[0])
+            c_page.width = Cm(col_widths[1])
+            c_title.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+            c_page.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+
+            is_l1 = level == 1
+            pad_v = (55 if compact else 85) if is_l1 else (35 if compact else 55)
+            pad_l = 0 if is_l1 else 480  # ~0.85cm indent for level-2 entries
+            _set_cell_margins(c_title, top=pad_v, bottom=pad_v, left=pad_l, right=80)
+            _set_cell_margins(c_page, top=pad_v, bottom=pad_v, left=40, right=0)
+
+            pt = c_title.paragraphs[0]
+            pt.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            pt.paragraph_format.space_before = Pt(0)
+            pt.paragraph_format.space_after = Pt(0)
+            pt.paragraph_format.line_spacing = 1.08 if compact else 1.15
+            rt = pt.add_run(label)
+            _set_run_font(
+                rt,
+                size_pt=(10.5 if compact else 11.5) if is_l1 else (9.0 if compact else 9.8),
+                bold=is_l1,
+                color=C_HEADING if is_l1 else C_TOC_L2,
+            )
+
+            pp = c_page.paragraphs[0]
+            pp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            pp.paragraph_format.space_before = Pt(0)
+            pp.paragraph_format.space_after = Pt(0)
+            pp.paragraph_format.line_spacing = 1.08 if compact else 1.15
+            pageref_runs[bm_name] = _add_pageref_field(
+                pp,
+                bm_name,
+                size_pt=(10.0 if compact else 10.5) if is_l1 else (8.8 if compact else 9.5),
+                bold=is_l1,
+                color=C_HEADING if is_l1 else C_TOC_L2,
+            )
+    return pageref_runs
 
 
 def _render_body_section(
@@ -901,7 +1123,7 @@ def _render_back_cover_section(doc: Document, *, theme_dir: Path) -> None:
     p.paragraph_format.line_spacing = 1.0
     back_bg = theme_dir / "back_cover.png"
     if back_bg.is_file():
-        # Page-anchored full-bleed back cover (zero white margin, no trailing blank page)
+        # Page-anchored full-bleed back cover (Choice for Word/LO, absolute VML Fallback for docx-preview)
         _add_behind_page_image(p, back_bg, width_cm=A4_WIDTH_CM, height_cm=A4_HEIGHT_CM)
 
 
@@ -913,6 +1135,7 @@ def render_risk_docx(
     summary_paragraphs: list[str] | None = None,
     include_toc: bool = True,
     themes_dir: Path | None = None,
+    resolve_toc_pages: bool = True,
 ) -> dict[str, Any]:
     """Render a complete A4 Word report (Cover -> Summary -> TOC -> Body -> Back Cover).
 
@@ -973,14 +1196,15 @@ def render_risk_docx(
             blk["_bm_name"] = f"_sec_h_{bm_seq}"
 
     # 3. TOC Page (matching Figma 6721:82664; lists numbered body chapters & appendices)
+    toc_items: list[tuple[int, str, str]] = []
+    pageref_runs: dict[str, Any] = {}
     if include_toc:
-        toc_items: list[tuple[int, str, str]] = []
         for blk in numbered_blocks:
             if blk.get("type") == "heading":
                 lvl = int(blk.get("level") or 1)
                 if lvl in (1, 2) and blk.get("_bm_name"):
                     toc_items.append((lvl, str(blk.get("_display_text") or blk.get("text") or ""), str(blk["_bm_name"])))
-        _render_toc_section(doc, shared_dir=shared_dir, toc_items=toc_items)
+        pageref_runs = _render_toc_section(doc, shared_dir=shared_dir, toc_items=toc_items)
 
     # 4. Body Pages (uniform header/footer matching previous cecemate-format)
     _render_body_section(
@@ -995,9 +1219,13 @@ def render_risk_docx(
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     doc.save(str(output_path))
+    toc_pages_resolved = False
+    if include_toc and resolve_toc_pages and toc_items:
+        toc_pages_resolved = _backfill_toc_page_numbers(doc, output_path, toc_items, pageref_runs)
     return {
         "theme": chosen_theme,
         "output": str(output_path),
         "has_summary": bool(sum_paras),
         "has_toc": bool(include_toc),
+        "toc_pages_resolved": toc_pages_resolved,
     }

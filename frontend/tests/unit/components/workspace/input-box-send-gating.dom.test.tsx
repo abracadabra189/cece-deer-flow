@@ -340,11 +340,11 @@ describe("InputBox send gating (runs:create)", () => {
   it("keeps send enabled for an unresolved permission list (default)", async () => {
     const onSubmit = rs.fn();
     const { container } = renderComposer({ onSubmit });
+    typeText(container, "hello");
 
     const submit = getSubmitButton(container);
     expect(submit.disabled).toBe(false);
 
-    typeText(container, "hello");
     const form = container.querySelector("form");
     if (!(form instanceof HTMLFormElement)) {
       throw new Error("composer form not rendered");

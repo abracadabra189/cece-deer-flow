@@ -175,21 +175,38 @@
   .toc-level-3 { padding-left: 2.4em; }
 
   .disclaimer {
+    /* Figma 119:870, scaled from 706px to the 17.18cm body width. */
     margin: 12pt 0 0;
-    padding: 12pt 0 0;
-    border-top: 0.5pt solid #E0E6EB;
-    font-family: "Noto Sans CJK SC", "Noto Sans CJK JP", sans-serif;
-    font-size: 9pt;
-    font-weight: 700;
-    line-height: 1.45;
+    padding: 5.52pt 8.28pt;
+    background: #F1F8FF;
+    border-radius: 4.14pt;
+    font-family: "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    font-size: 9.66pt;
+    letter-spacing: 0.15pt;
+    font-weight: 400;
+    line-height: 15.18pt;
+    text-align: justify;
     color: #282B2E;
     text-indent: 0;
     break-inside: avoid;
   }
   .page-break { break-before: page; }
+  @page artwork {
+    size: A4;
+    margin: 0;
+    @top-left { content: none; }
+    @top-right { content: none; }
+    @bottom-right { content: none; }
+  }
+  @page artwork:first { counter-reset: page 0; }
+  .artwork { position: relative; page: artwork; height: 296.9mm; }
+  .artwork-back { break-before: page; }
+  .artwork img, .artwork-text { position: absolute; }
+  .artwork-text { margin: 0; line-height: 1.15; text-indent: 0; white-space: nowrap; }
 </style>
 </head>
 <body>
+<!-- cover:start -->
 <section class="cover">
   <img class="cover-logo" src="{{LOGO_SRC}}" alt="行业洞察logo">
   <div class="cover-title">{{TITLE}}</div>
@@ -197,10 +214,12 @@
   <div class="cover-meta">{{META}}</div>
   <div class="cover-date"><span>{{DATE}}</span><span>{{VERSION}}</span></div>
 </section>
+<!-- cover:end -->
 <div class="runhead"><img src="{{LOGO_SRC}}" alt="行业洞察logo"></div>
 <section class="body-start">
 {{CONTENT}}
 <div class="disclaimer">{{DISCLAIMER}}</div>
 </section>
+{{BACK_COVER}}
 </body>
 </html>

@@ -42,7 +42,6 @@ from deerflow.persistence.bootstrap import (
     _get_alembic_config,
     _get_head_revision,
     _run_baseline_create_all_sync,
-    _stamp,
     _upgrade,
     bootstrap_schema,
 )
@@ -68,19 +67,29 @@ def test_migration_tree_has_one_expected_head() -> None:
 
 @pytest.mark.parametrize(
     "parent_revision",
-    ("0060_coordination_run_settings", "cece_ext_ticket_merge_20261117"),
+    (
+        "0060_coordination_run_settings",
+        "cece_ext_ticket_merge_20261117",
+        "cece_merge_0064_20261201",
+        "0067_batch_item_provider_backoff",
+    ),
 )
+@pytest.mark.parametrize("backend", ["sqlite", "postgres"])
 @asyncio_test
-async def test_merge_head_upgrades_from_each_parent_revision(tmp_path: Path, parent_revision: str) -> None:
+async def test_merge_head_upgrades_from_each_parent_revision(tmp_path: Path, parent_revision: str, backend: str) -> None:
     """Both histories deployed before the merge point can advance safely."""
-    engine = create_async_engine(_url(tmp_path, f"{parent_revision}.db"))
+    engine, schema = await _drift_engine(tmp_path, backend)
     try:
-        config = _get_alembic_config(engine)
-        await asyncio.to_thread(_stamp, config, parent_revision)
+        config = _get_alembic_config(engine, postgres_schema=schema or None)
+        await asyncio.to_thread(_upgrade, config, parent_revision)
+        assert await _alembic_version(engine) == parent_revision
         await asyncio.to_thread(_upgrade, config, HEAD)
 
         assert await _alembic_version(engine) == HEAD
     finally:
+        if schema:
+            async with engine.begin() as conn:
+                await conn.execute(sa.text(f'DROP SCHEMA "{schema}" CASCADE'))
         await engine.dispose()
 
 
@@ -1100,13 +1109,7 @@ async def test_legacy_backfill_duplicate_channel_connections_does_not_crash(
 
 class TestDecideState:
     def test_empty(self):
-        assert _decide_state({"has_alembic_version": False, "has_deerflow_tables": False}) == "empty"
-
-    def test_empty_with_unrelated_tables(self):
-        # LangGraph checkpointer tables present but DeerFlow has nothing yet.
-        # ``has_deerflow_tables`` is derived from the metadata intersection in
-        # production, so the only thing the decision function needs is the
-        # bool itself.
+        # A fresh DB and one with only unrelated tables both have no managed tables.
         assert _decide_state({"has_alembic_version": False, "has_deerflow_tables": False}) == "empty"
 
     def test_legacy(self):

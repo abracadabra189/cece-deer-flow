@@ -118,8 +118,8 @@ def main():
                     expected_fields = {}
             title_match = re.search(r'<h1>(.*?)</h1>', text, re.S)
             expected_enterprise = re.sub(r'（\d{6}[^）]*）$', '', str(expected_fields.get('enterprise', ''))).strip()
-            if not title_match or title_match.group(1) != expected_enterprise + '信贷财务分析报告':
-                errors.append("报告总标题必须为企业全称＋信贷财务分析报告")
+            if not title_match or title_match.group(1) != expected_enterprise + '对公营销财务初筛报告':
+                errors.append("报告总标题必须为企业全称＋对公营销财务初筛报告")
             for item in [x for group in expected_fields.get("fraudScans", {}).values() for x in group.get("scans", [])]:
                 label, css = {"attention":("需要关注","attention"),"unknown":("无法判断","unknown"),"clear":("未见异常信号","clear")}[item.get("status")]
                 card = re.search(rf'<article class="fraud-scan-card [^"]+" id="{re.escape(item.get("id", ""))}"(.*?)</article>', text, re.S)
