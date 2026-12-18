@@ -518,8 +518,8 @@ def build_content_document(
             "caption": "",
             "source": None,
             "columns": [
-                {"label": "序号", "align": "left", "width_cm": 1.05},
-                {"label": "企业名称", "align": "left", "width_cm": 5.15},
+                {"label": "序号", "align": "center", "width_cm": 0.95},
+                {"label": "企业名称", "align": "left", "width_cm": 5.25},
                 {"label": "注册地", "align": "left", "width_cm": 2.65},
                 {"label": "所属行业", "align": "center", "width_cm": 2.45},
                 {"label": "细分行业", "align": "center", "width_cm": 2.45},
@@ -563,8 +563,8 @@ def build_content_document(
                 "caption": "",
                 "source": None,
                 "columns": [
-                    {"label": "序号", "align": "left", "width_cm": 1.15},
-                    {"label": "企业名称", "align": "left", "width_cm": 4.75},
+                    {"label": "序号", "align": "center", "width_cm": 0.95},
+                    {"label": "企业名称", "align": "left", "width_cm": 4.95},
                     {"label": "成立日期", "align": "center", "width_cm": 2.40},
                     {"label": "注册资本", "align": "right", "width_cm": 2.50},
                     {"label": "法定代表人", "align": "center", "width_cm": 2.20},

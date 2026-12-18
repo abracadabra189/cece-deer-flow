@@ -285,7 +285,7 @@ def _set_table_borders(
     tbl_pr.append(parse_xml(xml))
 
 
-def _set_table_fixed_width(table: Any, width_cm: float) -> None:
+def _set_table_fixed_width(table: Any, width_cm: float, col_widths_cm: list[float] | tuple[float, ...] | None = None) -> None:
     tbl_pr = table._tbl.tblPr
     for tag in ("w:tblW", "w:tblLayout"):
         for el in tbl_pr.findall(qn(tag)):
@@ -293,6 +293,14 @@ def _set_table_fixed_width(table: Any, width_cm: float) -> None:
     w_dxa = int(round(width_cm * 566.929))
     tbl_pr.append(parse_xml(f'<w:tblW {nsdecls("w")} w:w="{w_dxa}" w:type="dxa"/>'))
     tbl_pr.append(parse_xml(f'<w:tblLayout {nsdecls("w")} w:type="fixed"/>'))
+    if col_widths_cm:
+        tbl_grid = table._tbl.tblGrid
+        if tbl_grid is not None:
+            for gc in list(tbl_grid):
+                tbl_grid.remove(gc)
+            for cw in col_widths_cm:
+                cw_dxa = max(120, int(round(cw * 566.929)))
+                tbl_grid.append(parse_xml(f'<w:gridCol {nsdecls("w")} w:w="{cw_dxa}"/>'))
 
 
 def _set_row_cant_split(row: Any) -> None:
@@ -1082,6 +1090,7 @@ def _add_styled_table(
     raw_widths = [float(c.get("width_cm") or (BODY_WIDTH_CM / max(1, ncols))) for c in columns]
     total_raw = sum(raw_widths) or BODY_WIDTH_CM
     scaled_widths = [w * BODY_WIDTH_CM / total_raw for w in raw_widths]
+    _set_table_fixed_width(tbl, BODY_WIDTH_CM, col_widths_cm=scaled_widths)
 
     # Header row
     hdr_row = tbl.rows[0]
@@ -1089,7 +1098,7 @@ def _add_styled_table(
     _set_row_cant_split(hdr_row)
     hdr_fill = "F5F8FB" if is_appendix else HEX_TBL_HEADER
     hdr_pad_v = 125 if is_appendix else 110
-    hdr_pad_h = 100 if is_appendix else 110
+    hdr_pad_h = 75 if is_appendix else 110
     for c_idx, col in enumerate(columns):
         cell = hdr_row.cells[c_idx]
         cell.width = Cm(scaled_widths[c_idx])
@@ -1110,7 +1119,7 @@ def _add_styled_table(
 
     # Data rows
     row_pad_v = 100 if is_appendix else 95
-    row_pad_h = 100 if is_appendix else 110
+    row_pad_h = 75 if is_appendix else 110
     zebra_fill = "FBFBFC" if is_appendix else HEX_TBL_ZEBRA
     for r_idx, row_vals in enumerate(rows):
         row_obj = tbl.rows[r_idx + 1]
@@ -1440,6 +1449,7 @@ def _render_toc_section(doc: Document, *, shared_dir: Path, toc_items: list[tupl
             inside_v=white_edge,
         )
         col_widths = (BODY_WIDTH_CM - 1.6, 1.6)
+        _set_table_fixed_width(tbl, BODY_WIDTH_CM, col_widths_cm=col_widths)
         for row_idx, (level, label, bm_name) in enumerate(toc_items):
             row = tbl.rows[row_idx]
             _set_row_cant_split(row)
