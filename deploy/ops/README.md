@@ -250,6 +250,9 @@ million tokens. It is applied when a usage bucket carries
 - `/threads/{thread_id}` — the message timeline: user input, assistant answers,
   and collapsed tool results.
 
+Use the date buttons for 7, 14, or 30 days, or open **更多筛选** for a user, source
+or custom period. Reset returns to seven days within the current organization.
+
 The home page shows daily run outcomes and distinct users per day. Missing days
 are shown as zero, and the selected rolling window can include partial first
 and last calendar days. Interrupted runs are tracked separately from failures

@@ -1106,7 +1106,7 @@ async def trends(
         recent.append('<tr><td colspan="4" class="muted">所选范围内没有失败或超时。</td></tr>')
     stale = int(summary["stale"] or 0)
     stale_url = href("/abnormal", view="performance") + "#stale-runs"
-    attention = f'<p><a href="{esc(stale_url)}">有 {stale} 次未结束的运行超过 30 分钟没有更新</a></p>' if stale else ""
+    attention = f'<p class="home-attention"><a href="{esc(stale_url)}">有 {stale} 次未结束的运行超过 30 分钟没有更新</a></p>' if stale else ""
 
     today = datetime.now(TZ).date()
     by_day = {row["day"]: row for row in daily}
@@ -1121,37 +1121,52 @@ async def trends(
         for day, row in zip(reversed(dates), reversed(counts))
     ]
     filter_labels = [
+        f"近 {days} 天" if days not in (7, 14, 30) else "",
         f"用户 {who.strip()}" if who.strip() else ("指定用户" if user else ""),
         f"来源 {origin_label(origin)}" if origin else "",
     ]
-    active_filters = " · ".join(label for label in filter_labels if label)
-    active_text = f'<p class="muted">当前筛选 · {esc(active_filters)}</p>' if active_filters else ""
-    presets = day_presets(days, filters, presets=((7, "近 7 天"), (14, "近 14 天"), (30, "近 30 天")))
+    selected = "".join(f'<span>{esc(label)}</span>' for label in filter_labels if label)
+    active_text = f'<div class="home-filter-state"><b>当前筛选</b>{selected}</div>' if selected else ""
+    preset_links = []
+    for period in (7, 14, 30):
+        current = ' aria-current="true"' if days == period else ""
+        preset_links.append(f'<a href="{esc(href("/", days=period))}"{current}>近 {period} 天</a>')
+    reset_href = "/?org=1" if org else "/"
     body = f"""
-<div class="top"><h1>CeCeMate 运营台</h1><div class="muted">{esc(ENV or "224")}</div></div>
-<div class="home-period">{presets}</div>
-<details class="home-details"{' open' if active_filters or days not in (7, 14, 30) else ''}>
-  <summary>更多筛选</summary>
-  <form class="filters" method="get">
-    {'<input type="hidden" name="org" value="1">' if org else ""}
-    <input type="hidden" name="user" value="{esc(user)}">
-    <label>天数<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}"></label>
-    <label>姓名 / 编码 / 邮箱<input name="who" value="{esc(who)}"></label>
-    <label>来源<select name="origin">{origin_options(origin)}</select></label>
-    <button type="submit">筛选</button>
-  </form>
-</details>
-{active_text}
-{cards}
-<h2>最近异常</h2>
-{attention}
-<div class="table-scroll"><table>
-<thead><tr><th>开始时间</th><th>用户</th><th>会话</th><th>状态与原因</th></tr></thead>
-<tbody>{"".join(recent)}</tbody></table></div>
-<p><a href="{esc(href('/runs', status='failure'))}">查看全部失败与超时</a> · <a href="{esc(href('/abnormal'))}">前往异常排查</a></p>
-<h2>每日使用情况</h2>
-<p class="muted">近 {days} 天 · 首尾日期可能只含部分数据 · 今日截至当前</p>
-<div class="charts">
+<div class="top home-title"><h1>CeCeMate 运营台</h1><span>{esc(ENV or "224")}</span></div>
+<section class="home-toolbar" aria-label="首页筛选">
+  <div class="home-period" role="group" aria-label="统计时间">{''.join(preset_links)}</div>
+  <a class="home-reset" href="{reset_href}">重置</a>
+  <details class="home-advanced">
+    <summary>更多筛选</summary>
+    <form class="filters home-filter-form" method="get">
+      {'<input type="hidden" name="org" value="1">' if org else ""}
+      <input type="hidden" name="user" value="{esc(user)}">
+      <label>姓名 / 编码 / 邮箱<input name="who" value="{esc(who)}"></label>
+      <label>来源<select name="origin">{origin_options(origin)}</select></label>
+      <label>自定义天数<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" required></label>
+      <button type="submit">应用筛选</button>
+    </form>
+  </details>
+  {active_text}
+</section>
+<div class="home-metrics{' has-failures' if failed else ''}">{cards}</div>
+<section class="home-panel" aria-labelledby="home-recent-issues">
+  <div class="home-panel-heading">
+    <h2 id="home-recent-issues">最近异常</h2>
+    <div class="home-panel-links"><a href="{esc(href('/runs', status='failure'))}">查看全部失败与超时</a><a href="{esc(href('/abnormal'))}">前往异常排查</a></div>
+  </div>
+  {attention}
+  <div class="table-scroll"><table>
+  <thead><tr><th>开始时间</th><th>用户</th><th>会话</th><th>状态与原因</th></tr></thead>
+  <tbody>{"".join(recent)}</tbody></table></div>
+</section>
+<section class="home-activity" aria-labelledby="home-daily-use">
+<div class="home-panel-heading">
+  <h2 id="home-daily-use">每日使用情况</h2>
+  <p class="muted">近 {days} 天 · 首尾日期可能只含部分数据 · 今日截至当前</p>
+</div>
+<div class="charts home-charts">
   <section class="chart-card"><h3>每日运行</h3><div class="chart-scroll">{run_chart}</div>
     <div class="chart-legend"><span><i style="background:var(--blue)"></i>成功</span><span><i style="background:var(--bad)"></i>失败 / 超时</span><span><i style="background:var(--warn)"></i>中断</span></div>
   </section>
@@ -1163,6 +1178,7 @@ async def trends(
   <thead><tr><th>日期</th><th>运行次数</th><th>成功</th><th>失败 / 超时</th><th>中断</th><th>活跃用户</th></tr></thead>
   <tbody>{"".join(daily_rows)}</tbody></table></div>
 </details>
+</section>
 """
     return page_shell(request, "首页", body, "trends", org, scope_note(org_ids, org_total))
 

@@ -104,6 +104,11 @@ def test_home_renders_small_volume_summary_and_preserves_scope(monkeypatch) -> N
     assert "/users?days=7&amp;origin=schedule&amp;org=1&amp;active=1" in page
     assert "/usage?days=7&amp;origin=schedule&amp;org=1" in page
     assert "/abnormal?days=7&amp;origin=schedule&amp;org=1&amp;view=performance#stale-runs" in page
+    assert '/?days=14&amp;origin=schedule&amp;org=1">近 14 天</a>' in page
+    assert 'aria-current="true">近 7 天</a>' in page
+    assert '<a class="home-reset" href="/?org=1">重置</a>' in page
+    assert '<details class="home-advanced">' in page and "应用筛选" in page
+    assert "当前筛选" in page and "来源 定时任务" in page
     assert page.count('class="chart-card"') == 2
     assert f'<td>{(today - timedelta(days=1)):%m-%d}</td><td>0</td>' in page
 
