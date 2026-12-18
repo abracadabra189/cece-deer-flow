@@ -218,10 +218,11 @@ export function WelcomeExamples({
   const { featuredSkills, isLoading, error } = useFeaturedSkills();
   const [starting, setStarting] = useState(false);
   const [firstIndex, setFirstIndex] = useState(0);
+  const endIndex = firstIndex + VISIBLE_FEATURED_SKILLS;
   const canSlide = featuredSkills.length > VISIBLE_FEATURED_SKILLS;
   const [viewportRef, carousel] = useEmblaCarousel({
     align: "start",
-    loop: true,
+    loop: false,
     slidesToScroll: 1,
     breakpoints: {
       "(max-width: 767px)": { axis: "y" },
@@ -269,10 +270,8 @@ export function WelcomeExamples({
       >
         <div className="home-examples-track">
           {featuredSkills.map((skill, index) => {
-            const position =
-              (index - firstIndex + featuredSkills.length) %
-              featuredSkills.length;
-            const visible = !canSlide || position < VISIBLE_FEATURED_SKILLS;
+            const visible =
+              !canSlide || (index >= firstIndex && index < endIndex);
             return (
               <div
                 className="home-examples-slide"
@@ -294,11 +293,13 @@ export function WelcomeExamples({
         <div className="home-examples-controls">
           <button
             aria-label="上一个热门技能"
+            disabled={firstIndex === 0}
             onClick={() => carousel?.scrollPrev()}
             type="button"
           />
           <button
             aria-label="下一个热门技能"
+            disabled={endIndex >= featuredSkills.length}
             onClick={() => carousel?.scrollNext()}
             type="button"
           />
