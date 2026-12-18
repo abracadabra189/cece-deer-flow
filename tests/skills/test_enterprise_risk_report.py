@@ -735,10 +735,10 @@ def test_p0_renderer_and_template_fixes(tmp_path: Path) -> None:
     assert "position:absolute;left:0.00cm;top:0.00cm" in doc.paragraphs[-1]._p.xml
     assert "back_cover.png" in doc.paragraphs[-1]._p.xml
 
-    # TOC table has zero borders / no dotted leader guide lines for cross-viewer parity
+    # TOC table uses 0.25pt white borders (no dotted guide lines, suppresses Word/WPS dashed gridlines)
     toc_tbl_xml = doc.tables[0]._tbl.xml
     assert "dotted" not in toc_tbl_xml
-    assert 'w:val="none"' in toc_tbl_xml
+    assert 'w:color="FFFFFF"' in toc_tbl_xml
 
     # 5. TOC page-number parser maps LibreOffice PDF text cleanly back to bookmark -> page number
     sample_pdf_pages = [

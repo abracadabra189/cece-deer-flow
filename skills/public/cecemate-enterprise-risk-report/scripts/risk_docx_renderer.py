@@ -1417,18 +1417,28 @@ def _render_toc_section(doc: Document, *, shared_dir: Path, toc_items: list[tupl
     compact = len(toc_items) > 24
     hp = doc.add_paragraph()
     hp.paragraph_format.space_before = Pt(4)
-    hp.paragraph_format.space_after = Pt(20 if compact else 28)
+    hp.paragraph_format.space_after = Pt(28 if compact else 36)
     hr = hp.add_run("目录")
     _set_run_font(hr, size_pt=24.0, bold=True, color=C_HEADING)
 
-    # 2-column completely borderless table (no dotted leader/guide lines):
-    # aligns titles & page numbers identically across Word, WPS, LibreOffice, PDF, and browser docx-preview.
+    # 2-column table with 0.25pt solid white (#FFFFFF) borders:
+    # - keeps titles & right-aligned page numbers aligned identically in Word, WPS, LibreOffice, PDF, and docx-preview
+    # - suppresses Word/WPS dashed "View Gridlines" (表格虚框) that appear on w:val="none" borderless tables.
     pageref_runs: dict[str, Any] = {}
     if toc_items:
         tbl = doc.add_table(rows=len(toc_items), cols=2)
         tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
         _set_table_fixed_width(tbl, BODY_WIDTH_CM)
-        _set_table_borders(tbl)
+        white_edge = ("single", "2", "FFFFFF")
+        _set_table_borders(
+            tbl,
+            top=white_edge,
+            bottom=white_edge,
+            left=white_edge,
+            right=white_edge,
+            inside_h=white_edge,
+            inside_v=white_edge,
+        )
         col_widths = (BODY_WIDTH_CM - 1.6, 1.6)
         for row_idx, (level, label, bm_name) in enumerate(toc_items):
             row = tbl.rows[row_idx]
