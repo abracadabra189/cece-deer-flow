@@ -740,6 +740,13 @@ def test_p0_renderer_and_template_fixes(tmp_path: Path) -> None:
     assert "dotted" not in toc_tbl_xml
     assert 'w:color="FFFFFF"' in toc_tbl_xml
 
+    # Focus enterprise subsections (重要动态 / 股东结构 / 业务布局 / 风险分析) are flush-left (no indent)
+    focus_paras = [p for p in doc.paragraphs if "事件还原：" in p.text or "实际控制人：" in p.text]
+    assert focus_paras
+    for fp in focus_paras:
+        assert not fp.paragraph_format.first_line_indent or fp.paragraph_format.first_line_indent.cm == 0.0
+        assert not fp.paragraph_format.left_indent or fp.paragraph_format.left_indent.cm == 0.0
+
     # 5. TOC page-number parser maps LibreOffice PDF text cleanly back to bookmark -> page number
     sample_pdf_pages = [
         "封面",

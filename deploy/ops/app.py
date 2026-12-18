@@ -35,6 +35,8 @@ from queries import (
     ERROR_DAILY,
     ERROR_GROUPS,
     ERROR_RECENT,
+    HOME_RECENT_FAILURES,
+    HOME_SUMMARY,
     OUTLIER_CALLS,
     OUTLIER_SECONDS,
     OUTLIER_STATS,
@@ -48,8 +50,6 @@ from queries import (
     STALE_RUNS,
     TREND_DAILY,
     TREND_DURATIONS,
-    TREND_MODELS,
-    TREND_ORIGINS,
     TREND_PERCENTILES,
     build_runs_filter,
 )
@@ -648,7 +648,7 @@ async def index(
 
     body = f"""
 <div class="top">
-  <div><h1>运营台</h1><div class="muted">只读 · 页面生成 {datetime.now(TZ).strftime("%Y-%m-%d %H:%M")}</div></div>
+  <div><h1>运行记录</h1><div class="muted">只读 · 页面生成 {datetime.now(TZ).strftime("%Y-%m-%d %H:%M")}</div></div>
 </div>
 {cards}
 {who_notice}
@@ -674,6 +674,7 @@ async def index(
     <select name="status">
       <option value="" {"selected" if not status else ""}>全部</option>
       <option value="success" {"selected" if status == "success" else ""}>成功</option>
+      <option value="failure" {"selected" if status == "failure" else ""}>失败 / 超时</option>
       <option value="failed" {"selected" if status == "failed" else ""}>失败 / 中断</option>
       <option value="running" {"selected" if status == "running" else ""}>运行中</option>
       <option value="error" {"selected" if status == "error" else ""}>仅错误</option>
@@ -705,41 +706,39 @@ async def index(
 
 
 @app.get("/users", response_class=HTMLResponse)
-async def users(request: Request, days: int = Query(7), who: str = "", org: int = 0) -> HTMLResponse:
+async def users(request: Request, days: int = Query(7), who: str = "", org: int = 0, user: str = "", origin: str = "", active: int = 0) -> HTMLResponse:
     days = clamp_days(days)
     org_ids: list[str] = []
     org_total = 0
     try:
+        codes, emails, names, _ = await user_code_map()
+        who_ids = resolve_user_ids(who, codes, emails, names) if who.strip() else None
+        if org:
+            org_ids, org_total = await org_member_ids()
+            who_ids = narrow_ids(who_ids, set(org_ids))
+        where_sql, params = build_runs_filter(days=days, origin=origin)
         rows = await fetch(
-            """
+            f"""
             SELECT u.id, u.email, u.system_role, u.disabled, u.created_at,
                    count(r.run_id) AS runs,
                    coalesce(sum(r.total_tokens), 0) AS tokens,
                    count(*) FILTER (WHERE r.status IN ('error', 'timeout', 'interrupted')) AS failed,
                    max(r.created_at) AS last_run
             FROM users u
-            LEFT JOIN runs r
-              ON r.user_id = u.id
-             AND r.operation_kind = 'run'
-             AND r.created_at >= now() - make_interval(days => CAST(:days AS int))
+            LEFT JOIN runs r ON r.user_id = u.id AND {where_sql}
+            WHERE (:user = '' OR u.id = :user)
+              AND (CAST(:who_ids AS text) IS NULL OR u.id = ANY(string_to_array(:who_ids, ',')))
             GROUP BY u.id, u.email, u.system_role, u.disabled, u.created_at
+            HAVING (NOT :active OR count(r.run_id) > 0)
             ORDER BY runs DESC, last_run DESC NULLS LAST
             LIMIT 500
             """,
-            days=days,
+            **params, user=user, who_ids=who_ids, active=bool(active),
         )
-        codes, _, names, _ = await user_code_map()
-        if org:
-            org_ids, org_total = await org_member_ids()
-            allowed = set(org_ids)
-            rows = [row for row in rows if str(row["id"]) in allowed]
     except Exception as exc:  # noqa: BLE001
         return page_shell(request, "用户", error_box(exc), "users", org)
 
-    if who.strip():
-        needle = who.strip().lower()
-        rows = [row for row in rows if needle in str(row["email"] or "").lower() or needle in codes.get(str(row["id"]), "") or needle in names.get(str(row["id"]), "").lower()]
-
+    drilldown = urlencode(query_pairs(with_org({"days": days, "origin": origin}, org)))
     body_rows = []
     for row in rows:
         user_id = str(row["id"])
@@ -751,12 +750,12 @@ async def users(request: Request, days: int = Query(7), who: str = "", org: int 
         secondary = f'<div class="muted">{esc(detail)}</div>' if detail else ""
         body_rows.append(
             f"""<tr>
-  <td{watch_cell(watched, "")}><a href="/runs?user={esc(user_id)}{"&org=1" if org else ""}">{watch_span(label, watched)}</a>{secondary}</td>
+  <td{watch_cell(watched, "")}><a href="/runs?user={esc(user_id)}&amp;{esc(drilldown)}">{watch_span(label, watched)}</a>{secondary}</td>
   <td class="nowrap">{esc(row["system_role"])}</td>
   <td class="nowrap">{"已禁用" if row["disabled"] else "正常"}</td>
   <td class="nowrap">{int(row["runs"] or 0)}</td>
   <td class="nowrap">{fmt_tokens(row["tokens"])}</td>
-  <td class="nowrap"><a href="/runs?user={esc(user_id)}&status=failed&days={days}{"&org=1" if org else ""}">{int(row["failed"] or 0)}</a></td>
+  <td class="nowrap"><a href="/runs?user={esc(user_id)}&amp;status=failed&amp;{esc(drilldown)}">{int(row["failed"] or 0)}</a></td>
   <td class="nowrap" title="{fmt_dt(row["last_run"])}">{fmt_relative(row["last_run"])}</td>
 </tr>"""
         )
@@ -767,7 +766,10 @@ async def users(request: Request, days: int = Query(7), who: str = "", org: int 
 <div class="top"><h1>用户</h1><div class="muted">近 {days} 天 · 按活跃度排序</div></div>
 <form class="filters" method="get">
   {'<input type="hidden" name="org" value="1">' if org else ""}
-  <label>天数{day_presets(days, with_org({"who": who}, org), "/users")}<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" style="width:80px"></label>
+  <input type="hidden" name="user" value="{esc(user)}">
+  <label>来源<select name="origin">{origin_options(origin)}</select></label>
+  <label><input name="active" type="checkbox" value="1" {"checked" if active else ""}>仅活跃用户</label>
+  <label>天数{day_presets(days, with_org({"who": who, "user": user, "origin": origin, "active": active or ""}, org), "/users")}<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" style="width:80px"></label>
   <label>名字 / 编码 / 邮箱<input name="who" value="{esc(who)}" placeholder="如 张三 / sh02311" style="width:220px"></label>
   <button type="submit">筛选</button>
 </form>
@@ -810,7 +812,7 @@ async def abnormal(
     view: str = "failures",
 ) -> HTMLResponse:
     if view == "performance":
-        return await outliers_view(request, days=days, who=who, user=user, org=org)
+        return await outliers_view(request, days=days, who=who, user=user, origin=origin, org=org)
     return await errors_view(request, days=days, who=who, user=user, origin=origin, org=org)
 
 
@@ -941,7 +943,7 @@ async def errors_view(
     return page_shell(request, "异常", body, "abnormal", org, scope_note(org_ids, org_total))
 
 
-async def outliers_view(request: Request, days: int = Query(7), who: str = "", user: str = "", org: int = 0) -> HTMLResponse:
+async def outliers_view(request: Request, days: int = Query(7), who: str = "", user: str = "", org: int = 0, origin: str = "") -> HTMLResponse:
     days = clamp_days(days)
     org_ids: list[str] = []
     org_total = 0
@@ -953,12 +955,14 @@ async def outliers_view(request: Request, days: int = Query(7), who: str = "", u
         if org:
             allowed = set(org_ids)
             who_ids = ",".join(uid for uid in (who_ids or "").split(",") if uid in allowed) if who_ids is not None else ",".join(org_ids)
-        where_sql, params = build_runs_filter(days=days, user=user, who_ids=who_ids)
-        stats = (await cached(("out_stats", days, user, who_ids), 60, lambda: fetch(OUTLIER_STATS.replace("__WHERE__", where_sql), **params)))[0]
-        by_tokens = await cached(("out_tokens", days, user, who_ids), 60, lambda: fetch(OUTLIER_TOKENS.replace("__WHERE__", where_sql), **params))
-        by_seconds = await cached(("out_seconds", days, user, who_ids), 60, lambda: fetch(OUTLIER_SECONDS.replace("__WHERE__", where_sql), **params))
-        by_calls = await cached(("out_calls", days, user, who_ids), 60, lambda: fetch(OUTLIER_CALLS.replace("__WHERE__", where_sql), **params))
-        stale = await cached(("out_stale", days, user, who_ids), 60, lambda: fetch(STALE_RUNS.replace("__WHERE__", where_sql), **params))
+        where_sql, params = build_runs_filter(days=days, user=user, who_ids=who_ids, origin=origin)
+        stats = (await cached(("out_stats", days, user, who_ids, origin), 60, lambda: fetch(OUTLIER_STATS.replace("__WHERE__", where_sql), **params)))[0]
+        by_tokens = await cached(("out_tokens", days, user, who_ids, origin), 60, lambda: fetch(OUTLIER_TOKENS.replace("__WHERE__", where_sql), **params))
+        by_seconds = await cached(("out_seconds", days, user, who_ids, origin), 60, lambda: fetch(OUTLIER_SECONDS.replace("__WHERE__", where_sql), **params))
+        by_calls = await cached(("out_calls", days, user, who_ids, origin), 60, lambda: fetch(OUTLIER_CALLS.replace("__WHERE__", where_sql), **params))
+        percentiles = await cached(("out_pct", days, user, who_ids, origin), 60, lambda: fetch(TREND_PERCENTILES.replace("__WHERE__", where_sql), **params, tz=TZ.key))
+        duration_buckets = await cached(("out_durations", days, user, who_ids, origin), 60, lambda: fetch(TREND_DURATIONS.replace("__WHERE__", where_sql), **params))
+        stale = await cached(("out_stale", days, user, who_ids, origin), 60, lambda: fetch(STALE_RUNS.replace("__WHERE__", where_sql), **params))
     except Exception as exc:  # noqa: BLE001
         return page_shell(request, "异常", error_box(exc), "abnormal", org)
 
@@ -994,22 +998,41 @@ async def outliers_view(request: Request, days: int = Query(7), who: str = "", u
 <thead><tr><th>时间</th><th>用户</th><th>问题</th><th>状态</th><th>tokens</th><th>成本</th><th>调用</th><th>耗时</th></tr></thead>
 <tbody>{"".join(body_rows)}</tbody></table></div>"""
 
+    chronological = list(reversed(percentiles))
+    percentiles_chart = line_chart(
+        [fmt_day(row["day"]) for row in chronological],
+        [(label, [float(row[key]) for row in chronological], color)
+         for label, key, color in (("P50", "p50", "var(--blue)"), ("P95", "p95", "var(--warn)"))],
+        y_fmt=fmt_seconds_tick, value_fmt=fmt_seconds_tick, aria_label="成功运行耗时",
+    )
+    bucket_labels = ("<10 秒", "10–30 秒", "30–60 秒", "1–3 分钟", "3–10 分钟", "≥10 分钟")
+    durations = [0] * len(bucket_labels)
+    for row in duration_buckets:
+        durations[int(row["bucket"])] = int(row["runs"])
+    duration_chart = bar_list([(label, count, "") for label, count in zip(bucket_labels, durations, strict=True)])
+    sample_count = sum(durations)
+
     body = f"""
 <div class="top"><h1>异常</h1><div class="muted">近 {days} 天 · 大 run、长 run、疑似卡死</div></div>
-{abnormal_tabs(days, who, user, "", org, "performance")}
+{abnormal_tabs(days, who, user, origin, org, "performance")}
 {cards}
 <form class="filters" method="get">
   <input type="hidden" name="view" value="performance">
   {'<input type="hidden" name="org" value="1">' if org else ""}
   <input type="hidden" name="user" value="{esc(user)}">
-  <label>天数{day_presets(days, with_org({"user": user, "who": who}, org), "/abnormal?view=performance")}<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" style="width:80px"></label>
+  <label>天数{day_presets(days, with_org({"user": user, "who": who, "origin": origin}, org), "/abnormal?view=performance")}<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" style="width:80px"></label>
   <label>名字 / 编码 / 邮箱<input name="who" value="{esc(who)}" style="width:200px"></label>
+  <label>来源<select name="origin">{origin_options(origin)}</select></label>
   <button type="submit">筛选</button>
 </form>
+<div class="charts">
+  <section class="chart-card"><h3>成功运行耗时</h3><p class="muted">样本 {sample_count} 次 · 蓝色 P50 / 橙色 P95</p><div class="chart-scroll">{percentiles_chart}</div></section>
+  <section class="chart-card"><h3>耗时分布</h3><p class="muted">成功样本 {sample_count} 次</p>{duration_chart}</section>
+</div>
 <h2>按 tokens</h2>{table(by_tokens)}
 <h2>按耗时</h2>{table(by_seconds)}
 <h2>按模型调用次数</h2>{table(by_calls)}
-<h2>疑似卡死 / 超长</h2>{table(stale)}
+<h2 id="stale-runs">长时间未更新 / 超长运行</h2>{table(stale)}
 """
     return page_shell(request, "异常", body, "abnormal", org, scope_note(org_ids, org_total))
 
@@ -1017,7 +1040,7 @@ async def outliers_view(request: Request, days: int = Query(7), who: str = "", u
 @app.get("/", response_class=HTMLResponse)
 async def trends(
     request: Request,
-    days: int = Query(14),
+    days: int = Query(7),
     who: str = "",
     user: str = "",
     origin: str = "",
@@ -1026,22 +1049,22 @@ async def trends(
     days = clamp_days(days)
     org_ids: list[str] = []
     org_total = 0
+    filters = with_org({"days": days, "who": who, "user": user, "origin": origin}, org)
+
     try:
         codes, emails, names, _ = await user_code_map()
         if org:
             org_ids, org_total = await org_member_ids()
         who_ids = resolve_user_ids(who, codes, emails, names) if who.strip() else None
         if org:
-            allowed = set(org_ids)
-            who_ids = ",".join(uid for uid in (who_ids or "").split(",") if uid in allowed) if who_ids is not None else ",".join(org_ids)
+            who_ids = narrow_ids(who_ids, set(org_ids))
         where_sql, params = build_runs_filter(days=days, user=user, who_ids=who_ids, origin=origin)
-        daily = await cached(("trend_daily", days, user, who_ids, origin), 60, lambda: fetch(TREND_DAILY.replace("__WHERE__", where_sql), **params))
-        percentiles = await cached(("trend_pct", days, user, who_ids, origin), 60, lambda: fetch(TREND_PERCENTILES.replace("__WHERE__", where_sql), **params))
-        models = await cached(("trend_models", days, user, who_ids, origin), 60, lambda: fetch(TREND_MODELS.replace("__WHERE__", where_sql), **params))
-        origins = await cached(("trend_origins", days, user, who_ids, origin), 60, lambda: fetch(TREND_ORIGINS.replace("__WHERE__", where_sql), **params))
-        durations = await cached(("trend_durations", days, user, who_ids, origin), 60, lambda: fetch(TREND_DURATIONS.replace("__WHERE__", where_sql), **params))
+        cache_scope = (days, user, who_ids, origin)
+        summary = (await cached(("home_summary", *cache_scope), 60, lambda: fetch(HOME_SUMMARY.replace("__WHERE__", where_sql), **params)))[0]
+        daily = await cached(("home_daily", *cache_scope), 60, lambda: fetch(TREND_DAILY.replace("__WHERE__", where_sql), **params, tz=TZ.key))
+        failures = await cached(("home_failures", *cache_scope), 60, lambda: fetch(HOME_RECENT_FAILURES.replace("__WHERE__", where_sql), **params))
         cost_rows = await cached(
-            ("trend_cost", days, user, who_ids, origin),
+            ("home_cost", *cache_scope),
             60,
             lambda: fetch(
                 f"""SELECT r.created_at, r.total_input_tokens, r.total_output_tokens, r.total_tokens,
@@ -1051,205 +1074,97 @@ async def trends(
             ),
         )
     except Exception as exc:  # noqa: BLE001
-        return page_shell(request, "趋势", error_box(exc), "trends", org)
+        return page_shell(request, "首页", error_box(exc), "trends", org)
 
-    total_runs = sum(int(row["runs"] or 0) for row in daily)
-    total_bad = sum(int(row["bad"] or 0) for row in daily)
-    total_tokens = sum(int(row["tokens"] or 0) for row in daily)
-    active_users = max((int(row["users"] or 0) for row in daily), default=0)
-    pct = {str(row["day"]): row for row in percentiles}
+    def href(path: str, **extra: Any) -> str:
+        return f"{path}?{urlencode(query_pairs({**filters, **extra}))}"
 
-    cost_by_day: dict[str, float] = {}
-    cost_total = 0.0
-    cost_complete = True
-    for row in cost_rows:
-        estimate = estimate_run_cost(row, TZ)
-        cost_total += estimate.total
-        cost_complete = cost_complete and estimate.complete
-        day = str(row["created_at"].date()) if row["created_at"] else "—"
-        cost_by_day[day] = cost_by_day.get(day, 0.0) + estimate.total
+    total = sum(row["runs"] for row in daily)
+    failed = sum(row["bad"] for row in daily)
+    finished = sum(row["finished"] for row in daily)
+    interrupted = sum(row["interrupted"] for row in daily)
+    estimates = [estimate_run_cost(row, TZ) for row in cost_rows]
+    cost = CostEstimate(round(sum(e.total for e in estimates), 6), all(e.complete for e in estimates), False, "")
+    cards = cards_row([
+        kpi("活跃用户", summary["users"], "区间内去重", href("/users", active=1)),
+        kpi("运行次数", total, f"中断 {interrupted} 次", href("/runs")),
+        kpi("失败与超时", failed, f"已结束 {finished} 次" if finished else "暂无已结束运行", href("/runs", status="failure")),
+        kpi("估算成本", fmt_cost(cost), "模型用量估算", href("/usage")),
+    ])
 
-    cost_summary = CostEstimate(total=round(cost_total, 6), complete=cost_complete, idle=False, detail="")
-    cards = cards_row(
-        [
-            kpi("runs", total_runs),
-            kpi("tokens", fmt_tokens(total_tokens)),
-            kpi("估算成本", fmt_cost(cost_summary)),
-            kpi("失败率", fmt_pct(total_bad, total_runs)),
-            kpi("单日最多用户", active_users),
-        ]
-    )
+    recent = []
+    for row in failures:
+        label, _, watched = user_labels(row, emails, names)
+        detail_url = f"/runs/{quote(str(row['run_id']), safe='')}" + ("?org=1" if org else "")
+        recent.append(f"""<tr>
+  <td class="nowrap">{fmt_dt(row["created_at"])}</td>
+  <td{watch_cell(watched)}>{watch_span(label, watched)}</td>
+  <td><a href="{esc(detail_url)}">{esc(clip(row["title"], 60))}</a></td>
+  <td>{status_badge(row["status"])} {esc(clip(row["error"], 120))}</td>
+</tr>""")
+    if not recent:
+        recent.append('<tr><td colspan="4" class="muted">所选范围内没有失败或超时。</td></tr>')
+    stale = int(summary["stale"] or 0)
+    stale_url = href("/abnormal", view="performance") + "#stale-runs"
+    attention = f'<p><a href="{esc(stale_url)}">有 {stale} 次未结束的运行超过 30 分钟没有更新</a></p>' if stale else ""
 
-    max_tokens = max((int(row["tokens"] or 0) for row in daily), default=0)
-    daily_rows = []
-    for row in daily:
-        key = str(row["day"])
-        p = pct.get(key, {})
-        daily_rows.append(
-            f"""<tr>
-  <td class="nowrap">{fmt_day(row["day"])}</td>
-  <td class="nowrap">{int(row["runs"] or 0)}</td>
-  <td>{stacked_bar(int(row["ok"] or 0), int(row["bad"] or 0))}</td>
-  <td>{hbar(row["tokens"], max_tokens, "var(--blue)")} <span class="muted">{fmt_tokens(row["tokens"])}</span></td>
-  <td class="nowrap">{fmt_cost(CostEstimate(total=round(cost_by_day.get(key, 0.0), 6), complete=cost_complete, idle=False, detail=""))}</td>
-  <td class="nowrap">{int(row["users"] or 0)}</td>
-  <td class="nowrap">{fmt_seconds(p.get("p50"))}</td>
-  <td class="nowrap">{fmt_seconds(p.get("p95"))}</td>
-</tr>"""
-        )
-    if not daily_rows:
-        daily_rows.append('<tr><td colspan="8" class="muted">窗口内没有 run。</td></tr>')
-
-    model_rows = [f"<tr><td>{esc(row['model'])}</td><td class='nowrap'>{int(row['runs'] or 0)}</td><td class='nowrap'>{fmt_tokens(row['tokens'])}</td></tr>" for row in models] or ['<tr><td colspan="3" class="muted">没有数据</td></tr>']
-    origin_rows = [f"<tr><td>{esc(origin_label(row['origin'] if row['origin'] != 'interactive' else ''))}</td><td class='nowrap'>{int(row['runs'] or 0)}</td></tr>" for row in origins] or [
-        '<tr><td colspan="2" class="muted">没有数据</td></tr>'
+    today = datetime.now(TZ).date()
+    by_day = {row["day"]: row for row in daily}
+    dates = [today - timedelta(days=offset) for offset in range(days, -1, -1)]
+    counts = [by_day.get(day, {}) for day in dates]
+    labels = [fmt_day(day) for day in dates]
+    points = [(label, row.get("ok", 0), row.get("bad", 0)) for label, row in zip(labels, counts)]
+    run_chart = stacked_bars(points, bad_label="失败 / 超时", interrupted=[row.get("interrupted", 0) for row in counts])
+    user_chart = line_chart(labels, [("活跃用户", [row.get("users", 0) for row in counts], "var(--blue)")], integer=True, aria_label="每日活跃用户")
+    daily_rows = [
+        f'<tr><td>{fmt_day(day)}</td><td>{row.get("runs", 0)}</td><td>{row.get("ok", 0)}</td><td>{row.get("bad", 0)}</td><td>{row.get("interrupted", 0)}</td><td>{row.get("users", 0)}</td></tr>'
+        for day, row in zip(reversed(dates), reversed(counts))
     ]
-
-    chronological = list(reversed(daily))
-    labels = [fmt_day(row["day"]) for row in chronological]
-    run_points = [(label, int(row["ok"] or 0), int(row["bad"] or 0)) for label, row in zip(labels, chronological)]
-    cost_values = [float(cost_by_day.get(str(row["day"]), 0.0)) for row in chronological]
-
-    def percentile_value(day: str, field: str) -> float | None:
-        item = pct.get(day)
-        if not item:
-            return None
-        value = item.get(field)
-        return float(value) if value is not None else None
-
-    p50_values = [percentile_value(str(row["day"]), "p50") for row in chronological]
-    p95_values = [percentile_value(str(row["day"]), "p95") for row in chronological]
-    failure_values = [(int(row["bad"] or 0) / int(row["runs"] or 1)) * 100 if int(row["runs"] or 0) else 0.0 for row in chronological]
-    active_values = [int(row["users"] or 0) for row in chronological]
-    duration_buckets = [("<10s", 0, 10), ("10–30s", 10, 30), ("30–60s", 30, 60), ("1–3m", 60, 180), ("3–10m", 180, 600), (">10m", 600, None)]
-    duration_counts = [0] * len(duration_buckets)
-    for row in durations:
-        try:
-            seconds = float(row["seconds"] or 0)
-        except (TypeError, ValueError):
-            continue
-        for index, (_label, low, high) in enumerate(duration_buckets):
-            if seconds >= low and (high is None or seconds < high):
-                duration_counts[index] += 1
-                break
-    duration_bars = bar_list(
-        [(label, count, "") for (label, _low, _high), count in zip(duration_buckets, duration_counts)],
-        color="var(--warn)",
-        empty="窗口内没有成功 run",
-    )
-    origin_bars = bar_list(
-        [(origin_label(row["origin"] if row["origin"] != "interactive" else ""), int(row["runs"] or 0), "") for row in origins],
-        color="var(--blue)",
-        empty="窗口内没有来源数据",
-    )
-    failure_chart = line_chart(
-        labels,
-        [("失败率", failure_values, "var(--bad)")],
-        y_fmt=lambda value: f"{value:.0f}%",
-        value_fmt=lambda value: f"{value:.1f}%",
-        area=True,
-        aria_label="每日失败率",
-    )
-    active_chart = line_chart(
-        labels,
-        [("活跃用户", active_values, "var(--blue)")],
-        y_fmt=lambda value: f"{value:.0f}",
-        value_fmt=lambda value: f"{value:.0f}",
-        area=True,
-        aria_label="每日活跃用户",
-    )
-    model_bars = bar_list(
-        [(str(row["model"]), int(row["runs"] or 0), f"{fmt_tokens(row['tokens'])} tokens") for row in models[:8]],
-        color="var(--blue)",
-        empty="窗口内没有模型数据",
-    )
-    cost_chart = line_chart(
-        labels,
-        [("成本", cost_values, "var(--watch)")],
-        y_fmt=fmt_cost_tick,
-        value_fmt=lambda value: fmt_cost(CostEstimate(total=value, complete=cost_complete, idle=False, detail="")),
-        area=True,
-        aria_label="每日估算成本",
-    )
-    latency_chart = line_chart(
-        labels,
-        [("p50", p50_values, "var(--blue)"), ("p95", p95_values, "var(--warn)")],
-        y_fmt=fmt_seconds_tick,
-        aria_label="每日时长分位",
-    )
-    top_models = min(8, len(models))
-    charts = f"""
-<div class="charts">
-  <div class="chart-card">
-    <h3>每日运行量</h3>
-    <div class="chart-sub">成功 / 失败 / 中断 · 共 {total_runs} 次</div>
-    <div class="chart-scroll">{stacked_bars(run_points)}</div>
-    <div class="chart-legend"><span><i style="background:var(--blue)"></i>成功</span><span><i style="background:var(--bad)"></i>失败 / 中断</span></div>
-  </div>
-  <div class="chart-card">
-    <h3>每日失败率</h3>
-    <div class="chart-sub">失败 / 中断占当天 runs 的比例</div>
-    <div class="chart-scroll">{failure_chart}</div>
-    <div class="chart-legend"><span><i style="background:var(--bad)"></i>失败率</span><span class="muted">区间 {esc(fmt_pct(total_bad, total_runs))}</span></div>
-  </div>
-  <div class="chart-card">
-    <h3>每日活跃用户</h3>
-    <div class="chart-sub">当天有 run 的用户数</div>
-    <div class="chart-scroll">{active_chart}</div>
-    <div class="chart-legend"><span><i style="background:var(--blue)"></i>用户</span><span class="muted">单日最多 {active_users}</span></div>
-  </div>
-  <div class="chart-card">
-    <h3>每日估算成本</h3>
-    <div class="chart-sub">按 run 开始时间计价 · 合计 {esc(fmt_cost(cost_summary))}</div>
-    <div class="chart-scroll">{cost_chart}</div>
-    <div class="chart-legend"><span><i style="background:var(--watch)"></i>估算成本（≥ 含未定价模型）</span></div>
-  </div>
-  <div class="chart-card">
-    <h3>时长分位</h3>
-    <div class="chart-sub">仅成功 run · p50 / p95</div>
-    <div class="chart-scroll">{latency_chart}</div>
-    <div class="chart-legend"><span><i style="background:var(--blue)"></i>p50</span><span><i style="background:var(--warn)"></i>p95</span></div>
-  </div>
-  <div class="chart-card">
-    <h3>模型用量</h3>
-    <div class="chart-sub">按 run 数 · Top {top_models}</div>
-    {model_bars}
-  </div>
-  <div class="chart-card">
-    <h3>成功 run 时长分布</h3>
-    <div class="chart-sub">仅成功 run · 共 {sum(duration_counts)} 次</div>
-    {duration_bars}
-  </div>
-  <div class="chart-card">
-    <h3>来源分布</h3>
-    <div class="chart-sub">Web / MCP / 其他触发方式</div>
-    {origin_bars}
-  </div>
-</div>
-"""
-
+    filter_labels = [
+        f"用户 {who.strip()}" if who.strip() else ("指定用户" if user else ""),
+        f"来源 {origin_label(origin)}" if origin else "",
+    ]
+    active_filters = " · ".join(label for label in filter_labels if label)
+    active_text = f'<p class="muted">当前筛选 · {esc(active_filters)}</p>' if active_filters else ""
+    presets = day_presets(days, filters, presets=((7, "近 7 天"), (14, "近 14 天"), (30, "近 30 天")))
     body = f"""
-<div class="top"><h1>趋势</h1><div class="muted">近 {days} 天</div></div>
+<div class="top"><h1>CeCeMate 运营台</h1><div class="muted">{esc(ENV or "224")}</div></div>
+<div class="home-period">{presets}</div>
+<details class="home-details"{' open' if active_filters or days not in (7, 14, 30) else ''}>
+  <summary>更多筛选</summary>
+  <form class="filters" method="get">
+    {'<input type="hidden" name="org" value="1">' if org else ""}
+    <input type="hidden" name="user" value="{esc(user)}">
+    <label>天数<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}"></label>
+    <label>姓名 / 编码 / 邮箱<input name="who" value="{esc(who)}"></label>
+    <label>来源<select name="origin">{origin_options(origin)}</select></label>
+    <button type="submit">筛选</button>
+  </form>
+</details>
+{active_text}
 {cards}
-<form class="filters" method="get">
-  {'<input type="hidden" name="org" value="1">' if org else ""}
-  <input type="hidden" name="user" value="{esc(user)}">
-  <label>天数{day_presets(days, with_org({"user": user, "who": who, "origin": origin}, org), "/")}<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" style="width:80px"></label>
-  <label>名字 / 编码 / 邮箱<input name="who" value="{esc(who)}" style="width:200px"></label>
-  <label>来源<select name="origin">{origin_options(origin)}</select></label>
-  <button type="submit">筛选</button>
-</form>
-{charts}
-<h2>按天</h2>
-<div style="overflow-x:auto"><table>
-<thead><tr><th>日期</th><th>runs</th><th>成功 / 失败</th><th>tokens</th><th>成本</th><th>用户</th><th>p50</th><th>p95</th></tr></thead>
-<tbody>{"".join(daily_rows)}</tbody></table></div>
-<div class="grid">
-  <div><h2>按模型</h2><table><thead><tr><th>模型</th><th>runs</th><th>tokens</th></tr></thead><tbody>{"".join(model_rows)}</tbody></table></div>
-  <div><h2>按来源</h2><table><thead><tr><th>来源</th><th>runs</th></tr></thead><tbody>{"".join(origin_rows)}</tbody></table></div>
+<h2>最近异常</h2>
+{attention}
+<div class="table-scroll"><table>
+<thead><tr><th>开始时间</th><th>用户</th><th>会话</th><th>状态与原因</th></tr></thead>
+<tbody>{"".join(recent)}</tbody></table></div>
+<p><a href="{esc(href('/runs', status='failure'))}">查看全部失败与超时</a> · <a href="{esc(href('/abnormal'))}">前往异常排查</a></p>
+<h2>每日使用情况</h2>
+<p class="muted">近 {days} 天 · 首尾日期可能只含部分数据 · 今日截至当前</p>
+<div class="charts">
+  <section class="chart-card"><h3>每日运行</h3><div class="chart-scroll">{run_chart}</div>
+    <div class="chart-legend"><span><i style="background:var(--blue)"></i>成功</span><span><i style="background:var(--bad)"></i>失败 / 超时</span><span><i style="background:var(--warn)"></i>中断</span></div>
+  </section>
+  <section class="chart-card"><h3>每日活跃用户</h3><div class="chart-scroll">{user_chart}</div></section>
 </div>
+<details class="home-details">
+  <summary>查看每日明细</summary>
+  <div class="table-scroll"><table>
+  <thead><tr><th>日期</th><th>运行次数</th><th>成功</th><th>失败 / 超时</th><th>中断</th><th>活跃用户</th></tr></thead>
+  <tbody>{"".join(daily_rows)}</tbody></table></div>
+</details>
 """
-    return page_shell(request, "趋势", body, "trends", org, scope_note(org_ids, org_total))
+    return page_shell(request, "首页", body, "trends", org, scope_note(org_ids, org_total))
 
 
 @app.get("/trends")
@@ -1258,17 +1173,19 @@ async def trends_redirect(request: Request) -> RedirectResponse:
 
 
 @app.get("/usage", response_class=HTMLResponse)
-async def usage(request: Request, days: int = Query(30), org: int = 0) -> HTMLResponse:
+async def usage(request: Request, days: int = Query(30), org: int = 0, who: str = "", user: str = "", origin: str = "") -> HTMLResponse:
     days = clamp_days(days)
     org_ids: list[str] = []
     org_total = 0
     try:
+        codes, emails, names, _ = await user_code_map()
+        who_ids = resolve_user_ids(who, codes, emails, names) if who.strip() else None
         if org:
             org_ids, org_total = await org_member_ids()
-        who_ids = ",".join(org_ids) if org else None
-        where_sql, params = build_runs_filter(days=days, who_ids=who_ids)
+            who_ids = narrow_ids(who_ids, set(org_ids))
+        where_sql, params = build_runs_filter(days=days, user=user, who_ids=who_ids, origin=origin)
         rows = await cached(
-            ("usage_rows", days, who_ids),
+            ("usage_rows", days, user, who_ids, origin),
             60,
             lambda: fetch(
                 f"""
@@ -1283,12 +1200,11 @@ async def usage(request: Request, days: int = Query(30), org: int = 0) -> HTMLRe
                 **params,
             ),
         )
-        _, emails, names, _ = await user_code_map()
     except Exception as exc:  # noqa: BLE001
         return page_shell(request, "用量", error_box(exc), "usage", org)
 
     today = datetime.now(TZ).date()
-    day_keys = [today - timedelta(days=days - 1 - index) for index in range(days)]
+    day_keys = [today - timedelta(days=offset) for offset in range(days, -1, -1)]
     daily: dict[Any, dict[str, float]] = {day: {"tokens": 0, "input": 0, "output": 0, "cache": 0, "runs": 0, "cost": 0.0, "complete": True} for day in day_keys}
     models: dict[str, dict[str, Any]] = {}
     users: dict[str, dict[str, Any]] = {}
@@ -1513,11 +1429,14 @@ async def usage(request: Request, days: int = Query(30), org: int = 0) -> HTMLRe
 """
 
     body = f"""
-<div class="top"><h1>用量</h1><div class="muted">近 {days} 天 · 全站 Token</div></div>
+<div class="top"><h1>用量与成本</h1><div class="muted">近 {days} 天 · Token 与估算成本</div></div>
 {cards}
 <form class="filters" method="get">
   {'<input type="hidden" name="org" value="1">' if org else ""}
-  <label>天数{day_presets(days, with_org({}, org), "/usage")}<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" style="width:80px"></label>
+  <input type="hidden" name="user" value="{esc(user)}">
+  <label>姓名 / 编码 / 邮箱<input name="who" value="{esc(who)}"></label>
+  <label>来源<select name="origin">{origin_options(origin)}</select></label>
+  <label>天数{day_presets(days, with_org({"who": who, "user": user, "origin": origin}, org), "/usage")}<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" style="width:80px"></label>
   <button type="submit">刷新</button>
 </form>
 {charts_html}
@@ -1596,7 +1515,7 @@ async def skills(request: Request, days: int = Query(30), org: int = 0) -> HTMLR
         body_rows.append(f'<tr><td colspan="8" class="muted">近 {days} 天没有技能加载记录（auto-* 已排除）。</td></tr>')
 
     body = f"""
-<div class="top"><h1>技能</h1><div class="muted">近 {days} 天 · 以实际加载（skill_usages）为准</div></div>
+<div class="top"><h1>技能使用</h1><div class="muted">近 {days} 天 · 按实际加载统计</div></div>
 {cards}
 <form class="filters" method="get">
   {'<input type="hidden" name="org" value="1">' if org else ""}

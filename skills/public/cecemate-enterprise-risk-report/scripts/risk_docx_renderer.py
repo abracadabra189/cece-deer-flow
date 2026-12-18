@@ -1543,20 +1543,26 @@ def _render_body_section(
             raw = str(blk.get("text") or "").strip()
             if not raw:
                 continue
+            use_indent = bool(blk.get("indent", True))
             for sub in [s.strip() for s in raw.split("\n\n") if s.strip()]:
                 p = doc.add_paragraph()
                 p.paragraph_format.line_spacing = 1.6
                 p.paragraph_format.space_before = Pt(0)
                 p.paragraph_format.space_after = Pt(6)
-                if not sub.startswith("**【"):
+                if use_indent and not sub.startswith("**【"):
                     p.paragraph_format.first_line_indent = Cm(0.70)
+                else:
+                    p.paragraph_format.left_indent = Cm(0)
+                    p.paragraph_format.first_line_indent = Cm(0)
                 _add_inline_markdown_runs(p, sub, size_pt=10.0, color=C_BODY)
         elif btype == "list":
             items = blk.get("items") or []
             ordered = bool(blk.get("ordered", False))
+            use_indent = bool(blk.get("indent", True))
             for idx, item in enumerate(items, 1):
                 p = doc.add_paragraph()
-                p.paragraph_format.left_indent = Cm(0.6)
+                p.paragraph_format.left_indent = Cm(0.6) if use_indent else Cm(0)
+                p.paragraph_format.first_line_indent = Cm(0)
                 p.paragraph_format.line_spacing = 1.55
                 p.paragraph_format.space_before = Pt(0)
                 p.paragraph_format.space_after = Pt(4)

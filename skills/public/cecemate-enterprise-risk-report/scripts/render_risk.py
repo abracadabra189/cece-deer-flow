@@ -291,6 +291,7 @@ def build_content_document(
             blocks.append(
                 {
                     "type": "paragraph",
+                    "indent": False,
                     "text": (
                         f"{cname}注册于{rec['region_label']}，所属细分行业为{rec['sub_industry']}，"
                         f"注册资本{rec['registered_capital']}，数据风险分级为{rec['risk_level']}风险（{rec['count_summary']}）。"
@@ -307,6 +308,7 @@ def build_content_document(
                 blocks.append(
                     {
                         "type": "paragraph",
+                        "indent": False,
                         "text": f"据工商登记及公开股权穿透数据，该企业实际控制人为{ctrl}，主要股东构成见下表。",
                     }
                 )
@@ -336,6 +338,7 @@ def build_content_document(
                 blocks.append(
                     {
                         "type": "paragraph",
+                        "indent": False,
                         "text": f"实际控制人：{ctrl}；工商股东明细暂未披露完整持股比例记录。",
                     }
                 )
@@ -363,6 +366,7 @@ def build_content_document(
             blocks.append(
                 {
                     "type": "paragraph",
+                    "indent": False,
                     "text": f"{ob_desc}{ip_desc}\n\n{layout_comment}" if layout_comment else f"{ob_desc}{ip_desc}",
                 }
             )
@@ -376,7 +380,7 @@ def build_content_document(
                 f"**传导路径**：{_strip_risk_step_prefix(str(ra.get('transmission') or ''), '传导路径')}",
                 f"**处置建议**：{_strip_risk_step_prefix(str(ra.get('action') or ''), '处置建议')}",
             ]
-            blocks.append({"type": "list", "ordered": True, "items": steps_text})
+            blocks.append({"type": "list", "ordered": True, "indent": False, "items": steps_text})
 
     # ---------------- 第四章：本期企业信号提示 ----------------
     blocks.append({"type": "heading", "level": 1, "text": "本期企业信号提示"})

@@ -227,15 +227,16 @@ million tokens. It is applied when a usage bucket carries
 
 ## Pages
 
-- `/` — the trends dashboard (default 14 days): eight charts for daily runs,
-  failure rate, active users, cost, latency, models, duration distribution and
-  origin; the detailed tables are below the charts.
+- `/` — the home page defaults to seven days. It shows distinct active users,
+  runs, failures and timeouts, estimated cost, and up to five recent failures.
+  The 224 deployment uses `OPS_ENV=test224`.
 - `/runs` — recent runs (default 7 days), with user/status/origin/company/keyword
   filters, tool summary, error type, duration, token split and trace.
 - `/users` — every user, ranked by runs in the window, with tokens and failures.
 - `/abnormal` — merged diagnosis page: `view=failures` has failure rate, error
   types, daily failures and recent failures; `view=performance` has the largest
-  runs by tokens, duration and model calls plus stale runs. `/errors` and
+  runs by tokens, duration and model calls, successful-run duration charts,
+  and stale runs. `/errors` and
   `/outliers` redirect here.
 - `/skills` — skills actually loaded per run (`skill_usages`), plus explicit
   `@` references and middleware activations; `/skills/{name}` shows one skill.
@@ -249,12 +250,11 @@ million tokens. It is applied when a usage bucket carries
 - `/threads/{thread_id}` — the message timeline: user input, assistant answers,
   and collapsed tool results.
 
-The home page draws eight charts from the same rows: daily runs (success /
-failed), failure rate, active users, estimated cost, duration p50/p95, model
-usage, successful-run duration distribution, and origin mix. They are inline SVG
-with no JavaScript and no external requests, so the page works on an isolated
-network; hover a bar or point for the exact value. The tables below the charts
-remain the source of truth. `/trends` redirects to `/`.
+The home page shows daily run outcomes and distinct users per day. Missing days
+are shown as zero, and the selected rolling window can include partial first
+and last calendar days. Interrupted runs are tracked separately from failures
+and timeouts. The daily table is expandable, and links from the home page keep
+the selected date range, organization, user and source. `/trends` redirects to `/`.
 
 ## Monitoring scope
 

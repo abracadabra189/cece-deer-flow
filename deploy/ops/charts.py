@@ -103,26 +103,33 @@ def stacked_bars(
     ok_label: str = "成功",
     bad_label: str = "失败 / 中断",
     aria_label: str = "每日运行量",
+    interrupted: Sequence[float] | None = None,
 ) -> str:
     """One stacked column per day: success on the bottom, failure on top."""
     if not points:
         return _empty()
-    top, ticks = _axis(max((ok + bad for _, ok, bad in points), default=0), integer=True, fmt=_fmt_int)
+    middle = interrupted if interrupted is not None else [0] * len(points)
+    top, ticks = _axis(max(ok + bad + stop for (_, ok, bad), stop in zip(points, middle, strict=True)), integer=True, fmt=_fmt_int)
     plot_h = height - PAD_T - PAD_B
     slot = (WIDTH - PAD_L - PAD_R) / len(points)
     bar_w = max(3.0, min(28.0, slot * 0.62))
     parts = [_grid(top, ticks, plot_h, height)]
-    for index, (label, ok, bad) in enumerate(points):
+    for index, ((label, ok, bad), stop) in enumerate(zip(points, middle, strict=True)):
         x = PAD_L + slot * index + (slot - bar_w) / 2
         ok_h = (max(ok, 0) / top) * plot_h
         bad_h = (max(bad, 0) / top) * plot_h
+        stop_h = (max(stop, 0) / top) * plot_h
         base = PAD_T + plot_h
         title = f"{label} · {ok_label} {_fmt_int(ok)} · {bad_label} {_fmt_int(bad)}"
+        if interrupted is not None:
+            title += f" · 中断 {_fmt_int(stop)}"
         parts.append(f"<g><title>{escape(title)}</title>")
         if ok_h > 0:
             parts.append(f'<rect x="{x:.1f}" y="{base - ok_h:.1f}" width="{bar_w:.1f}" height="{ok_h:.1f}" rx="2" fill="{ok_color}"/>')
         if bad_h > 0:
             parts.append(f'<rect x="{x:.1f}" y="{base - ok_h - bad_h:.1f}" width="{bar_w:.1f}" height="{bad_h:.1f}" rx="2" fill="{bad_color}"/>')
+        if stop_h > 0:
+            parts.append(f'<rect x="{x:.1f}" y="{base - ok_h - bad_h - stop_h:.1f}" width="{bar_w:.1f}" height="{stop_h:.1f}" rx="2" fill="var(--warn)"/>')
         parts.append("</g>")
     parts.append(_x_labels([label for label, _, _ in points], len(points), height))
     return f'<svg class="chart-svg" viewBox="0 0 {WIDTH} {height}" role="img" aria-label="{escape(aria_label)}">{"".join(parts)}</svg>'
@@ -136,6 +143,7 @@ def line_chart(
     y_fmt: Callable[[float], str] = _fmt_num,
     value_fmt: Callable[[float], str] = _fmt_num,
     area: bool = False,
+    integer: bool = False,
     aria_label: str = "每日趋势",
 ) -> str:
     """Multi-series line chart; ``None`` starts a new segment.
@@ -148,7 +156,7 @@ def line_chart(
     values = [value for _, points, _ in series for value in points if value is not None]
     if not values:
         return _empty()
-    top, ticks = _axis(max(values), integer=False, fmt=y_fmt)
+    top, ticks = _axis(max(values), integer=integer, fmt=y_fmt)
     plot_h = height - PAD_T - PAD_B
     slot = (WIDTH - PAD_L - PAD_R) / len(labels)
     base = PAD_T + plot_h
