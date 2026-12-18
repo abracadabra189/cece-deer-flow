@@ -4,7 +4,7 @@ catalog_category: general_tool
 reference_cases: []
 starter_prompt: 请将我提供的内容整理为 CeCeMate 风格的正式报告，保留原始事实与数据口径。
 starter_references: []
-display_description: 通过标准化视觉体系、组件与交互规则，实现跨载体（报告、文档、网页、看板、H5）的一致性管控，减少沟通成本与重复设计，保障交付品质稳定，支撑规模化、可持续的内容与产品输出
+display_description: 通过标准化视觉体系、组件与交互规则，实现跨载体（报告、文档、网页、看板、H5）的一致性管控，减少沟通成本与重复设计，保障交付品质稳定，支撑规模化、可持续的内容与产品输出。
 example_queries:
   - cecemate-format_query1
   - cecemate-format_query2

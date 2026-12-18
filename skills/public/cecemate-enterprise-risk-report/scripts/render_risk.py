@@ -243,29 +243,24 @@ def build_content_document(
         active_rows = sec.get("active_table") or []
         if active_rows:
             tj = ed_ind.get("table_judgments") or {}
-            t_rows = []
+            entries = []
             for row in active_rows:
                 cname = row["name"]
                 judgment = str(tj.get(cname) or row.get("count_summary") or "").strip()
-                t_rows.append(
-                    [
-                        cname,
-                        row.get("sub_industry") or ind_name,
-                        row.get("dynamics") or "本期动态见正文",
-                        judgment,
-                    ]
+                entries.append(
+                    {
+                        "company": cname,
+                        "sub_industry": row.get("sub_industry") or ind_name,
+                        "dynamics": row.get("dynamics") or "本期动态见正文",
+                        "judgment": judgment,
+                    }
                 )
             blocks.append(
-                next_table(
-                    f"{ind_name}重点企业本期动态",
-                    [
-                        {"label": "企业名称", "align": "left", "width_cm": 3.6},
-                        {"label": "细分行业", "align": "left", "width_cm": 2.4},
-                        {"label": "本期动态", "align": "left", "width_cm": 6.68},
-                        {"label": "行业研判", "align": "left", "width_cm": 4.5},
-                    ],
-                    t_rows,
-                )
+                {
+                    "type": "industry_dynamics",
+                    "title": f"{ind_name}重点企业本期动态",
+                    "entries": entries,
+                }
             )
         elif not raw_local_text:
             blocks.append(
@@ -501,28 +496,35 @@ def build_content_document(
             }
         )
 
-    # ---------------- 附录 1：监测企业全量名录 ----------------
+    # ---------------- 附录：监测企业全量名录（Figma 145:1749 无边框浅灰头+斑马纹样式） ----------------
     all_rows = report_data.get("all_companies") or []
     app1_rows = all_rows[:50]
+    has_app2 = bool(new_reg and new_reg.get("appendix_rows"))
+    app1_prefix = "附录1" if has_app2 else "附录"
     app1_title = (
-        f"附录1：监测企业名录（展示前 50 家，共 {len(all_rows)} 家）"
+        f"{app1_prefix} 监测企业名录（展示前 50 家，共 {len(all_rows)} 家）"
         if len(all_rows) > 50
-        else "附录1：监测企业全量名录"
+        else f"{app1_prefix} 监测企业全量名录"
     )
-    blocks.append({"type": "heading", "level": 1, "text": app1_title, "numbered": False})
+    blocks.append({"type": "heading", "level": 1, "text": app1_title, "numbered": False, "page_break_before": True})
     blocks.append(
-        next_table(
-            "监测企业名录",
-            [
-                {"label": "企业名称", "align": "left", "width_cm": 4.6},
-                {"label": "注册地", "align": "left", "width_cm": 2.8},
-                {"label": "所属行业", "align": "left", "width_cm": 2.8},
-                {"label": "细分行业", "align": "left", "width_cm": 2.68},
-                {"label": "注册资本", "align": "right", "width_cm": 2.3},
-                {"label": "信号分级", "align": "left", "width_cm": 2.0},
+        {
+            "type": "table",
+            "variant": "appendix",
+            "caption": "",
+            "source": None,
+            "columns": [
+                {"label": "序号", "align": "left", "width_cm": 1.05},
+                {"label": "企业名称", "align": "left", "width_cm": 5.15},
+                {"label": "注册地", "align": "left", "width_cm": 2.65},
+                {"label": "所属行业", "align": "center", "width_cm": 2.45},
+                {"label": "细分行业", "align": "center", "width_cm": 2.45},
+                {"label": "注册资本", "align": "right", "width_cm": 2.20},
+                {"label": "信号分级", "align": "center", "width_cm": 1.85},
             ],
-            [
+            "rows": [
                 [
+                    str(idx),
                     r["name"],
                     r["region"],
                     r["industry"],
@@ -530,19 +532,19 @@ def build_content_document(
                     r["registered_capital"],
                     r["signal"],
                 ]
-                for r in app1_rows
+                for idx, r in enumerate(app1_rows, 1)
             ],
-        )
+        }
     )
 
-    # ---------------- 附录 2：新注册企业名录（按需） ----------------
-    if new_reg and new_reg.get("appendix_rows"):
+    # ---------------- 附录 2：新注册企业名录（按需，同 Figma 145:1749 样式） ----------------
+    if has_app2:
         app_title = (
-            "附录2：新注册企业重点精选名录（Top 30）"
+            "附录2 新注册企业重点精选名录（Top 30）"
             if new_reg.get("needs_excel_export")
-            else "附录2：新注册企业名录"
+            else "附录2 新注册企业名录"
         )
-        blocks.append({"type": "heading", "level": 1, "text": app_title, "numbered": False})
+        blocks.append({"type": "heading", "level": 1, "text": app_title, "numbered": False, "page_break_before": True})
         if new_reg.get("needs_excel_export"):
             blocks.append(
                 {
@@ -551,26 +553,31 @@ def build_content_document(
                 }
             )
         blocks.append(
-            next_table(
-                app_title.replace("附录2：", ""),
-                [
-                    {"label": "企业名称", "align": "left", "width_cm": 5.0},
-                    {"label": "成立日期", "align": "left", "width_cm": 2.5},
-                    {"label": "注册资本", "align": "right", "width_cm": 2.68},
-                    {"label": "法定代表人", "align": "left", "width_cm": 2.2},
-                    {"label": "注册地址", "align": "left", "width_cm": 4.8},
+            {
+                "type": "table",
+                "variant": "appendix",
+                "caption": "",
+                "source": None,
+                "columns": [
+                    {"label": "序号", "align": "left", "width_cm": 1.15},
+                    {"label": "企业名称", "align": "left", "width_cm": 4.75},
+                    {"label": "成立日期", "align": "center", "width_cm": 2.40},
+                    {"label": "注册资本", "align": "right", "width_cm": 2.50},
+                    {"label": "法定代表人", "align": "center", "width_cm": 2.20},
+                    {"label": "注册地址", "align": "left", "width_cm": 4.80},
                 ],
-                [
+                "rows": [
                     [
+                        str(idx),
                         r["name"],
                         r["established_date"],
                         r["registered_capital"],
                         r["legal_rep"],
                         r["address"][:36],
                     ]
-                    for r in new_reg["appendix_rows"]
+                    for idx, r in enumerate(new_reg["appendix_rows"], 1)
                 ],
-            )
+            }
         )
 
     return {

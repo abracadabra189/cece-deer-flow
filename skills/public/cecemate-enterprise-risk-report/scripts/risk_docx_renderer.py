@@ -644,6 +644,401 @@ def _add_callout_box(doc: Document, text: str, *, tone: str = "info", label: str
     sp.paragraph_format.space_after = Pt(6)
 
 
+C_DYNAMICS_BODY = RGBColor(0x62, 0x6A, 0x71)  # Figma #626A71
+C_INDUSTRY_TAG = RGBColor(0x01, 0x6A, 0xDE)   # Figma #016ADE
+HEX_JUDGMENT_BG = "F2F8FF"                    # Figma #F2F8FF
+HEX_JUDGMENT_BORDER = "E0EEFF"                # Figma #E0EEFF
+
+
+def _draw_asymmetric_rounded_rect(
+    width: int,
+    height: int,
+    *,
+    r_tl: int,
+    r_tr: int,
+    r_br: int,
+    r_bl: int,
+    fill: tuple[int, int, int, int],
+    outline: tuple[int, int, int, int],
+    border_w: int,
+) -> Any:
+    """Draw a crisp RGBA rectangle with independent corner radii (e.g. Figma tl=16, tr=2, br=16, bl=2)."""
+    from PIL import Image, ImageDraw
+
+    img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+
+    def _mask(w: int, h: int, rtl: int, rtr: int, rbr: int, rbl: int) -> Any:
+        m = Image.new("L", (w, h), 0)
+        d = ImageDraw.Draw(m)
+        left_cut = max(rtl, rbl)
+        right_cut = max(rtr, rbr)
+        top_cut = max(rtl, rtr)
+        bot_cut = max(rbl, rbr)
+        d.rectangle((left_cut, top_cut, w - right_cut - 1, h - bot_cut - 1), fill=255)
+        d.rectangle((rtl, 0, w - rtr - 1, top_cut), fill=255)
+        d.rectangle((rbl, h - bot_cut - 1, w - rbr - 1, h - 1), fill=255)
+        d.rectangle((0, rtl, left_cut, h - rbl - 1), fill=255)
+        d.rectangle((w - right_cut - 1, rtr, w - 1, h - rbr - 1), fill=255)
+        if rtl > 0:
+            d.pieslice((0, 0, rtl * 2, rtl * 2), 180, 270, fill=255)
+        if rtr > 0:
+            d.pieslice((w - rtr * 2 - 1, 0, w - 1, rtr * 2), 270, 360, fill=255)
+        if rbr > 0:
+            d.pieslice((w - rbr * 2 - 1, h - rbr * 2 - 1, w - 1, h - 1), 0, 90, fill=255)
+        if rbl > 0:
+            d.pieslice((0, h - rbl * 2 - 1, rbl * 2, h - 1), 90, 180, fill=255)
+        return m
+
+    outer_mask = _mask(width, height, r_tl, r_tr, r_br, r_bl)
+    border_layer = Image.new("RGBA", (width, height), outline)
+    img.paste(border_layer, (0, 0), outer_mask)
+
+    iw = max(1, width - border_w * 2)
+    ih = max(1, height - border_w * 2)
+    inner_mask = _mask(
+        iw,
+        ih,
+        max(0, r_tl - border_w),
+        max(0, r_tr - border_w),
+        max(0, r_br - border_w),
+        max(0, r_bl - border_w),
+    )
+    fill_layer = Image.new("RGBA", (iw, ih), fill)
+    img.paste(fill_layer, (border_w, border_w), inner_mask)
+    return img
+
+
+def _render_company_header_png(
+    company: str,
+    sub_ind: str,
+    *,
+    max_width_cm: float = BODY_WIDTH_CM,
+) -> tuple[BytesIO, float, float] | None:
+    """Render Company Name + 10px gap + Blue Industry Tag Pill dead-center aligned (Figma 141:427)."""
+    comp_label = (company or "").strip()
+    tag_label = (sub_ind or "").strip()
+    if not comp_label:
+        return None
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+    except ImportError:
+        return None
+    bold_font_path = _find_cjk_bold_font_path()
+    reg_font_path = _find_cjk_regular_font_path() or bold_font_path
+    if bold_font_path is None or reg_font_path is None:
+        return None
+
+    scale = 4
+    dpi = 96.0 * scale
+    max_w_px = int(round((max_width_cm / 2.54) * dpi))
+    px_scale = max_w_px / 706.0  # Figma 141:228 content width = 826 - 60*2
+
+    comp_font_px = max(14, int(round(16.5 * px_scale)))
+    tag_font_px = max(12, int(round(13.0 * px_scale)))
+    try:
+        comp_font = ImageFont.truetype(str(bold_font_path), comp_font_px)
+        tag_font = ImageFont.truetype(str(reg_font_path), tag_font_px)
+    except Exception:
+        return None
+
+    probe = ImageDraw.Draw(Image.new("RGBA", (16, 16)))
+    cb = probe.textbbox((0, 0), comp_label, font=comp_font)
+    cw, ch = cb[2] - cb[0], cb[3] - cb[1]
+
+    gap_px = int(round(10.0 * px_scale))
+    tag_pad_x = int(round(8.0 * px_scale))
+    tag_pad_y = int(round(3.0 * px_scale))
+    tag_radius = int(round(4.0 * px_scale))
+
+    if tag_label:
+        tb = probe.textbbox((0, 0), tag_label, font=tag_font)
+        tw, th = tb[2] - tb[0], tb[3] - tb[1]
+        pill_w = tw + tag_pad_x * 2
+        pill_h = max(th + tag_pad_y * 2, int(round(23.0 * px_scale)))
+    else:
+        tb = (0, 0, 0, 0)
+        tw, th, pill_w, pill_h = 0, 0, 0, 0
+
+    total_w = cw + (gap_px + pill_w if tag_label else 0) + int(round(4 * px_scale))
+    row_h = max(ch, pill_h) + int(round(4 * px_scale))
+
+    if total_w <= max_w_px:
+        img = Image.new("RGBA", (total_w, row_h), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        cy = (row_h - ch) / 2.0 - cb[1]
+        draw.text((-cb[0], cy), comp_label, font=comp_font, fill=(0x28, 0x2B, 0x2E, 255))
+        if tag_label:
+            px0 = cw + gap_px
+            py0 = int(round((row_h - pill_h) / 2.0))
+            draw.rounded_rectangle(
+                (px0, py0, px0 + pill_w - 1, py0 + pill_h - 1),
+                radius=tag_radius,
+                fill=(0xE8, 0xF3, 0xFF, 255),
+            )
+            tx = px0 + (pill_w - tw) / 2.0 - tb[0]
+            ty = py0 + (pill_h - th) / 2.0 - tb[1]
+            draw.text((tx, ty), tag_label, font=tag_font, fill=(0x01, 0x6A, 0xDE, 255))
+    else:
+        # Wrap long company names cleanly onto 2+ lines and place tag pill on the line below
+        comp_lines: list[str] = []
+        cur = ""
+        for ch in comp_label:
+            cand = cur + ch
+            b = probe.textbbox((0, 0), cand, font=comp_font)
+            if cur and (b[2] - b[0]) > max_w_px:
+                comp_lines.append(cur)
+                cur = ch
+            else:
+                cur = cand
+        if cur:
+            comp_lines.append(cur)
+        comp_line_h = int(round(ch * 1.3))
+        line_gap = int(round(6.0 * px_scale))
+        max_line_w = max((probe.textbbox((0, 0), ln, font=comp_font)[2] - probe.textbbox((0, 0), ln, font=comp_font)[0]) for ln in comp_lines)
+        img_w = min(max_w_px, max(max_line_w, pill_w) + int(round(4 * px_scale)))
+        img_h = comp_line_h * len(comp_lines) + (line_gap + pill_h if tag_label else 0) + int(round(4 * px_scale))
+        img = Image.new("RGBA", (img_w, img_h), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        y_cur = 0
+        for ln in comp_lines:
+            lb = draw.textbbox((0, 0), ln, font=comp_font)
+            draw.text((-lb[0], y_cur - lb[1]), ln, font=comp_font, fill=(0x28, 0x2B, 0x2E, 255))
+            y_cur += comp_line_h
+        if tag_label:
+            py0 = y_cur + line_gap
+            draw.rounded_rectangle(
+                (0, py0, pill_w - 1, py0 + pill_h - 1),
+                radius=tag_radius,
+                fill=(0xE8, 0xF3, 0xFF, 255),
+            )
+            tx = (pill_w - tw) / 2.0 - tb[0]
+            ty = py0 + (pill_h - th) / 2.0 - tb[1]
+            draw.text((tx, ty), tag_label, font=tag_font, fill=(0x01, 0x6A, 0xDE, 255))
+
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    buf.seek(0)
+    return buf, (img.width / dpi) * 2.54, (img.height / dpi) * 2.54
+
+
+def _render_industry_judgment_card_png(
+    judgment: str,
+    badge_path: Path,
+    *,
+    width_cm: float = BODY_WIDTH_CM,
+) -> tuple[BytesIO, float, float] | None:
+    """Render Figma 141:1709 asymmetric-corner judgment card (tl=16px, tr=2px, br=16px, bl=2px) at 4x DPI."""
+    clean_text = re.sub(r"\*\*([^*]+)\*\*", r"\1", (judgment or "").strip())
+    if not clean_text:
+        return None
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+    except ImportError:
+        return None
+    font_path = _find_cjk_regular_font_path() or _find_cjk_bold_font_path()
+    if font_path is None:
+        return None
+
+    scale = 4
+    dpi = 96.0 * scale
+    width_px = int(round((width_cm / 2.54) * dpi))
+    px_scale = width_px / 706.0
+
+    pad_x = int(round(16.0 * px_scale))
+    pad_y = int(round(12.0 * px_scale))
+    gap_y = int(round(8.0 * px_scale))
+    border_w = max(2, int(round(1.0 * px_scale)))
+    r_lg = int(round(16.0 * px_scale))
+    r_sm = int(round(2.0 * px_scale))
+
+    font_px = max(12, int(round(13.5 * px_scale)))
+    line_h = int(round(22.0 * px_scale))
+    try:
+        font = ImageFont.truetype(str(font_path), font_px)
+    except Exception:
+        return None
+
+    max_text_w = width_px - pad_x * 2
+    probe = ImageDraw.Draw(Image.new("RGBA", (16, 16)))
+    lines: list[str] = []
+    for para in clean_text.splitlines():
+        para = para.strip()
+        if not para:
+            continue
+        cur = ""
+        for ch in para:
+            cand = cur + ch
+            bbox = probe.textbbox((0, 0), cand, font=font)
+            if cur and (bbox[2] - bbox[0]) > max_text_w:
+                lines.append(cur)
+                cur = ch
+            else:
+                cur = cand
+        if cur:
+            lines.append(cur)
+
+    badge_h = int(round(16.0 * px_scale))
+    badge_w = int(round(78.0 * px_scale))
+    text_block_h = max(line_h, len(lines) * line_h)
+    height_px = pad_y * 2 + badge_h + gap_y + text_block_h
+
+    img = _draw_asymmetric_rounded_rect(
+        width_px,
+        height_px,
+        r_tl=r_lg,
+        r_tr=r_sm,
+        r_br=r_lg,
+        r_bl=r_sm,
+        fill=(0xF2, 0xF8, 0xFF, 255),
+        outline=(0xE0, 0xEE, 0xFF, 255),
+        border_w=border_w,
+    )
+
+    if badge_path.is_file():
+        with Image.open(badge_path) as raw_badge:
+            badge_img = raw_badge.convert("RGBA").resize((badge_w, badge_h), Image.Resampling.LANCZOS)
+        img.alpha_composite(badge_img, (pad_x, pad_y))
+
+    draw = ImageDraw.Draw(img)
+    y_cursor = pad_y + badge_h + gap_y
+    for line in lines:
+        bbox = draw.textbbox((0, 0), line, font=font)
+        glyph_h = bbox[3] - bbox[1]
+        ty = y_cursor + (line_h - glyph_h) / 2.0 - bbox[1]
+        draw.text((pad_x, ty), line, font=font, fill=(0x28, 0x2B, 0x2E, 255))
+        y_cursor += line_h
+
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    buf.seek(0)
+    return buf, width_cm, (height_px / dpi) * 2.54
+
+
+def _add_industry_dynamics_block(
+    doc: Document,
+    *,
+    title: str,
+    entries: list[dict[str, Any]],
+    shared_dir: Path,
+) -> None:
+    """Render per-industry key enterprise dynamics in Figma 141:228 card flow (no overflowing 4-col table)."""
+    if not entries:
+        return
+    if title:
+        tp = doc.add_paragraph()
+        tp.paragraph_format.keep_with_next = True
+        tp.paragraph_format.space_before = Pt(10)
+        tp.paragraph_format.space_after = Pt(8)
+        tp.paragraph_format.line_spacing = 1.35
+        tr = tp.add_run(title)
+        _set_run_font(tr, size_pt=12.0, bold=True, color=C_HEADING)
+
+    badge_path = shared_dir / "industry_judgment_badge.png"
+
+    for idx, entry in enumerate(entries):
+        company = str(entry.get("company") or "").strip()
+        sub_ind = str(entry.get("sub_industry") or "").strip()
+        dynamics = str(entry.get("dynamics") or "").strip()
+        judgment = str(entry.get("judgment") or "").strip()
+
+        # 1. Company name + inline blue industry tag pill (dead-center aligned via 4x PNG, fallback to runs)
+        hp = doc.add_paragraph()
+        hp.paragraph_format.keep_with_next = True
+        hp.paragraph_format.left_indent = Cm(0)
+        hp.paragraph_format.first_line_indent = Cm(0)
+        hp.paragraph_format.space_before = Pt(4 if idx == 0 else 10)
+        hp.paragraph_format.space_after = Pt(4)
+        hp.paragraph_format.line_spacing = 1.0
+        hdr_png = _render_company_header_png(company, sub_ind, max_width_cm=BODY_WIDTH_CM)
+        if hdr_png is not None:
+            hbuf, hw_cm, hh_cm = hdr_png
+            shape = hp.add_run().add_picture(hbuf, width=Cm(hw_cm), height=Cm(hh_cm))
+            doc_pr = shape._inline.find(qn("wp:docPr"))
+            if doc_pr is not None:
+                doc_pr.set("descr", f"{company} {sub_ind}".strip())
+        else:
+            if company:
+                rc = hp.add_run(company)
+                _set_run_font(rc, size_pt=11.0, bold=True, color=C_HEADING)
+            if sub_ind:
+                rt = hp.add_run(f"  [{sub_ind}]")
+                _set_run_font(rt, size_pt=9.0, bold=False, color=C_INDUSTRY_TAG)
+
+        # 2. Flowing "本期动态：" paragraph (never inside a table cell, so long text paginates cleanly)
+        if dynamics:
+            lp = doc.add_paragraph()
+            lp.paragraph_format.keep_with_next = True
+            lp.paragraph_format.space_before = Pt(0)
+            lp.paragraph_format.space_after = Pt(2)
+            lp.paragraph_format.line_spacing = 1.45
+            rl = lp.add_run("本期动态：")
+            _set_run_font(rl, size_pt=9.5, bold=False, color=C_HEADING)
+
+            dp = doc.add_paragraph()
+            dp.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+            dp.paragraph_format.space_before = Pt(0)
+            dp.paragraph_format.space_after = Pt(6)
+            dp.paragraph_format.line_spacing = 1.6
+            _add_inline_markdown_runs(dp, dynamics, size_pt=9.5, color=C_DYNAMICS_BODY)
+
+        # 3. Asymmetric-corner "行业研判" card (Figma 141:1709: tl=16px, br=16px, tr=2px, bl=2px; #F2F8FF / #E0EEFF)
+        if judgment:
+            card_png = _render_industry_judgment_card_png(judgment, badge_path, width_cm=BODY_WIDTH_CM)
+            if card_png is not None:
+                cbuf, cw_cm, ch_cm = card_png
+                cp = doc.add_paragraph()
+                cp.paragraph_format.left_indent = Cm(0)
+                cp.paragraph_format.first_line_indent = Cm(0)
+                cp.paragraph_format.space_before = Pt(0)
+                cp.paragraph_format.space_after = Pt(8)
+                cp.paragraph_format.line_spacing = 1.0
+                shape = cp.add_run().add_picture(cbuf, width=Cm(cw_cm), height=Cm(ch_cm))
+                doc_pr = shape._inline.find(qn("wp:docPr"))
+                if doc_pr is not None:
+                    doc_pr.set("descr", f"行业研判：{judgment}")
+            else:
+                tbl = doc.add_table(rows=1, cols=1)
+                tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+                _set_table_fixed_width(tbl, BODY_WIDTH_CM)
+                _set_table_borders(
+                    tbl,
+                    top=("single", "6", HEX_JUDGMENT_BORDER),
+                    bottom=("single", "6", HEX_JUDGMENT_BORDER),
+                    left=("single", "6", HEX_JUDGMENT_BORDER),
+                    right=("single", "6", HEX_JUDGMENT_BORDER),
+                )
+                _set_row_cant_split(tbl.rows[0])
+                cell = tbl.cell(0, 0)
+                cell.width = Cm(BODY_WIDTH_CM)
+                _set_cell_shading(cell, HEX_JUDGMENT_BG)
+                _set_cell_margins(cell, top=140, bottom=140, left=220, right=220)
+
+                bp = cell.paragraphs[0]
+                bp.alignment = WD_ALIGN_PARAGRAPH.LEFT
+                bp.paragraph_format.left_indent = Cm(0)
+                bp.paragraph_format.first_line_indent = Cm(0)
+                bp.paragraph_format.space_before = Pt(0)
+                bp.paragraph_format.space_after = Pt(4)
+                bp.paragraph_format.line_spacing = 1.0
+                if badge_path.is_file():
+                    bp.add_run().add_picture(str(badge_path), width=Cm(1.95), height=Cm(0.40))
+                else:
+                    rb = bp.add_run("行业研判")
+                    _set_run_font(rb, size_pt=9.5, bold=True, color=C_INDUSTRY_TAG)
+
+                jp = cell.add_paragraph()
+                jp.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+                jp.paragraph_format.space_before = Pt(0)
+                jp.paragraph_format.space_after = Pt(0)
+                jp.paragraph_format.line_spacing = 1.45
+                _add_inline_markdown_runs(jp, judgment, size_pt=9.5, color=C_HEADING)
+
+                sp = doc.add_paragraph()
+                sp.paragraph_format.space_before = Pt(0)
+                sp.paragraph_format.space_after = Pt(6)
+                sp.paragraph_format.line_spacing = 1.0
+
+
 def _add_styled_table(
     doc: Document,
     *,
@@ -651,7 +1046,9 @@ def _add_styled_table(
     columns: list[dict[str, Any]],
     rows: list[list[str]],
     source: str | None = None,
+    variant: str = "default",
 ) -> None:
+    is_appendix = variant == "appendix"
     if caption:
         cp = doc.add_paragraph()
         cp.paragraph_format.space_before = Pt(8)
@@ -664,12 +1061,23 @@ def _add_styled_table(
     tbl = doc.add_table(rows=1 + len(rows), cols=ncols)
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
     _set_table_fixed_width(tbl, BODY_WIDTH_CM)
-    _set_table_borders(
-        tbl,
-        top=("single", "4", HEX_TBL_BORDER),
-        bottom=("single", "6", HEX_TBL_BORDER),
-        inside_h=("single", "4", "EDF0F5"),
-    )
+    if is_appendix:
+        # Figma 145:1749 appendix table: completely borderless, #F5F8FB header, #FBFBFC zebra rows
+        _set_table_borders(tbl)
+    else:
+        _set_table_borders(
+            tbl,
+            top=("single", "4", HEX_TBL_BORDER),
+            bottom=("single", "6", HEX_TBL_BORDER),
+            inside_h=("single", "4", "EDF0F5"),
+        )
+
+    def _col_align(align_str: Any) -> Any:
+        if align_str == "right":
+            return WD_ALIGN_PARAGRAPH.RIGHT
+        if align_str == "center":
+            return WD_ALIGN_PARAGRAPH.CENTER
+        return WD_ALIGN_PARAGRAPH.LEFT
 
     raw_widths = [float(c.get("width_cm") or (BODY_WIDTH_CM / max(1, ncols))) for c in columns]
     total_raw = sum(raw_widths) or BODY_WIDTH_CM
@@ -679,40 +1087,55 @@ def _add_styled_table(
     hdr_row = tbl.rows[0]
     _set_row_header(hdr_row)
     _set_row_cant_split(hdr_row)
+    hdr_fill = "F5F8FB" if is_appendix else HEX_TBL_HEADER
+    hdr_pad_v = 125 if is_appendix else 110
+    hdr_pad_h = 100 if is_appendix else 110
     for c_idx, col in enumerate(columns):
         cell = hdr_row.cells[c_idx]
         cell.width = Cm(scaled_widths[c_idx])
         cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
-        _set_cell_shading(cell, HEX_TBL_HEADER)
-        _set_cell_margins(cell, top=110, bottom=110, left=110, right=110)
+        _set_cell_shading(cell, hdr_fill)
+        _set_cell_margins(cell, top=hdr_pad_v, bottom=hdr_pad_v, left=hdr_pad_h, right=hdr_pad_h)
         p = cell.paragraphs[0]
-        p.alignment = WD_ALIGN_PARAGRAPH.RIGHT if col.get("align") == "right" else WD_ALIGN_PARAGRAPH.LEFT
+        p.alignment = _col_align(col.get("align"))
         p.paragraph_format.space_before = Pt(0)
         p.paragraph_format.space_after = Pt(0)
         r = p.add_run(str(col.get("label") or ""))
-        _set_run_font(r, size_pt=9.0, bold=True, color=C_MUTED)
+        _set_run_font(
+            r,
+            size_pt=8.5 if is_appendix else 9.0,
+            bold=not is_appendix,
+            color=C_DYNAMICS_BODY if is_appendix else C_MUTED,
+        )
 
     # Data rows
+    row_pad_v = 100 if is_appendix else 95
+    row_pad_h = 100 if is_appendix else 110
+    zebra_fill = "FBFBFC" if is_appendix else HEX_TBL_ZEBRA
     for r_idx, row_vals in enumerate(rows):
         row_obj = tbl.rows[r_idx + 1]
         _set_row_cant_split(row_obj)
-        fill = HEX_TBL_ZEBRA if r_idx % 2 == 1 else "FFFFFF"
+        fill = zebra_fill if r_idx % 2 == 1 else "FFFFFF"
         for c_idx in range(ncols):
             cell = row_obj.cells[c_idx]
             cell.width = Cm(scaled_widths[c_idx])
             cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
             if fill != "FFFFFF":
                 _set_cell_shading(cell, fill)
-            _set_cell_margins(cell, top=95, bottom=95, left=110, right=110)
+            _set_cell_margins(cell, top=row_pad_v, bottom=row_pad_v, left=row_pad_h, right=row_pad_h)
             p = cell.paragraphs[0]
-            align = columns[c_idx].get("align")
-            p.alignment = WD_ALIGN_PARAGRAPH.RIGHT if align == "right" else WD_ALIGN_PARAGRAPH.LEFT
+            p.alignment = _col_align(columns[c_idx].get("align"))
             p.paragraph_format.space_before = Pt(0)
             p.paragraph_format.space_after = Pt(0)
             p.paragraph_format.line_spacing = 1.35
             val = str(row_vals[c_idx]) if c_idx < len(row_vals) else ""
             r = p.add_run(val)
-            _set_run_font(r, size_pt=8.8, bold=False, color=C_BODY)
+            _set_run_font(
+                r,
+                size_pt=8.5 if is_appendix else 8.8,
+                bold=False,
+                color=C_HEADING if is_appendix else C_BODY,
+            )
 
     # Gap + dashed source box matching Figma 正文1 (6721:83826)
     if source:
@@ -770,6 +1193,25 @@ def _cover_title_size_pt(title: str) -> float:
     if length <= 30:
         return 25.0
     return 22.0
+
+
+def _find_cjk_regular_font_path() -> Path | None:
+    """Locate a regular-weight system CJK font across Windows, macOS, and Linux Docker containers."""
+    candidates = (
+        Path("C:/Windows/Fonts/msyh.ttc"),
+        Path("C:/Windows/Fonts/simhei.ttf"),
+        Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
+        Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Medium.ttc"),
+        Path("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"),
+        Path("/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc"),
+        Path("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"),
+        Path("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"),
+        Path("/System/Library/Fonts/PingFang.ttc"),
+    )
+    for path in candidates:
+        if path.is_file():
+            return path
+    return None
 
 
 def _find_cjk_bold_font_path() -> Path | None:
@@ -1066,8 +1508,10 @@ def _render_body_section(
             style_name = f"Heading {min(max(lvl, 1), 3)}"
             p = doc.add_paragraph(style=style_name)
             p.paragraph_format.keep_with_next = True
+            if blk.get("page_break_before"):
+                p.paragraph_format.page_break_before = True
             if lvl == 1:
-                p.paragraph_format.space_before = Pt(16)
+                p.paragraph_format.space_before = Pt(0 if blk.get("page_break_before") else 16)
                 p.paragraph_format.space_after = Pt(8)
                 r = p.add_run(text)
                 _set_run_font(r, size_pt=17.5, bold=True, color=C_HEADING)
@@ -1112,6 +1556,13 @@ def _render_body_section(
                 _add_inline_markdown_runs(p, str(item or "").strip(), size_pt=10.0, color=C_BODY)
         elif btype == "callout":
             _add_callout_box(doc, str(blk.get("text") or "").strip(), tone=str(blk.get("tone") or "info"))
+        elif btype == "industry_dynamics":
+            _add_industry_dynamics_block(
+                doc,
+                title=str(blk.get("title") or "").strip(),
+                entries=blk.get("entries") or [],
+                shared_dir=shared_dir,
+            )
         elif btype == "table":
             _add_styled_table(
                 doc,
@@ -1119,6 +1570,7 @@ def _render_body_section(
                 columns=blk.get("columns") or [],
                 rows=blk.get("rows") or [],
                 source=blk.get("source"),
+                variant=str(blk.get("variant") or "default"),
             )
 
 

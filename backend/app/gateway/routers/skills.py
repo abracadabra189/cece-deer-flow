@@ -991,14 +991,6 @@ class FeaturedSkillsListResponse(BaseModel):
 
 _FEATURED_SKILLS = [
     {
-        "name": "早期科技项目投资周报",
-        "badge_icon_path": "/images/cecemate-home/hot-skills/early-stage-project-weekly-badge.svg",
-        "description": "监测国内科技领域早期项目，追踪早期融资与热点信号，汇总融资动态",
-        "background_image_path": "/images/cecemate-home/hot-skills/early-stage-project-weekly-background.png",
-        "hover_video_path": "/images/cecemate-home/hot-skills/early-stage-project-weekly-hover.mp4",
-        "skill_name": "cecemate-early-stage-project-weekly",
-    },
-    {
         "name": "区域产业发展监测报告",
         "badge_icon_path": "/images/cecemate-home/hot-skills/region-industry-monitor-badge.svg",
         "description": "对指定区域、产业生成产业发展监测报告，覆盖产业政策、重点环节与区域对标等分析内容。",
@@ -1007,20 +999,28 @@ _FEATURED_SKILLS = [
         "skill_name": "cecemate-region-industry-monitor",
     },
     {
-        "name": "企业风险监测报告",
-        "badge_icon_path": "/images/cecemate-home/hot-skills/enterprise-risk-scan-badge.svg",
-        "description": "对单或多家企业生成指定时间段风险监控报告，支持word、html等多类交付产物。",
-        "background_image_path": "/images/cecemate-home/hot-skills/enterprise-risk-scan-background.png",
-        "hover_video_path": "/images/cecemate-home/hot-skills/enterprise-risk-scan-hover.mp4",
-        "skill_name": "cecemate-enterprise-risk-report",
-    },
-    {
         "name": "商机清单",
         "badge_icon_path": "/images/cecemate-home/hot-skills/business-opportunities-badge.svg",
         "description": "上海人工智能产业有哪些重点企业？主要分布在哪些园区？",
         "background_image_path": "/images/cecemate-home/hot-skills/business-opportunities-background.png",
         "hover_video_path": "/images/cecemate-home/hot-skills/business-opportunities-hover.mp4",
         "skill_name": "cece-hydc-data",
+    },
+    {
+        "name": "早期科技项目投资周报",
+        "badge_icon_path": "/images/cecemate-home/hot-skills/early-stage-project-weekly-badge.svg",
+        "description": "监测国内科技领域早期项目，追踪早期融资与热点信号，汇总融资动态",
+        "background_image_path": "/images/cecemate-home/hot-skills/early-stage-project-weekly-background.png",
+        "hover_video_path": "/images/cecemate-home/hot-skills/early-stage-project-weekly-hover.mp4",
+        "skill_name": "cecemate-early-stage-project-weekly",
+    },
+    {
+        "name": "企业风险监测报告",
+        "badge_icon_path": "/images/cecemate-home/hot-skills/enterprise-risk-scan-badge.svg",
+        "description": "对单或多家企业生成指定时间段风险监控报告，支持word、html等多类交付产物。",
+        "background_image_path": "/images/cecemate-home/hot-skills/enterprise-risk-scan-background.png",
+        "hover_video_path": "/images/cecemate-home/hot-skills/enterprise-risk-scan-hover.mp4",
+        "skill_name": "cecemate-enterprise-risk-report",
     },
 ]
 

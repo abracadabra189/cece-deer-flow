@@ -554,6 +554,16 @@ def test_end_to_end_checks_and_docx_render(tmp_path: Path) -> None:
             assert len(media) >= 5  # cover + summary + toc + header logo + back cover
             doc_xml = zf.read("word/document.xml").decode("utf-8")
             assert "摘要" in doc_xml and "目录" in doc_xml and "中国经济信息社上海总部" in doc_xml
+            # Industry key enterprise dynamics use Figma 141:228 card layout instead of 4-col table
+            assert "本期动态：" in doc_xml
+            assert "行业研判：" in doc_xml or ("F2F8FF" in doc_xml and "E0EEFF" in doc_xml)
+            assert "重点企业本期动态" in doc_xml
+            assert "表 2　" not in doc_xml or "重点企业本期动态" not in doc_xml.split("表 2　", 1)[1][:40]
+            # Appendix uses Figma 145:1749 borderless table with serial number & #F5F8FB header, starting on a new page
+            assert "监测企业全量名录" in doc_xml
+            assert "F5F8FB" in doc_xml
+            assert "序号" in doc_xml
+            assert "w:pageBreakBefore" in doc_xml
 
     # 4. Strict PDF pairing: requesting pdf when soffice is unavailable must fail with render_error
     no_lo_env = {"PATH": ""}
