@@ -1001,7 +1001,7 @@ _FEATURED_SKILLS = [
     {
         "name": "区域产业发展监测报告",
         "badge_icon_path": "/images/cecemate-home/hot-skills/region-industry-monitor-badge.svg",
-        "description": "对指定区域、产业生成产业发展监测报告，覆盖产业政策、重点环节与区域对标等分析内容，支持 HTML、Word 等多类交付物。",
+        "description": "对指定区域、产业生成产业发展监测报告，覆盖产业政策、重点环节与区域对标等分析内容。",
         "background_image_path": "/images/cecemate-home/hot-skills/region-industry-monitor-background.png",
         "hover_video_path": "/images/cecemate-home/hot-skills/region-industry-monitor-hover.mp4",
         "skill_name": "cecemate-region-industry-monitor",
