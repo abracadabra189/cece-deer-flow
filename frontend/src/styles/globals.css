@@ -3329,7 +3329,7 @@ body:has(.cecemate-skill-dialog) [data-slot="dialog-overlay"] {
   padding-right: 40px;
   text-align: left;
   flex-direction: row;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
 }
 .cecemate-skill-dialog-header > img {
