@@ -88,8 +88,8 @@ describe("Welcome", () => {
     expect(start).not.toHaveBeenCalled();
   });
 
-  it("moves one skill per click and wraps with three visible cards", async () => {
-    mockFeaturedSkills(4);
+  it("moves one skill per click and disables navigation at each end", async () => {
+    mockFeaturedSkills(5);
     // Happy DOM has no layout. Give Embla the same geometry as the desktop grid.
     rs.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(
       function (this: HTMLElement) {
@@ -117,13 +117,22 @@ describe("Welcome", () => {
       );
     const next = screen.getByRole("button", { name: "下一个热门技能" });
     const prev = screen.getByRole("button", { name: "上一个热门技能" });
+    expect(prev.hasAttribute("disabled")).toBe(true);
+    expect(next.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(prev);
     expect(visible()).toEqual(["Skill 0", "商机清单", "Skill 2"]);
     fireEvent.click(next);
     expect(visible()).toEqual(["商机清单", "Skill 2", "Skill 3"]);
+    expect(prev.hasAttribute("disabled")).toBe(false);
+    expect(next.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(next);
+    expect(prev.hasAttribute("disabled")).toBe(false);
+    expect(next.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(next);
+    expect(visible()).toEqual(["Skill 2", "Skill 3", "Skill 4"]);
     fireEvent.click(prev);
-    expect(visible()).toEqual(["Skill 0", "商机清单", "Skill 2"]);
-    fireEvent.click(prev);
-    expect(visible()).toEqual(["Skill 0", "商机清单", "Skill 3"]);
+    expect(next.hasAttribute("disabled")).toBe(false);
+    expect(visible()).toEqual(["商机清单", "Skill 2", "Skill 3"]);
     expect(start).not.toHaveBeenCalled();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Skill 3" }));

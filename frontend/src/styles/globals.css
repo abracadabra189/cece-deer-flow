@@ -1401,7 +1401,7 @@ html.cecemate-sidebar-resizing * {
 }
 .home-examples-track {
   display: flex;
-  /* Embla measures in whole pixels. With four cards, three must fill the track exactly to loop. */
+  /* Match Embla's whole-pixel measurements so three cards fill the track. */
   width: round(down, 100% + 16px, 3px);
   margin-left: -16px;
 }
@@ -1422,19 +1422,26 @@ html.cecemate-sidebar-resizing * {
   place-items: center;
   width: 52px;
   height: 24px;
+  color: #626a71;
   border: 1px solid var(--color-gray-grey-400, #e0e6eb);
   border-radius: 16px;
   background: #fff;
   cursor: pointer;
 }
-.home-examples-controls button:hover {
+.home-examples-controls button:enabled:hover {
   background: var(--color-gray-grey-200, #f5f8fb);
+}
+.home-examples-controls button:disabled {
+  color: #c5cdd6;
+  background: #edf2f8;
+  cursor: not-allowed;
 }
 .home-examples-controls button::before {
   content: "";
   width: 11px;
   height: 8px;
-  background: url("/images/cecemate-home/arrow-left.svg") center no-repeat;
+  background-color: currentColor;
+  mask: url("/images/cecemate-home/arrow-left.svg") center no-repeat;
 }
 .home-examples-controls button:last-child::before {
   transform: rotate(180deg);
