@@ -147,7 +147,7 @@ def test_render_adapter_produces_title_named_files(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     for suffix in ("md", "html", "docx"):
         assert (out / f"组件全格式.{suffix}").is_file()
-    assert not (out / "组件全格式.pdf").exists()
+    assert (out / "组件全格式.pdf").is_file()
 
 
 def test_figures_resolve_relative_to_content_json(tmp_path: Path) -> None:

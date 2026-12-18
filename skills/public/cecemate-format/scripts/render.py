@@ -36,8 +36,7 @@ def main() -> int:
     parser.add_argument("--out", type=Path, required=True, help="输出目录")
     parser.add_argument(
         "--formats",
-        default="docx",
-        help=f"逗号分隔：{', '.join(FORMATS)}；默认只生成 docx",
+        help=f"逗号分隔：{', '.join(FORMATS)}；省略时只生成 docx，显式选择 docx 时同时生成 pdf",
     )
     parser.add_argument("--skip-check", action="store_true")
     parser.add_argument("--check-report", type=Path, help="校验报告路径，默认写到产物目录")
@@ -45,7 +44,11 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        formats = parse_formats(args.formats)
+        formats = ["docx"]
+        if args.formats is not None:
+            formats = parse_formats(args.formats)
+            if "docx" in formats and "pdf" not in formats:
+                formats.append("pdf")
     except ValueError as exc:
         print(f"渲染失败：{exc}", file=sys.stderr)
         return 1

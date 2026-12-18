@@ -1088,7 +1088,7 @@ def build_report_bundle(
             "source_type": params["source_type"],
             "dominant_region": dominant_region,
             "effective_mode": effective_mode,
-            "output_format": params.get("output_format", "docx"),
+            "output_format": params.get("output_format", "docx_pdf"),
             "web_search_used": web_search_used,
         },
         "overview": overview,

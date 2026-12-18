@@ -423,6 +423,22 @@ def test_render_orchestrator_rejects_unknown_format(tmp_path: Path) -> None:
     assert not out.exists()
 
 
+@pytest.mark.parametrize(("formats", "extensions"), [
+    ("pdf", [".pdf"]),
+    ("docx", [".docx", ".pdf"]),
+    ("docx,pdf", [".docx", ".pdf"]),
+])
+def test_explicit_document_delivery(tmp_path: Path, formats: str, extensions: list[str]) -> None:
+    pytest.importorskip("weasyprint")
+    content = tmp_path / "content.json"
+    content.write_text(json.dumps(_content_payload(), ensure_ascii=False), encoding="utf-8")
+    out = tmp_path / "out"
+    result = _run(SCRIPTS / "render.py", content, "--out", out, "--formats", formats)
+    assert result.returncode == 0, result.stderr
+    assert [Path(line).suffix for line in result.stdout.splitlines()] == extensions
+    assert sorted(p.suffix for p in out.iterdir() if p.suffix in {".docx", ".pdf"}) == extensions
+
+
 def test_render_orchestrator_renders_requested_formats(tmp_path: Path) -> None:
     pytest.importorskip("docx")
     payload = _content_payload()
@@ -435,7 +451,7 @@ def test_render_orchestrator_renders_requested_formats(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     for suffix in ("md", "html", "docx"):
         assert (out / f"多格式验证.{suffix}").is_file()
-    assert not (out / "多格式验证.pdf").exists()
+    assert (out / "多格式验证.pdf").is_file()
 
 
 def test_web_responsive_css(tmp_path: Path) -> None:

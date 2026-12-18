@@ -437,8 +437,14 @@ def _backfill_toc_page_numbers(
     output_path: Path,
     toc_items: list[tuple[int, str, str]],
     pageref_runs: dict[str, Any],
+    *,
+    export_pdf_path: Path | None = None,
 ) -> bool:
-    """Evaluate real PAGEREF page numbers via headless LibreOffice PDF export and write them into the DOCX cache."""
+    """Evaluate real PAGEREF page numbers via headless LibreOffice PDF export and write them into the DOCX cache.
+
+    When *export_pdf_path* is provided, the same LibreOffice PDF render is copied there directly so
+    Word+PDF generation only invokes LibreOffice once.
+    """
     if not toc_items or not pageref_runs:
         return False
     soffice = shutil.which("soffice") or shutil.which("libreoffice")
@@ -451,12 +457,17 @@ def _backfill_toc_page_numbers(
                 [soffice, "--headless", "--convert-to", "pdf", "--outdir", str(tmp_path), str(output_path)],
                 capture_output=True,
                 text=True,
-                timeout=60,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
                 check=False,
             )
             pdf_path = tmp_path / f"{output_path.stem}.pdf"
             if proc.returncode != 0 or not pdf_path.is_file():
                 return False
+            if export_pdf_path is not None:
+                export_pdf_path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(pdf_path, export_pdf_path)
             pages_text = _extract_pdf_pages_text(pdf_path)
             resolved = _parse_toc_page_numbers(pages_text, toc_items)
             if not resolved:
@@ -968,18 +979,14 @@ def _render_toc_section(doc: Document, *, shared_dir: Path, toc_items: list[tupl
     hr = hp.add_run("目录")
     _set_run_font(hr, size_pt=24.0, bold=True, color=C_HEADING)
 
-    # 2-column borderless table with subtle dotted row divider:
-    # aligns titles & page numbers identically in Word, LibreOffice, AND browser docx-preview
-    # (docx-preview collapses right-aligned tab stops + dot leaders into a single em-space).
+    # 2-column completely borderless table (no dotted leader/guide lines):
+    # aligns titles & page numbers identically across Word, WPS, LibreOffice, PDF, and browser docx-preview.
     pageref_runs: dict[str, Any] = {}
     if toc_items:
         tbl = doc.add_table(rows=len(toc_items), cols=2)
         tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
         _set_table_fixed_width(tbl, BODY_WIDTH_CM)
-        _set_table_borders(
-            tbl,
-            inside_h=("dotted", "6", "C8D4E3"),
-        )
+        _set_table_borders(tbl)
         col_widths = (BODY_WIDTH_CM - 1.6, 1.6)
         for row_idx, (level, label, bm_name) in enumerate(toc_items):
             row = tbl.rows[row_idx]
@@ -991,10 +998,15 @@ def _render_toc_section(doc: Document, *, shared_dir: Path, toc_items: list[tupl
             c_page.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
 
             is_l1 = level == 1
-            pad_v = (55 if compact else 85) if is_l1 else (35 if compact else 55)
+            if is_l1:
+                pad_top = 0 if row_idx == 0 else (85 if compact else 125)
+                pad_bottom = 45 if compact else 65
+            else:
+                pad_top = 30 if compact else 48
+                pad_bottom = 30 if compact else 48
             pad_l = 0 if is_l1 else 480  # ~0.85cm indent for level-2 entries
-            _set_cell_margins(c_title, top=pad_v, bottom=pad_v, left=pad_l, right=80)
-            _set_cell_margins(c_page, top=pad_v, bottom=pad_v, left=40, right=0)
+            _set_cell_margins(c_title, top=pad_top, bottom=pad_bottom, left=pad_l, right=80)
+            _set_cell_margins(c_page, top=pad_top, bottom=pad_bottom, left=40, right=0)
 
             pt = c_title.paragraphs[0]
             pt.alignment = WD_ALIGN_PARAGRAPH.LEFT
@@ -1136,6 +1148,7 @@ def render_risk_docx(
     include_toc: bool = True,
     themes_dir: Path | None = None,
     resolve_toc_pages: bool = True,
+    pdf_output_path: Path | None = None,
 ) -> dict[str, Any]:
     """Render a complete A4 Word report (Cover -> Summary -> TOC -> Body -> Back Cover).
 
@@ -1221,10 +1234,17 @@ def render_risk_docx(
     doc.save(str(output_path))
     toc_pages_resolved = False
     if include_toc and resolve_toc_pages and toc_items:
-        toc_pages_resolved = _backfill_toc_page_numbers(doc, output_path, toc_items, pageref_runs)
+        toc_pages_resolved = _backfill_toc_page_numbers(
+            doc,
+            output_path,
+            toc_items,
+            pageref_runs,
+            export_pdf_path=pdf_output_path,
+        )
     return {
         "theme": chosen_theme,
         "output": str(output_path),
+        "pdf_output": str(pdf_output_path) if (pdf_output_path and pdf_output_path.is_file()) else None,
         "has_summary": bool(sum_paras),
         "has_toc": bool(include_toc),
         "toc_pages_resolved": toc_pages_resolved,

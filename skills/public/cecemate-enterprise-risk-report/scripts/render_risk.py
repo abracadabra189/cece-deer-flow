@@ -598,6 +598,8 @@ def _convert_docx_to_pdf(docx_path: Path, out_dir: Path) -> Path | None:
     proc = subprocess.run(
         [soffice, "--headless", "--convert-to", "pdf", "--outdir", str(out_dir), str(docx_path)],
         text=True,
+        encoding="utf-8",
+        errors="replace",
         capture_output=True,
         timeout=120,
         check=False,
@@ -643,7 +645,7 @@ def main() -> int:
     parser.add_argument("statistics_dir", type=Path, help="Path to published statistics directory")
     parser.add_argument("--out-dir", type=Path, required=True, help="Output directory (e.g. /mnt/user-data/outputs)")
     parser.add_argument("--editorial", type=Path, required=True, help="Path to editorial.json")
-    parser.add_argument("--formats", default="docx", help="Comma-separated: docx or docx,pdf")
+    parser.add_argument("--formats", default="docx,pdf", help="Comma-separated: docx,pdf (default) or docx")
     parser.add_argument(
         "--theme",
         choices=("random",) + AVAILABLE_THEMES,
@@ -686,6 +688,14 @@ def main() -> int:
     docx_path = args.out_dir / f"{stem}.docx"
     summary_paras = _build_summary_paragraphs(report_data, editorial)
 
+    requested_formats = [f.strip().lower() for f in args.formats.split(",") if f.strip()]
+    if not requested_formats:
+        requested_formats = ["docx", "pdf"]
+    want_pdf = "pdf" in requested_formats
+    target_pdf_path = args.out_dir / f"{stem}.pdf"
+    if want_pdf:
+        target_pdf_path.unlink(missing_ok=True)
+
     try:
         render_meta = render_risk_docx(
             content_doc,
@@ -693,6 +703,7 @@ def main() -> int:
             theme=args.theme,
             summary_paragraphs=summary_paras,
             include_toc=include_toc,
+            pdf_output_path=target_pdf_path if want_pdf else None,
         )
     except Exception as exc:
         payload = {"status": "render_error", "stderr": str(exc)}
@@ -700,18 +711,23 @@ def main() -> int:
         print(str(exc), file=sys.stderr)
         return 1
 
-    requested_formats = [f.strip().lower() for f in args.formats.split(",") if f.strip()]
     produced_files: list[str] = []
-    if "docx" in requested_formats or not requested_formats:
+    if "docx" in requested_formats:
         if docx_path.is_file():
             produced_files.append(str(docx_path))
-    if "pdf" in requested_formats:
-        pdf_path = _convert_docx_to_pdf(docx_path, args.out_dir)
-        if pdf_path and pdf_path.is_file():
-            produced_files.append(str(pdf_path))
-        elif "docx" not in requested_formats and docx_path.is_file():
-            # Keep docx if pdf conversion unavailable
-            produced_files.append(str(docx_path))
+    if want_pdf:
+        pdf_path = (
+            Path(render_meta["pdf_output"])
+            if render_meta.get("pdf_output")
+            else _convert_docx_to_pdf(docx_path, args.out_dir)
+        )
+        if not pdf_path or not pdf_path.is_file():
+            err_msg = "PDF 导出失败：请确认运行环境已安装 LibreOffice (soffice) 且可正常执行 --convert-to pdf。"
+            payload = {"status": "render_error", "stderr": err_msg}
+            _write_json(receipt_dir / "render-receipt.json", payload)
+            print(err_msg, file=sys.stderr)
+            return 1
+        produced_files.append(str(pdf_path))
 
     new_reg = report_data.get("new_registered")
     if new_reg and new_reg.get("needs_excel_export"):
