@@ -186,12 +186,22 @@ form.home-filter-form { display: grid; grid-template-columns: minmax(0, 2fr) min
 .home-panel-links { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 12px; }
 .home-attention { margin: 0 0 10px; padding: 7px 10px; border-left: 2px solid var(--warn); background: var(--surface-3); }
 .home-panel table { min-width: 450px; border-radius: 8px; box-shadow: none; }
-.home-charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.home-charts .chart-card { min-width: 0; }
+.home-activity { --home-users: #087569; --home-cost: #7545ae; --home-open: #93a5bb; }
+.charts.home-charts { grid-template-columns: minmax(0, 1fr); }
+.home-charts .chart-card { min-width: 0; padding: 15px 18px 12px; }
+.home-chart-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
+.home-charts .chart-card h3 { font-size: 15px; }
+.home-chart-heading .muted, .home-chart-note { font-size: 12px; }
+.home-chart-note { margin: 6px 0 0; }
+.home-charts .chart-legend { margin: 7px 0 9px; }
+.home-charts .home-line-key { height: 2px; width: 13px; vertical-align: middle; background: var(--home-users); }
 .home-charts .chart-scroll .chart-svg { min-width: 0; }
+.chart-day-link rect, .chart-day-target { fill: transparent; }
+.chart-day-link:hover rect, .chart-day-link:focus-visible rect, .chart-day-target:hover { fill: var(--blue); fill-opacity: .08; }
+.chart-day-link:focus-visible rect { stroke: var(--blue); stroke-width: 1; }
 .home-details { margin: 8px 0 16px; }
 .home-details summary { width: fit-content; cursor: pointer; padding: 5px 0; }
-.home-details table { min-width: 470px; }
+.home-details table { min-width: 640px; }
 @media (max-width: 760px) {
   .home-toolbar { display: flow-root; padding-bottom: 8px; }
   .home-period { max-width: none; }
@@ -202,8 +212,7 @@ form.home-filter-form { display: grid; grid-template-columns: minmax(0, 2fr) min
   form.home-filter-form { grid-template-columns: minmax(0, 1fr); }
   .home-metrics .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .home-metrics .card { padding: 12px; }
-  .home-charts { grid-template-columns: minmax(0, 1fr); }
-  .home-charts .chart-scroll .chart-svg { min-width: 420px; }
+  .home-charts .chart-scroll .chart-svg { min-width: 550px; }
 }
 .table-scroll { overflow-x: auto; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 22px; }
@@ -229,6 +238,41 @@ form.filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-star
   background: var(--surface); border: 1px solid var(--line-strong); border-radius: 14px; padding: 14px 16px;
   margin-bottom: 22px; box-shadow: var(--shadow); }
 form.filters label { display: flex; flex-direction: column; gap: 6px; font-size: 11px; color: var(--ink-2); }
+form.list-filters { display: block; padding: 14px 16px 12px; }
+.list-filter-period { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+  padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.list-filter-period .presets { gap: 2px; padding: 3px; background: var(--surface-3); border-radius: 8px; }
+.list-filter-period .presets a { padding: 6px 10px; border-radius: 6px; color: var(--ink-2); text-decoration: none; }
+.list-filter-period .presets a:hover { color: var(--blue); }
+.list-filter-period .presets a.active { background: var(--blue-soft); color: var(--blue); }
+form.list-filters .list-filter-days { flex-direction: row; align-items: center; gap: 8px; }
+.list-filter-days input { width: 76px; }
+.list-filter-date { display: inline-flex; align-items: center; gap: 8px; padding: 5px 8px;
+  border-radius: 6px; background: var(--blue-soft); color: var(--ink-2); font-size: 12px; }
+.list-filter-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 142px), 1fr));
+  align-items: end; gap: 10px 12px; }
+.list-filter-fields > * { min-width: 0; }
+.list-filter-fields > label > :is(input, select), .list-filter-fields .multi > summary { width: 100%; }
+.list-filter-days input, .list-filter-fields > label > :is(input, select), .list-filter-fields .multi > summary,
+.list-filter-toggle, .list-filter-actions > * { min-height: 36px; }
+.list-filter-fields .multi > summary { min-width: 0; max-width: none; padding-top: 9px; }
+form.list-filters .list-filter-toggle { flex-direction: row; align-items: center; gap: 8px; padding: 6px 10px;
+  border: 1px solid var(--line-strong); border-radius: 8px; cursor: pointer; font-size: 13px; }
+.list-filter-toggle:hover { background: var(--surface-2); }
+.list-filter-toggle input { margin: 0; accent-color: var(--blue); }
+.list-filter-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.list-filter-actions > * { display: inline-flex; align-items: center; justify-content: center; padding: 7px 12px; }
+.list-filter-actions a { border: 1px solid var(--line-strong); border-radius: 8px; color: var(--ink-2); text-decoration: none; }
+.list-filter-actions a:hover { background: var(--surface-2); color: var(--blue); }
+.list-filter-actions button { background: var(--blue); box-shadow: none; }
+.list-filter-actions button:hover { background: #0b5bd3; }
+.list-filter-fields .multi-menu { width: 320px; min-width: 0; max-width: calc(100vw - 64px); }
+@media (max-width: 800px) {
+  .list-filter-fields .multi-menu { width: 100%; }
+}
+@media (max-width: 520px) {
+  .list-filter-fields { grid-template-columns: minmax(0, 1fr); }
+}
 .filter-field { display: flex; flex-direction: column; gap: 6px; font-size: 11px; color: var(--ink-2); }
 .multi { position: relative; }
 .multi > summary { list-style: none; cursor: pointer; position: relative; min-width: 210px; max-width: 300px;
@@ -439,16 +483,18 @@ def query_pairs(params: dict[str, Any]) -> list[tuple[str, str]]:
     return pairs
 
 
-def day_presets(days: int, params: dict[str, Any], reset_href: str = "/", *, presets: tuple[tuple[int, str], ...] = ((1, "今天"), (7, "7天"), (30, "30天"))) -> str:
+def day_presets(days: int, params: dict[str, Any], reset_href: str | None = "/", *, presets: tuple[tuple[int, str], ...] = ((1, "今天"), (7, "7天"), (30, "30天"))) -> str:
     base = {key: value for key, value in params.items() if key != "days" and value is not None and value != ""}
     links = []
     for value, label in presets:
-        attrs = ' class="active"' if days == value else ""
-        links.append(f'<a href="?{urlencode(query_pairs(base) + [("days", value)])}"{attrs}>{label}</a>')
-    if base.get("org"):
-        separator = "&" if "?" in reset_href else "?"
-        reset_href = f"{reset_href}{separator}org=1"
-    links.append(f'<span class="sep">·</span><a class="reset" href="{reset_href}">重置</a>')
+        attrs = ' class="active" aria-current="true"' if days == value else ""
+        query = urlencode(query_pairs(base) + [("days", value)])
+        links.append(f'<a href="?{esc(query)}"{attrs}>{label}</a>')
+    if reset_href is not None:
+        if base.get("org"):
+            separator = "&" if "?" in reset_href else "?"
+            reset_href = f"{reset_href}{separator}org=1"
+        links.append(f'<span class="sep">·</span><a class="reset" href="{esc(reset_href)}">重置</a>')
     return f'<span class="presets">{"".join(links)}</span>'
 
 

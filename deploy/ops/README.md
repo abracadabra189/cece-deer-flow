@@ -253,11 +253,13 @@ million tokens. It is applied when a usage bucket carries
 Use the date buttons for 7, 14, or 30 days, or open **更多筛选** for a user, source
 or custom period. Reset returns to seven days within the current organization.
 
-The home page shows daily run outcomes and distinct users per day. Missing days
-are shown as zero, and the selected rolling window can include partial first
-and last calendar days. Interrupted runs are tracked separately from failures
-and timeouts. The daily table is expandable, and links from the home page keep
-the selected date range, organization, user and source. `/trends` redirects to `/`.
+The home page combines daily run outcomes and distinct users on a shared date
+axis. Select a day in the chart or the daily table to open its run records
+within the current rolling window and organization, user and source filters.
+The consumption chart aligns daily Token usage with estimated model cost by run
+start date. An open point indicates a partial cost and a gap indicates a day
+with unpriced usage and no priced amount. Days without activity show zero.
+The first and last calendar days can be partial. `/trends` redirects to `/`.
 
 ## Monitoring scope
 

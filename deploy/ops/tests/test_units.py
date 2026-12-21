@@ -11,7 +11,9 @@ import asyncio
 import json
 import sys
 from datetime import date, datetime, timedelta
+from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -79,7 +81,7 @@ def test_home_renders_small_volume_summary_and_preserves_scope(monkeypatch) -> N
         return {
             "home_summary": [{"users": 1, "stale": 1}],
             "home_daily": [
-                {"day": today, "runs": 3, "ok": 1, "bad": 1, "interrupted": 1, "finished": 3, "users": 1},
+                {"day": today, "runs": 4, "ok": 1, "bad": 1, "interrupted": 1, "finished": 3, "users": 1, "tokens": 2000},
                 {"day": today - timedelta(days=2), "runs": 1, "ok": 1, "bad": 0, "interrupted": 0, "finished": 1, "users": 1},
             ],
             "home_failures": [
@@ -110,7 +112,60 @@ def test_home_renders_small_volume_summary_and_preserves_scope(monkeypatch) -> N
     assert '<details class="home-advanced">' in page and "应用筛选" in page
     assert "当前筛选" in page and "来源 定时任务" in page
     assert page.count('class="chart-card"') == 2
-    assert f'<td>{(today - timedelta(days=1)):%m-%d}</td><td>0</td>' in page
+    assert f'?days=7&amp;origin=schedule&amp;org=1&amp;day={today.isoformat()}' in page
+    assert "今日 · 运行 4 次 · 成功 1 · 失败 / 超时 1 · 中断 1 · 未结束 1" in page
+    assert "今日 · Token 2,000 · 估算成本" in page
+    assert f'>{(today - timedelta(days=1)):%m-%d}</a></td><td>0</td>' in page
+
+
+def test_list_filters_preserve_scope_and_other_filters_when_changing_dates(monkeypatch) -> None:
+    async def mappings():
+        return {"owner": "operator"}, {}, {}, {"owner": "示例公司"}
+
+    async def org_ids():
+        return ["owner"], 1
+
+    async def cached(key, ttl, factory):
+        assert key == ("company_catalog",)
+        return [("示例公司", 1)]
+
+    async def fetch(sql, **params):
+        if "FROM runs r" in sql and "FROM users u" not in sql:
+            assert "timezone(:run_tz, r.created_at)::date = :run_day" in sql
+            assert params["run_day"] == date(2026, 12, 21) and params["run_tz"] == ops_app.TZ.key
+        if "count(DISTINCT r.thread_id)" in sql:
+            return [{"runs": 0, "failed": 0, "tokens": 0, "users": 0, "threads": 0}]
+        return []
+
+    class FilterLinks(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            attrs = dict(attrs)
+            if tag == "a" and attrs.get("href", "").startswith("?"):
+                shortcuts.append(parse_qs(urlsplit(attrs["href"]).query))
+
+    monkeypatch.setattr(ops_app, "user_code_map", mappings)
+    monkeypatch.setattr(ops_app, "org_member_ids", org_ids)
+    monkeypatch.setattr(ops_app, "cached", cached)
+    monkeypatch.setattr(ops_app, "fetch", fetch)
+    for path, view, extra, expected in (
+        (
+            "/runs", ops_app.index,
+            {"company": ["示例公司"], "status": "timeout", "details": 1, "page": 1, "day": date(2026, 12, 21)},
+            {"company": ["示例公司"], "status": ["timeout"], "details": ["1"], "day": ["2026-12-21"]},
+        ),
+        ("/users", ops_app.users, {"active": 1}, {"active": ["1"]}),
+    ):
+        request = Request({"type": "http", "path": path, "headers": [], "query_string": b"org=1"})
+        response = asyncio.run(view(request, days=7, who="operator", origin="schedule", org=1, **extra))
+        page = response.body.decode()
+        shortcuts = []
+        FilterLinks().feed(page)
+        assert {"days": ["30"], "who": ["operator"], "origin": ["schedule"], "org": ["1"], **expected} in shortcuts
+        assert f'<a href="{path}?org=1">重置筛选</a>' in page
+        assert '<button type="submit">应用筛选</button>' in page
+        if path == "/runs":
+            assert 'type="hidden" name="day" value="2026-12-21"' in page
+            assert '&amp;org=1&amp;details=1">清除日期</a>' in page
 
 
 def test_fmt_duration() -> None:
@@ -349,18 +404,39 @@ def test_routes_registered() -> None:
 
 
 def test_charts_render_and_escape() -> None:
-    empty = charts_module.stacked_bars([])
+    empty = charts_module.activity_chart([], [], [], [])
     assert "chart-empty" in empty
 
-    svg = charts_module.stacked_bars([("12-01", 3, 1), ("12-02", 5, 0)])
+    svg = charts_module.activity_chart(
+        ["<12-01>", "今日"], [(3, 1, 0, 0), (5, 0, 0, 2)], [2, 4],
+        ["/runs?days=7&day=2026-12-01", "/runs?day=2026-12-02"],
+    )
     assert svg.startswith("<svg")
-    assert svg.count("<rect") == 3
-    assert "12-01 · 成功 3 · 失败 / 中断 1" in svg
+    assert svg.count("<rect") == 6
+    assert "&lt;12-01&gt; · 运行 4 次 · 成功 3 · 失败 / 超时 1" in svg
+    assert 'href="/runs?days=7&amp;day=2026-12-01"' in svg
+    assert "未结束 2 · 活跃用户 4 人" in svg
 
     bars = charts_module.bar_list([("<b>x</b>", 5, "10 tokens")])
     assert "&lt;b&gt;x&lt;/b&gt;" in bars
     assert "width:100.0%" in bars
     assert charts_module.bar_list([]).count("chart-empty") == 1
+
+
+def test_consumption_chart_marks_partial_prices_and_breaks_across_unpriced_days() -> None:
+    svg = charts_module.consumption_chart(
+        ["12-19", "12-20", "今日"],
+        [2_000, 3_000, 4_000],
+        [0.1, None, 0.4],
+        ["≥¥0.100", "未定价", "¥0.400"],
+        [True, True, False],
+        cost_tick=fmt_cost_tick,
+        token_tick=fmt_tokens,
+    )
+    line = svg.split('<path d="')[1].split('"')[0]
+    assert line.count("M") == 2 and "L" not in line
+    assert 'fill="white" stroke="var(--home-cost)"' in svg
+    assert "12-20 · Token 3,000 · 估算成本 未定价" in svg
 
 
 def test_line_chart_breaks_on_missing_points() -> None:

@@ -18,6 +18,13 @@ PAD_T = 12
 PAD_B = 28
 GRID = "#e7eff8"
 TEXT = "#7d8ea3"
+HOME_RIGHT = 54
+ACTIVITY_STATUSES = (
+    ("成功", "var(--blue)"),
+    ("失败 / 超时", "var(--bad)"),
+    ("中断", "var(--warn)"),
+    ("未结束", "var(--home-open)"),
+)
 
 
 def _fmt_int(value: float) -> str:
@@ -67,23 +74,24 @@ def _axis(
     return top, ticks
 
 
-def _grid(top: float, ticks: Sequence[tuple[float, str]], plot_h: float, height: int) -> str:
+def _grid(top: float, ticks: Sequence[tuple[float, str]], plot_h: float, pad_right: int = PAD_R) -> str:
     parts = []
     for value, label in ticks:
         y = PAD_T + plot_h - (value / top) * plot_h
-        parts.append(f'<line x1="{PAD_L}" y1="{y:.1f}" x2="{WIDTH - PAD_R}" y2="{y:.1f}" stroke="{GRID}" stroke-width="1"/>')
+        parts.append(f'<line x1="{PAD_L}" y1="{y:.1f}" x2="{WIDTH - pad_right}" y2="{y:.1f}" stroke="{GRID}" stroke-width="1"/>')
         parts.append(f'<text x="{PAD_L - 8}" y="{y + 3:.1f}" text-anchor="end" fill="{TEXT}" font-size="10">{escape(label)}</text>')
     return "".join(parts)
 
 
-def _x_labels(labels: Sequence[str], n: int, height: int) -> str:
+def _x_labels(labels: Sequence[str], n: int, height: int, *, pad_right: int = PAD_R, include_last: bool = False) -> str:
     if n == 0:
         return ""
-    slot = (WIDTH - PAD_L - PAD_R) / n
+    slot = (WIDTH - PAD_L - pad_right) / n
     every = max(1, math.ceil(n / 7))
     parts = []
     for index, label in enumerate(labels):
-        if index % every:
+        last = include_last and index == n - 1
+        if not last and (index % every or (include_last and n - 1 - index < every)):
             continue
         x = PAD_L + slot * (index + 0.5)
         parts.append(f'<text x="{x:.1f}" y="{height - 8}" text-anchor="middle" fill="{TEXT}" font-size="10">{escape(label)}</text>')
@@ -92,47 +100,6 @@ def _x_labels(labels: Sequence[str], n: int, height: int) -> str:
 
 def _empty(message: str = "窗口内没有数据") -> str:
     return f'<div class="chart-empty">{escape(message)}</div>'
-
-
-def stacked_bars(
-    points: Sequence[tuple[str, float, float]],
-    *,
-    height: int = 196,
-    ok_color: str = "var(--blue)",
-    bad_color: str = "var(--bad)",
-    ok_label: str = "成功",
-    bad_label: str = "失败 / 中断",
-    aria_label: str = "每日运行量",
-    interrupted: Sequence[float] | None = None,
-) -> str:
-    """One stacked column per day: success on the bottom, failure on top."""
-    if not points:
-        return _empty()
-    middle = interrupted if interrupted is not None else [0] * len(points)
-    top, ticks = _axis(max(ok + bad + stop for (_, ok, bad), stop in zip(points, middle, strict=True)), integer=True, fmt=_fmt_int)
-    plot_h = height - PAD_T - PAD_B
-    slot = (WIDTH - PAD_L - PAD_R) / len(points)
-    bar_w = max(3.0, min(28.0, slot * 0.62))
-    parts = [_grid(top, ticks, plot_h, height)]
-    for index, ((label, ok, bad), stop) in enumerate(zip(points, middle, strict=True)):
-        x = PAD_L + slot * index + (slot - bar_w) / 2
-        ok_h = (max(ok, 0) / top) * plot_h
-        bad_h = (max(bad, 0) / top) * plot_h
-        stop_h = (max(stop, 0) / top) * plot_h
-        base = PAD_T + plot_h
-        title = f"{label} · {ok_label} {_fmt_int(ok)} · {bad_label} {_fmt_int(bad)}"
-        if interrupted is not None:
-            title += f" · 中断 {_fmt_int(stop)}"
-        parts.append(f"<g><title>{escape(title)}</title>")
-        if ok_h > 0:
-            parts.append(f'<rect x="{x:.1f}" y="{base - ok_h:.1f}" width="{bar_w:.1f}" height="{ok_h:.1f}" rx="2" fill="{ok_color}"/>')
-        if bad_h > 0:
-            parts.append(f'<rect x="{x:.1f}" y="{base - ok_h - bad_h:.1f}" width="{bar_w:.1f}" height="{bad_h:.1f}" rx="2" fill="{bad_color}"/>')
-        if stop_h > 0:
-            parts.append(f'<rect x="{x:.1f}" y="{base - ok_h - bad_h - stop_h:.1f}" width="{bar_w:.1f}" height="{stop_h:.1f}" rx="2" fill="var(--warn)"/>')
-        parts.append("</g>")
-    parts.append(_x_labels([label for label, _, _ in points], len(points), height))
-    return f'<svg class="chart-svg" viewBox="0 0 {WIDTH} {height}" role="img" aria-label="{escape(aria_label)}">{"".join(parts)}</svg>'
 
 
 def line_chart(
@@ -160,7 +127,7 @@ def line_chart(
     plot_h = height - PAD_T - PAD_B
     slot = (WIDTH - PAD_L - PAD_R) / len(labels)
     base = PAD_T + plot_h
-    parts = [_grid(top, ticks, plot_h, height)]
+    parts = [_grid(top, ticks, plot_h)]
     for name, points, color in series:
         segments: list[list[tuple[float, float, float]]] = []
         current: list[tuple[float, float, float]] = []
@@ -191,6 +158,104 @@ def line_chart(
                     parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2.2" fill="{color}"><title>{escape(name)} {escape(value_fmt(value))}</title></circle>')
     parts.append(_x_labels(labels, len(labels), height))
     return f'<svg class="chart-svg" viewBox="0 0 {WIDTH} {height}" role="img" aria-label="{escape(aria_label)}">{"".join(parts)}</svg>'
+
+
+def activity_chart(
+    labels: Sequence[str],
+    counts: Sequence[tuple[int, int, int, int]],
+    users: Sequence[int],
+    urls: Sequence[str],
+) -> str:
+    """Draw stacked run counts and a distinct-user line on the same date grid."""
+    if not labels:
+        return _empty()
+    height, axis_y = 196, 29
+    plot_h = height - axis_y - PAD_B
+    base = axis_y + plot_h
+    slot = (WIDTH - PAD_L - HOME_RIGHT) / len(labels)
+    bar_w = min(34, slot * 0.58)
+    run_top, run_ticks = _axis(max(map(sum, counts)), integer=True, fmt=_fmt_int)
+    user_top, user_ticks = _axis(max(users), integer=True, fmt=_fmt_int)
+    parts = [
+        f'<g transform="translate(0 {axis_y - PAD_T})">{_grid(run_top, run_ticks, plot_h, HOME_RIGHT)}</g>',
+        f'<text x="{PAD_L}" y="13" fill="{TEXT}" font-size="11">运行（次）</text>',
+        f'<text x="{WIDTH - HOME_RIGHT}" y="13" text-anchor="end" fill="var(--home-users)" font-size="11">活跃用户（人）</text>',
+    ]
+    for tick, label in user_ticks:
+        y = base - tick * plot_h / user_top
+        parts.append(f'<text x="{WIDTH - HOME_RIGHT + 8}" y="{y + 3:.1f}" fill="var(--home-users)" font-size="10">{label}</text>')
+    line_points, targets = [], []
+    for index, (label, day, people, url) in enumerate(zip(labels, counts, users, urls, strict=True)):
+        left = PAD_L + slot * index
+        x = left + slot / 2
+        stack = 0
+        for count, (_, color) in zip(day, ACTIVITY_STATUSES, strict=True):
+            if count:
+                bar_h = count * plot_h / run_top
+                stack += bar_h
+                parts.append(f'<rect x="{x - bar_w / 2:.2f}" y="{base - stack:.2f}" width="{bar_w:.2f}" height="{bar_h:.2f}" fill="{color}"/>')
+        line_points.append((x, base - people * plot_h / user_top))
+        status_text = " · ".join(f"{name} {count}" for count, (name, _) in zip(day, ACTIVITY_STATUSES, strict=True))
+        title = escape(f"{label} · 运行 {sum(day)} 次 · {status_text} · 活跃用户 {people} 人")
+        targets.append(
+            f'<a class="chart-day-link" href="{escape(url)}" aria-label="{title}，查看运行记录"><title>{title}</title>'
+            f'<rect x="{left:.2f}" y="{axis_y - 5}" width="{slot:.2f}" height="{height - axis_y + 5}"/></a>'
+        )
+    coords = " ".join(f"{x:.2f},{y:.2f}" for x, y in line_points)
+    parts.append(f'<polyline points="{coords}" fill="none" stroke="var(--home-users)" stroke-width="2" stroke-linejoin="round"/>')
+    if len(labels) <= 31:
+        for x, y in line_points:
+            parts.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="2.6" fill="var(--home-users)" stroke="white" stroke-width=".8"/>')
+    parts.append(_x_labels(labels, len(labels), height, pad_right=HOME_RIGHT, include_last=True))
+    return f'<svg class="chart-svg" viewBox="0 0 {WIDTH} {height}" role="group" aria-label="每日运行与活跃用户">{"".join(parts + targets)}</svg>'
+
+
+def consumption_chart(
+    labels: Sequence[str],
+    tokens: Sequence[int],
+    costs: Sequence[float | None],
+    cost_labels: Sequence[str],
+    partial: Sequence[bool],
+    *,
+    cost_tick: Callable[[float], str],
+    token_tick: Callable[[float], str],
+) -> str:
+    """Stack two plots with identical date slots and independent scales."""
+    if not labels:
+        return _empty()
+    height, plot_h = 216, 64
+    token_y, cost_y = 28, 122
+    slot = (WIDTH - PAD_L - HOME_RIGHT) / len(labels)
+    bar_w = min(34, slot * 0.58)
+    token_top, token_ticks = _axis(max(tokens), integer=True, fmt=token_tick)
+    cost_top, cost_ticks = _axis(max((value for value in costs if value is not None), default=0), integer=False, fmt=cost_tick)
+    parts = [
+        f'<text x="{PAD_L}" y="13" fill="{TEXT}" font-size="11">Token 用量</text>',
+        f'<g transform="translate(0 {token_y - PAD_T})">{_grid(token_top, token_ticks, plot_h, HOME_RIGHT)}</g>',
+        f'<text x="{PAD_L}" y="107" fill="{TEXT}" font-size="11">估算成本</text>',
+        f'<g transform="translate(0 {cost_y - PAD_T})">{_grid(cost_top, cost_ticks, plot_h, HOME_RIGHT)}</g>',
+    ]
+    segments, dots, targets = [], [], []
+    previous_known = False
+    for index, (label, token_count, cost, cost_label, is_partial) in enumerate(zip(labels, tokens, costs, cost_labels, partial, strict=True)):
+        left = PAD_L + slot * index
+        x = left + slot / 2
+        if token_count:
+            bar_h = token_count * plot_h / token_top
+            parts.append(f'<rect x="{x - bar_w / 2:.2f}" y="{token_y + plot_h - bar_h:.2f}" width="{bar_w:.2f}" height="{bar_h:.2f}" rx="2" fill="var(--blue)"/>')
+        if cost is not None:
+            y = cost_y + plot_h - cost * plot_h / cost_top
+            segments.append(f"{'L' if previous_known else 'M'}{x:.2f} {y:.2f}")
+            if len(labels) <= 31 or is_partial or not previous_known or index == len(labels) - 1:
+                fill = "white" if is_partial else "var(--home-cost)"
+                dots.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="2.6" fill="{fill}" stroke="var(--home-cost)" stroke-width="1.3"/>')
+        previous_known = cost is not None
+        title = escape(f"{label} · Token {token_count:,} · 估算成本 {cost_label}")
+        targets.append(f'<rect class="chart-day-target" x="{left:.2f}" y="16" width="{slot:.2f}" height="{height - 16}"><title>{title}</title></rect>')
+    parts.append(f'<path d="{" ".join(segments)}" fill="none" stroke="var(--home-cost)" stroke-width="2" stroke-linejoin="round"/>')
+    parts.extend(dots)
+    parts.append(_x_labels(labels, len(labels), height, pad_right=HOME_RIGHT, include_last=True))
+    return f'<svg class="chart-svg" viewBox="0 0 {WIDTH} {height}" role="img" aria-label="每日 Token 用量与估算成本">{"".join(parts + targets)}</svg>'
 
 
 def bar_list(

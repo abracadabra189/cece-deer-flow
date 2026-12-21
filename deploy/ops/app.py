@@ -11,7 +11,7 @@ import json
 import os
 import re
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs, quote, urlencode
 
@@ -26,7 +26,7 @@ from auth import (
     make_token,
     verify_token,
 )
-from charts import bar_list, line_chart, stacked_bars
+from charts import ACTIVITY_STATUSES, activity_chart, bar_list, consumption_chart, line_chart
 from db import DATABASE_URL, PAGE_LIMIT, cached, company_catalog, company_user_map, fetch, resolve_user_ids, user_code_map
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
@@ -329,7 +329,8 @@ def fmt_cost_tick(value: float) -> str:
         return f"¥{value:.1f}".replace(".0", "")
     if value >= 0.1:
         return f"¥{value:.2f}".rstrip("0").rstrip(".")
-    return f"¥{value:.3f}".rstrip("0").rstrip(".")
+    precision = 3 if value >= 0.001 else 9
+    return f"¥{value:.{precision}f}".rstrip("0").rstrip(".")
 
 
 def fmt_seconds_tick(value: float) -> str:
@@ -450,6 +451,7 @@ async def index(
     details: int = 0,
     org: int = 0,
     page: int = Query(1),
+    day: date | None = None,
 ) -> HTMLResponse:
     days = clamp_days(days)
     org_ids: list[str] = []
@@ -465,6 +467,9 @@ async def index(
             selected = set(company)
             who_ids = narrow_ids(who_ids, {uid for uid, name in companies_by_id.items() if name in selected})
         where_sql, params = build_runs_filter(days=days, user=user, who_ids=who_ids, status=status, origin=origin, q=q)
+        if day is not None:
+            where_sql += " AND timezone(:run_tz, r.created_at)::date = :run_day"
+            params.update(run_tz=TZ.key, run_day=day)
         stats = (
             await fetch(
                 f"""
@@ -573,7 +578,7 @@ async def index(
 </tr>"""
         )
     if not body_rows:
-        body_rows.append('<tr><td colspan="11" class="muted">没有匹配的 run；试试放宽天数，或点筛选栏的「重置」。</td></tr>')
+        body_rows.append('<tr><td colspan="11" class="muted">没有匹配的运行记录。可以扩大时间范围，或重置筛选。</td></tr>')
 
     base_params: dict[str, Any] = {"days": days}
     for key, value in (("user", user), ("who", who), ("status", status), ("origin", origin), ("q", q)):
@@ -583,10 +588,20 @@ async def index(
         base_params["company"] = company
     if org:
         base_params["org"] = "1"
+    if day is not None:
+        base_params["day"] = day.isoformat()
     detail_href = "/runs?" + urlencode(query_pairs({**base_params, "details": 1}))
     hide_href = "/runs?" + urlencode(query_pairs({**base_params, "details": 0}))
     preset_params = {key: value for key, value in base_params.items() if key != "days"}
     preset_params["details"] = details
+    clear_day_params = {key: value for key, value in base_params.items() if key != "day"}
+    clear_day_href = "/runs?" + urlencode(query_pairs({**clear_day_params, "details": details}))
+    day_filter = (
+        f'<input type="hidden" name="day" value="{day.isoformat()}">'
+        f'<span class="list-filter-date">仅看 {day.isoformat()} <a href="{esc(clear_day_href)}">清除日期</a></span>'
+        if day is not None
+        else ""
+    )
 
     who_notice = ""
     if org and not org_ids:
@@ -632,18 +647,18 @@ async def index(
     clear_pairs = [(key, value) for key, value in request.query_params.multi_items() if key != "company"]
     clear_company_href = request.url.path + (f"?{urlencode(clear_pairs)}" if clear_pairs else "")
 
-    tool_header = f'<a href="{hide_href}">隐藏</a>' if details else f'<a href="{detail_href}">加载</a>'
+    tool_header = f'<a href="{esc(hide_href)}">隐藏详情</a>' if details else f'<a href="{esc(detail_href)}">加载详情</a>'
 
     def pager_href(number: int) -> str:
         return "/runs?" + urlencode(query_pairs({**base_params, "details": details, "page": number}))
 
     pager_parts = [f"<span>共 {total_runs} 条 · 第 {page}/{pages} 页</span>"]
     if page > 1:
-        pager_parts.append(f'<a href="{pager_href(1)}">« 首页</a>')
+        pager_parts.append(f'<a href="{pager_href(1)}">« 第一页</a>')
         pager_parts.append(f'<a href="{pager_href(page - 1)}">‹ 上一页</a>')
     if page < pages:
         pager_parts.append(f'<a href="{pager_href(page + 1)}">下一页 ›</a>')
-        pager_parts.append(f'<a href="{pager_href(pages)}">末页 »</a>')
+        pager_parts.append(f'<a href="{pager_href(pages)}">最后一页 »</a>')
     pager = f'<div class="pager">{"".join(pager_parts)}</div>'
 
     body = f"""
@@ -652,16 +667,21 @@ async def index(
 </div>
 {cards}
 {who_notice}
-<form class="filters" method="get">
+<form class="filters list-filters" method="get" aria-label="筛选运行记录">
   {'<input type="hidden" name="org" value="1">' if org else ""}
   <input type="hidden" name="user" value="{esc(user)}">
-  <label>天数{day_presets(days, preset_params, "/runs")}<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" style="width:80px"></label>
-  <label>名字 / 编码 / 邮箱<input name="who" value="{esc(who)}" placeholder="如 张三 / sh02311" style="width:200px"></label>
+  <div class="list-filter-period" role="group" aria-label="统计时间">
+    {day_presets(days, preset_params, None)}
+    <label class="list-filter-days">自定义天数<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}"></label>
+    {day_filter}
+  </div>
+  <div class="list-filter-fields">
+  <label>姓名 / 编码 / 邮箱<input name="who" value="{esc(who)}" placeholder="如 张三 / sh02311"></label>
   <div class="filter-field"><span>公司</span>
     <details class="multi">
       <summary data-company-summary>{esc(company_summary)}</summary>
       <div class="multi-menu">
-        <div class="multi-head"><span class="muted">可多选 · 不选为全部</span><a href="{esc(clear_company_href)}">清除</a></div>
+        <div class="multi-head"><span class="muted">可多选 · 不选为全部</span><a href="{esc(clear_company_href)}">清除公司筛选</a></div>
         <input class="multi-search" type="search" placeholder="搜索 {len(company_counts)} 家公司" data-company-search autocomplete="off">
         <div class="multi-status" data-company-total="{len(company_counts)}" data-company-status>Top 15 · 输入关键词搜索全部 {len(company_counts)} 家</div>
         <div data-company-options>{company_options}</div>
@@ -683,14 +703,18 @@ async def index(
     </select>
   </label>
   <label>来源<select name="origin">{origin_options(origin)}</select></label>
-  <label>关键词<input name="q" value="{esc(q)}" placeholder="搜索问题 / 回答" style="width:180px"></label>
+  <label>关键词<input name="q" value="{esc(q)}" placeholder="搜索问题 / 回答"></label>
   <label>工具详情
     <select name="details">
       <option value="1" {"selected" if details else ""}>显示（较慢）</option>
       <option value="0" {"selected" if not details else ""}>隐藏（默认）</option>
     </select>
   </label>
-  <button type="submit">筛选</button>
+  </div>
+  <div class="list-filter-actions">
+    <a href="/runs{'?org=1' if org else ''}">重置筛选</a>
+    <button type="submit">应用筛选</button>
+  </div>
 </form>
 <div style="overflow-x:auto">
 <table>
@@ -764,19 +788,27 @@ async def users(request: Request, days: int = Query(7), who: str = "", org: int 
 
     body = f"""
 <div class="top"><h1>用户</h1><div class="muted">近 {days} 天 · 按活跃度排序</div></div>
-<form class="filters" method="get">
+<form class="filters list-filters" method="get" aria-label="筛选用户">
   {'<input type="hidden" name="org" value="1">' if org else ""}
   <input type="hidden" name="user" value="{esc(user)}">
-  <label>来源<select name="origin">{origin_options(origin)}</select></label>
-  <label><input name="active" type="checkbox" value="1" {"checked" if active else ""}>仅活跃用户</label>
-  <label>天数{day_presets(days, with_org({"who": who, "user": user, "origin": origin, "active": active or ""}, org), "/users")}<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" style="width:80px"></label>
-  <label>名字 / 编码 / 邮箱<input name="who" value="{esc(who)}" placeholder="如 张三 / sh02311" style="width:220px"></label>
-  <button type="submit">筛选</button>
+  <div class="list-filter-period" role="group" aria-label="统计时间">
+    {day_presets(days, with_org({"who": who, "user": user, "origin": origin, "active": active or ""}, org), None)}
+    <label class="list-filter-days">自定义天数<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}"></label>
+  </div>
+  <div class="list-filter-fields">
+    <label>姓名 / 编码 / 邮箱<input name="who" value="{esc(who)}" placeholder="如 张三 / sh02311"></label>
+    <label>来源<select name="origin">{origin_options(origin)}</select></label>
+    <label class="list-filter-toggle"><input name="active" type="checkbox" value="1" {"checked" if active else ""}>仅活跃用户</label>
+  </div>
+  <div class="list-filter-actions">
+    <a href="/users{'?org=1' if org else ''}">重置筛选</a>
+    <button type="submit">应用筛选</button>
+  </div>
 </form>
-<table>
+<div class="table-scroll"><table>
 <thead><tr><th style="width:240px">用户</th><th>角色</th><th>状态</th><th>runs</th><th>tokens</th><th>失败</th><th>最近活跃</th></tr></thead>
 <tbody>{"".join(body_rows)}</tbody>
-</table>
+</table></div>
 """
     return page_shell(request, "用户", body, "users", org, scope_note(org_ids, org_total))
 
@@ -1083,8 +1115,15 @@ async def trends(
     failed = sum(row["bad"] for row in daily)
     finished = sum(row["finished"] for row in daily)
     interrupted = sum(row["interrupted"] for row in daily)
-    estimates = [estimate_run_cost(row, TZ) for row in cost_rows]
-    cost = CostEstimate(round(sum(e.total for e in estimates), 6), all(e.complete for e in estimates), False, "")
+    costs_by_day: dict[date, CostEstimate] = {}
+    for row in cost_rows:
+        run_date = row["created_at"].astimezone(TZ).date()
+        estimate = estimate_run_cost(row, TZ)
+        previous = costs_by_day.get(run_date)
+        if previous is not None:
+            estimate = CostEstimate(previous.total + estimate.total, previous.complete and estimate.complete, False, "")
+        costs_by_day[run_date] = estimate
+    cost = CostEstimate(round(sum(e.total for e in costs_by_day.values()), 6), all(e.complete for e in costs_by_day.values()), False, "")
     cards = cards_row([
         kpi("活跃用户", summary["users"], "区间内去重", href("/users", active=1)),
         kpi("运行次数", total, f"中断 {interrupted} 次", href("/runs")),
@@ -1112,13 +1151,30 @@ async def trends(
     by_day = {row["day"]: row for row in daily}
     dates = [today - timedelta(days=offset) for offset in range(days, -1, -1)]
     counts = [by_day.get(day, {}) for day in dates]
-    labels = [fmt_day(day) for day in dates]
-    points = [(label, row.get("ok", 0), row.get("bad", 0)) for label, row in zip(labels, counts)]
-    run_chart = stacked_bars(points, bad_label="失败 / 超时", interrupted=[row.get("interrupted", 0) for row in counts])
-    user_chart = line_chart(labels, [("活跃用户", [row.get("users", 0) for row in counts], "var(--blue)")], integer=True, aria_label="每日活跃用户")
+    labels = [fmt_day(day) if day != today else "今日" for day in dates]
+    day_links = [href("/runs", day=day.isoformat()) for day in dates]
+    activity = [
+        (row.get("ok", 0), row.get("bad", 0), row.get("interrupted", 0), row.get("runs", 0) - row.get("finished", 0))
+        for row in counts
+    ]
+    run_chart = activity_chart(labels, activity, [row.get("users", 0) for row in counts], day_links)
+    daily_costs = [costs_by_day.get(day, CostEstimate(0, True, False, "")) for day in dates]
+    spend_chart = consumption_chart(
+        labels,
+        [row.get("tokens", 0) for row in counts],
+        [estimate.total if estimate.complete or estimate.total else None for estimate in daily_costs],
+        [fmt_cost(estimate) if estimate.complete or estimate.total else "未定价" for estimate in daily_costs],
+        [not estimate.complete for estimate in daily_costs],
+        cost_tick=fmt_cost_tick,
+        token_tick=fmt_tokens,
+    )
+    activity_legend = "".join(f'<span><i style="background:{color}"></i>{label}</span>' for label, color in ACTIVITY_STATUSES)
     daily_rows = [
-        f'<tr><td>{fmt_day(day)}</td><td>{row.get("runs", 0)}</td><td>{row.get("ok", 0)}</td><td>{row.get("bad", 0)}</td><td>{row.get("interrupted", 0)}</td><td>{row.get("users", 0)}</td></tr>'
-        for day, row in zip(reversed(dates), reversed(counts))
+        f'<tr><td><a href="{esc(link)}">{fmt_day(day)}</a></td><td>{row.get("runs", 0)}</td>'
+        f'<td>{row.get("ok", 0)}</td><td>{row.get("bad", 0)}</td><td>{row.get("interrupted", 0)}</td>'
+        f'<td>{row.get("runs", 0) - row.get("finished", 0)}</td><td>{row.get("users", 0)}</td>'
+        f'<td>{fmt_tokens(row.get("tokens", 0))}</td><td>{esc(fmt_cost(estimate))}</td></tr>'
+        for day, row, link, estimate in reversed(list(zip(dates, counts, day_links, daily_costs, strict=True)))
     ]
     filter_labels = [
         f"近 {days} 天" if days not in (7, 14, 30) else "",
@@ -1167,15 +1223,21 @@ async def trends(
   <p class="muted">近 {days} 天 · 首尾日期可能只含部分数据 · 今日截至当前</p>
 </div>
 <div class="charts home-charts">
-  <section class="chart-card"><h3>每日运行</h3><div class="chart-scroll">{run_chart}</div>
-    <div class="chart-legend"><span><i style="background:var(--blue)"></i>成功</span><span><i style="background:var(--bad)"></i>失败 / 超时</span><span><i style="background:var(--warn)"></i>中断</span></div>
+  <section class="chart-card" aria-labelledby="home-run-chart">
+    <div class="home-chart-heading"><h3 id="home-run-chart">运行与活跃</h3><span class="muted">点选日期查看运行记录</span></div>
+    <div class="chart-legend">{activity_legend}<span><i class="home-line-key"></i>活跃用户</span></div>
+    <div class="chart-scroll">{run_chart}</div>
   </section>
-  <section class="chart-card"><h3>每日活跃用户</h3><div class="chart-scroll">{user_chart}</div></section>
+  <section class="chart-card" aria-labelledby="home-cost-chart">
+    <div class="home-chart-heading"><h3 id="home-cost-chart">每日消耗</h3><span class="muted">按运行开始日期统计</span></div>
+    <div class="chart-scroll">{spend_chart}</div>
+    {'<p class="muted home-chart-note">空心点表示部分用量未定价，金额为已计价部分。无可计价金额的日期以断点表示。</p>' if not cost.complete else ""}
+  </section>
 </div>
 <details class="home-details">
   <summary>查看每日明细</summary>
   <div class="table-scroll"><table>
-  <thead><tr><th>日期</th><th>运行次数</th><th>成功</th><th>失败 / 超时</th><th>中断</th><th>活跃用户</th></tr></thead>
+  <thead><tr><th>日期</th><th>运行次数</th><th>成功</th><th>失败 / 超时</th><th>中断</th><th>未结束</th><th>活跃用户</th><th>Token</th><th>估算成本</th></tr></thead>
   <tbody>{"".join(daily_rows)}</tbody></table></div>
 </details>
 </section>
