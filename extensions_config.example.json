@@ -1,6 +1,8 @@
 {
   "middlewares": [],
-  "mcpInterceptors": [],
+  "mcpInterceptors": [
+    "my_package.mcp.auth:build_auth_interceptor"
+  ],
   "mcpServers": {
     "enterprise": {
       "enabled": true,
