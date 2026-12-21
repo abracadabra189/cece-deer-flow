@@ -1,5 +1,7 @@
 # HTML 与 PDF 扩展组件
 
+本页仅适用于结构化 JSON 渲染。新 HTML 报告默认按 [HTML 设计与交付](html-design.md) 自主排版。
+
 以下 block 在 HTML / PDF 中按组件排版；DOCX 与 Markdown 降级为纯文本段落或列表，
 不会新增标题层级，因此标题编号与目录在四种格式中保持一致。
 

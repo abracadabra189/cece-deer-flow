@@ -533,19 +533,24 @@ def write_report(report: dict, destination: Path) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="校验 CeCeMate content.json 与多格式产物")
-    parser.add_argument("content", type=Path, help="content.json")
+    parser.add_argument("content", type=Path, help="content.json 或 report.html")
     parser.add_argument("--out", type=Path, required=True, help="产物目录")
     parser.add_argument(
         "--formats",
-        default="docx",
+        default=None,
         help=f"逗号分隔：{', '.join(FORMATS)}；应与 render.py 渲染时使用的 --formats 一致",
     )
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--report", type=Path, help="artifact_check.json 输出路径，默认写到 --out")
     args = parser.parse_args()
 
+    if args.content.suffix.lower() in {".html", ".htm"}:
+        from finalize_html import run
+
+        return run(args.content, args.out, args.report, formats=args.formats, verify_only=True, config_path=args.config)
+
     try:
-        formats = parse_formats(args.formats)
+        formats = parse_formats("docx" if args.formats is None else args.formats)
     except ValueError as exc:
         print(f"校验失败：{exc}", file=sys.stderr)
         return 1

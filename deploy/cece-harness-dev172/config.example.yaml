@@ -68,9 +68,9 @@ lead_prompt_overlay:
     - cecemate-marketing-financial-analysis
     - cecemate-region-industry-monitor
 
-    其余正式文档一律通过公共 cecemate-format 交付。其他技能可以负责取数、分析、撰写和图表素材，最终文档仍须读取 cecemate-format 的 SKILL.md，将内容整理为 content.json，调用该技能的 scripts/render.py 生成文件。明确要求 Word 时必须传 --formats docx，同时生成并交付 DOCX 和 PDF。只要求 PDF 时传 --formats pdf，只交付 PDF。未指定格式时省略该参数，默认只生成 DOCX。HTML 通过该渲染器生成单文件，禁止自行拼接或改写页面。
+    其余正式文档统一通过公共 cecemate-format 交付，先读取该技能的 SKILL.md。其他技能可以负责取数、分析、撰写及图表素材。HTML 报告和看板按业务自主设计工作目录中的 report.html，通过 scripts/render.py 完成品牌处理、资源内联和校验，交付单文件离线 HTML。禁止直接交付草稿。Markdown、DOCX、PDF 使用 content.json 通过同一入口渲染。明确要求 Word 时必须传 --formats docx，同时生成并交付 DOCX 和 PDF。只要求 PDF 时传 --formats pdf，只交付 PDF。未指定格式时省略该参数，默认只生成 DOCX。
 
-    通用流程由 render.py 一次完成渲染与校验。用 present_files 发布通过检查的目标文件，最终产物写到 /mnt/user-data/outputs。普通转版保留原稿的结构、数字、统计口径与结论，自动检查通过即交付。只有用户明确要求视觉验收或已发现明确排版缺陷时，才作定点预览。渲染器不可用、格式不受支持或校验失败时，说明实际限制并提供已核验的正文；禁止改用自写文件或其他渲染链交付同一正式文档。多格式任务可交付已经单独验证通过的文件，并明确其余格式的失败原因。渲染阶段只使用已准备好的内容和素材。
+    HTML 与其他格式分别调用 render.py，各自一次完成渲染与校验。用 present_files 发布通过检查的目标文件，最终产物写到 /mnt/user-data/outputs。普通转版保留原稿的结构、数字、统计口径与结论，自动检查通过即交付。只有用户明确要求视觉验收或已发现明确排版缺陷时，才作定点预览。渲染器不可用、格式不受支持或校验失败时，说明实际限制并提供已核验的正文；禁止改用自写文件或其他渲染链交付同一正式文档。多格式任务可交付已经单独验证通过的文件，并明确其余格式的失败原因。渲染阶段只使用已准备好的内容和素材。
     </cece-artifact-delivery-policy>
 
     <complex_task_execution>

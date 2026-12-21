@@ -16,9 +16,23 @@ icon_path: /images/skills/cecemate-format.svg
 
 # CeCeMate 格式交付
 
-直接将已核验的内容写入 `/mnt/user-data/workspace/<名称>/content.json`，所有格式复用这一份。已有 JSON 就复用或局部修改，不先写完整 Markdown 再重写 JSON，不在回复里复述全文。转版保留原稿结构、数字、口径和结论，冲突处注明位置请用户核对。
+使用已核验的内容和落盘数据。转版保留原稿结构、数字、口径和结论，冲突处注明位置请用户核对。用户要求先出稿时注明缺口，不因排版继续取数，不在回复里复述全文。
 
-## 常用输入
+## HTML 报告、看板
+
+默认先读 [HTML 设计与交付](references/html-design.md)，按业务自主设计 `report.html`，不必先写 JSON。只在工作目录写草稿，禁止将草稿直接交付。运行下方命令后按文末规则交付。
+
+```bash
+python /mnt/skills/public/cecemate-format/scripts/render.py "/mnt/user-data/workspace/<名称>/report.html" --formats html --out "/mnt/user-data/outputs/<名称>"
+```
+
+同时要求其他格式时复用事实和数据，分别执行 HTML 与下方文档命令，使用不同输出子目录。已有 content.json 且只要求沿用原版式转出时，可用旧版 `--formats html`。
+
+## Word、PDF、Markdown
+
+直接写入 `/mnt/user-data/workspace/<名称>/content.json`。已有 JSON 就复用或局部修改，不先写完整 Markdown 再重写 JSON。
+
+### 常用输入
 
 按需增删内容块，替换示例值。普通报告只需本页。
 
@@ -41,13 +55,15 @@ icon_path: /images/skills/cecemate-format.svg
 - 表格每行与列数一致，DOCX 每列必填正数 `width_cm`。图用 `{"type":"figure","src":"figures/a.svg","caption":"图 1 趋势","source":"来源：…" }`，路径相对 JSON，支持静态无外链 SVG、PNG、JPG、WEBP。
 - 特殊编号、分页或其他字段才查 [结构说明](references/content-schema.md)。需要指标卡、并排图、矩阵、时间线等才查 [扩展组件](references/content-web.md)。
 
-## 渲染与交付
+### 文档渲染
 
-明确要求 Word 时必须传 `--formats docx`，同时生成并交付 DOCX 和 PDF。只要求 PDF 时传 `--formats pdf`，只交付 PDF。未指定格式时省略该参数，默认只生成 DOCX。其他指定格式（md、html）按需用逗号合并，一次执行。
+明确要求 Word 时必须传 `--formats docx`，同时生成并交付 DOCX 和 PDF。只要求 PDF 时传 `--formats pdf`，只交付 PDF。未指定格式时省略该参数，默认只生成 DOCX。Markdown 用 `md`，可用逗号合并。
 
 ```bash
 python /mnt/skills/public/cecemate-format/scripts/render.py "/mnt/user-data/workspace/<名称>/content.json" --out "/mnt/user-data/outputs/<名称>"
 ```
+
+## 所有格式的交付
 
 - 退出码 0 即已校验。立即调用 `present_files` 交付所有返回的成品路径。不要回读全文、检查报告、解包、重复校验或逐页预览。
 - 仅用户要求视觉验收或已有明确版式缺陷时定点查看，最多封面、目录及一页相关正文。正常续表、留白无需重做。

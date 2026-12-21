@@ -1,0 +1,19 @@
+* { box-sizing: border-box }
+body { margin: 0; background: white; color: #172c46; font: 16px/1.65 "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif; overflow-wrap: anywhere }
+.cece-bar, main { width: min(96%, 112rem); margin-inline: auto; padding-inline: clamp(6px, 2vw, 48px) }
+.cece-bar { display:flex; align-items:center; gap: 1rem; justify-content:space-between; padding-block: 1.25rem; color:#566a82; font-size: .83rem }
+.cece-bar img { height: clamp(20px, 2.2vw, 29px); width:auto; max-width:45%; object-fit:contain }
+header.cece-bar { border-bottom:1px solid var(--blue-200) }
+.cece-report { isolation:isolate; display:flow-root; contain:paint; margin-block:1.5rem }
+.cece-report :where(img,svg) { max-width:100%; height:auto }
+.cece-report :where(a) { color:var(--blue-700); text-underline-offset:.25em }
+.cece-report :where(table) { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums }
+.cece-report :where(th,td) { text-align:start; padding:.7rem; border-bottom:1px solid var(--blue-100) }
+.cece-report :where(th) { color:var(--blue-900); background:var(--blue-100) }
+.cece-scroll { overflow-x:auto }
+.cece-tools { display:flex; align-items:center; gap:1em; flex-wrap:wrap; margin:.8em 0 }
+.cece-tools input { color:inherit; background:transparent; padding:.45em .8em; font:inherit; border:1px solid var(--blue-300); border-radius:6px; max-width:100% }
+.cece-scroll button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; padding:0 }
+.cece-scroll [hidden] { display:none!important }
+main > .disclaimer { border-top:1px solid #dae3ec; padding-top:1rem; font-size:13px; color:#526478 }
+@media print { .cece-tools { display:none } .cece-report { contain:none } .cece-scroll { overflow:visible } }

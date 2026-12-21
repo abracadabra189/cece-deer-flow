@@ -1,7 +1,7 @@
 # CeCeMate content.json
 
-Markdown / HTML / DOCX / PDF 渲染器只接受这一份结构化输入，四种格式都从它确定性渲染。
-不要手写 DOCX，也不要手写 HTML。
+Markdown、DOCX、PDF 和兼容版 HTML 共用这份结构化输入。不要手写 DOCX。
+新 HTML 报告默认使用 [自由布局草稿](html-design.md)，无需转换成本文结构。
 
 ## 顶层结构
 

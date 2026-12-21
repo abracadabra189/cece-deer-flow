@@ -561,6 +561,86 @@ def test_web_toc_renders_anchor_links(tmp_path: Path) -> None:
     assert "整体表现" in html
 
 
+def _draft(tmp_path: Path, body: str, style: str = "") -> Path:
+    draft = tmp_path / "report.html"
+    draft.write_text(
+        f'<!doctype html><html lang="zh-CN"><head><title>区域对比</title><style>{style}</style></head>'
+        f"<body><main>{body}</main></body></html>", encoding="utf-8"
+    )
+    return draft
+
+
+def test_designed_report_is_offline_and_recheckable(tmp_path: Path) -> None:
+    (tmp_path / "plot.png").write_bytes(ONE_PIXEL_PNG)
+    (tmp_path / "plot.svg").write_text('<svg viewBox="0 0 10 10"><circle r="3"/></svg>', encoding="utf-8")
+    rows = [{"name": f"<a>{i}</a>", "score": i} for i in range(500)]
+    (tmp_path / "rows.json").write_text(json.dumps(rows), encoding="utf-8")
+    draft = _draft(
+        tmp_path,
+        '<nav><a href="#panel">对比</a></nav><article id="panel"><h1>区域对比</h1>'
+        '<img src="plot.png"><img src="plot.svg"></article>'
+        '<div data-cece-table="rows.json" data-columns="name,score"></div>',
+        "h1, p {color:var(--blue-800)} @media (max-width:720px){article{display:block}}",
+    )
+    out = tmp_path / "out"
+    result = _run(SCRIPTS / "render.py", draft, "--out", out, "--formats", "html")
+    assert result.returncode == 0, result.stderr
+    page = out / "区域对比.html"
+    assert Path(result.stdout.strip()) == page
+    source = page.read_text(encoding="utf-8")
+    assert source.count("data:image/png;base64,") == 3
+    assert source.count("内容由 AI 生成，请核实重要信息") == 1
+    assert 'viewBox="0 0 10 10"' in source and ".cece-report h1" in source
+    assert "rows.json" not in source and "plot.png" not in source
+    assert source.count("<tr>") == 501 and "&lt;a&gt;499&lt;/a&gt;" in source
+    assert "sha256-" in source and "default-src 'none'" in source
+    assert '<base href="">' in source
+    receipt = json.loads((out / "artifact_check.json").read_text(encoding="utf-8"))
+    assert receipt["artifacts"]["html"]["table_rows"] == [500]
+    check = (SCRIPTS / "check_artifact.py", draft, "--out", out)
+    assert _run(*check).returncode == 0
+    page.write_text(source.replace("499&lt;", "999&lt;"), encoding="utf-8")
+    assert _run(*check).returncode != 0
+
+
+@pytest.mark.parametrize("markup", [
+    '<script>alert(1)</script>', '<img src="../escape.png">', '<iframe src="https://example.org"></iframe>',
+    '<a href="#missing">目录</a>', '<a href="https://example.org">链接</a>',
+    '<svg onload="alert(1)"></svg>', '<svg><foreignObject></foreignObject></svg>',
+    '<p style="background:url(https://example.org)">正文</p>',
+    '<div data-cece-table="data.json" data-columns="missing"></div>',
+])
+def test_draft_rejects_invalid_input_before_delivery(tmp_path: Path, markup: str) -> None:
+    (tmp_path / "data.json").write_text('[{"name":"sample"}]', encoding="utf-8")
+    draft = _draft(tmp_path, "<h1>测试</h1>" + markup)
+    out = tmp_path / "out"
+    result = _run(SCRIPTS / "render.py", draft, "--out", out, "--skip-check")
+    assert result.returncode and result.stderr and not result.stdout
+    assert not list(out.glob("*.html"))
+
+
+@pytest.mark.parametrize("style", [
+    '@import "https://example.org/fonts.css";',
+    'section{background:image-set("other.png" 1x)}',
+    'body{background:url(https://example.org/plot.png)}',
+])
+def test_designed_report_rejects_css_resources(tmp_path: Path, style: str) -> None:
+    draft = _draft(tmp_path, "<h1>区域对比</h1>", style)
+    result = _run(SCRIPTS / "render.py", draft, "--out", tmp_path / "out")
+    assert result.returncode != 0 and not result.stdout
+
+
+def test_designed_report_detects_overflow_when_browser_available(tmp_path: Path) -> None:
+    draft = _draft(tmp_path, "<p>对比</p>", "p{width:9000px}")
+    out = tmp_path / "out"
+    result = _run(SCRIPTS / "render.py", draft, "--out", out)
+    receipt = json.loads((out / "artifact_check.json").read_text(encoding="utf-8"))
+    if receipt["layout"] != "checked":
+        pytest.skip("未安装可用的 Playwright Chromium")
+    assert result.returncode != 0 and "横向溢出" in result.stderr
+    assert not list(out.glob("*.html"))
+
+
 def test_web_checker_rejects_missing_footer_logo(tmp_path: Path) -> None:
     content = tmp_path / "content.json"
     content.write_text(json.dumps(_content_payload(), ensure_ascii=False), encoding="utf-8")

@@ -49,7 +49,7 @@ class PageInspector(HTMLParser):
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attrs_dict = {key.lower(): (value or "") for key, value in attrs}
-        if tag == "img":
+        if tag == "img" and ("header" in self.stack or "footer" in self.stack) and "main" not in self.stack:
             src = attrs_dict.get("src", "").replace("\\", "/")
             if src.endswith("assets/logo.png") or src.startswith("data:image/png;base64,"):
                 self.logo_sources.append(src)

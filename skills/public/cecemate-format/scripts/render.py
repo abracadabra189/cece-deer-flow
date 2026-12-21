@@ -6,9 +6,9 @@
     python scripts/render.py content.json --out OUT --formats md
     python scripts/render.py content.json --out OUT --formats md,html,docx,pdf
 
-所有格式都从同一份 content.json 确定性渲染：Markdown 用 render_md.py，HTML 用
-content_blocks.py + templates/web.html，DOCX 用 render_docx.py，PDF 用
-render_pdf.py。HTML 不再由模型直接生成。
+    python scripts/render.py report.html --out OUT --formats html
+
+HTML 草稿经 finalize_html.py 封装校验。保留 content.json 多格式渲染。
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ SCRIPTS = {
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="按需渲染 CeCeMate Markdown / HTML / DOCX / PDF")
-    parser.add_argument("content", type=Path, help="content.json")
+    parser.add_argument("content", type=Path, help="content.json 或 report.html")
     parser.add_argument("--out", type=Path, required=True, help="输出目录")
     parser.add_argument(
         "--formats",
@@ -42,6 +42,11 @@ def main() -> int:
     parser.add_argument("--check-report", type=Path, help="校验报告路径，默认写到产物目录")
     parser.add_argument("--cover-pair", default="auto", help="auto, classic, or a configured cover pair ID")
     args = parser.parse_args()
+
+    if args.content.suffix.lower() in {".html", ".htm"}:
+        from finalize_html import run
+
+        return run(args.content, args.out, args.check_report, formats=args.formats)
 
     try:
         formats = ["docx"]
