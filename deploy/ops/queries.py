@@ -212,59 +212,64 @@ WHERE __WHERE__ AND r.status = 'success'
 GROUP BY 1
 """
 
-SKILL_USED_CTE = """
-WITH used AS (
-  SELECT e.run_id, e.thread_id, e.user_id, e.created_at, s
-  FROM (
-    SELECT run_id, thread_id, user_id, created_at, content::jsonb AS j
-    FROM run_events
-    WHERE event_type = 'llm.ai.response'
-      AND created_at >= now() - make_interval(days => CAST(:days AS int))
-      AND (CAST(:who_ids AS text) IS NULL OR user_id = ANY(string_to_array(:who_ids, ',')))
-      AND content LIKE '%"skill_usages"%'
-      AND pg_input_is_valid(content, 'jsonb')
-  ) e
-  CROSS JOIN LATERAL jsonb_array_elements(e.j -> 'additional_kwargs' -> 'skill_usages') s
+def _skill_candidates(event_type: str) -> str:
+    # PostgreSQL can otherwise evaluate LIKE on large event bodies before
+    # applying the cheaper filters for event type, time, and user scope.
+    return f"""
+WITH candidates AS MATERIALIZED (
+  SELECT run_id, thread_id, user_id, created_at, content
+  FROM run_events
+  WHERE event_type = '{event_type}'
+    AND created_at >= now() - make_interval(days => CAST(:days AS int))
+    AND (CAST(:who_ids AS text) IS NULL OR user_id = ANY(string_to_array(:who_ids, ',')))
 )
 """
 
+SKILL_USED_CTE = _skill_candidates("llm.ai.response") + """
+, parsed AS MATERIALIZED (
+  SELECT run_id, thread_id, user_id, created_at,
+         CASE WHEN pg_input_is_valid(content, 'jsonb')
+              THEN content::jsonb -> 'additional_kwargs' -> 'skill_usages' END AS usages
+  FROM candidates
+  WHERE content LIKE '%"skill_usages"%'
+), used AS (
+  SELECT e.run_id, e.thread_id, e.user_id, e.created_at, s
+  FROM parsed e
+  CROSS JOIN LATERAL jsonb_array_elements(
+    CASE WHEN jsonb_typeof(e.usages) = 'array' THEN e.usages END
+  ) s
+)
+"""
 SKILLS = (
     SKILL_USED_CTE
     + """
 SELECT s ->> 'name' AS skill,
+       GROUPING(s ->> 'name') AS is_total,
        max(s ->> 'category') AS category,
        max(s ->> 'description') AS description,
        string_agg(DISTINCT s ->> 'activation', ',') AS activation,
        count(DISTINCT run_id) AS runs,
-       max(created_at) AS last_used
+       max(created_at) AS last_used,
+       count(DISTINCT s ->> 'name') AS skills
 FROM used
 WHERE lower(s ->> 'name') NOT LIKE 'auto-%'
-GROUP BY 1
-ORDER BY 5 DESC
+GROUP BY GROUPING SETS ((s ->> 'name'), ())
+ORDER BY is_total DESC, runs DESC, skill
 """
 )
 
-SKILL_TOTAL = (
-    SKILL_USED_CTE
-    + """
-SELECT count(DISTINCT run_id) AS runs, count(DISTINCT s ->> 'name') AS skills
-FROM used
-WHERE lower(s ->> 'name') NOT LIKE 'auto-%'
-"""
+SKILL_REFS = _skill_candidates("llm.human.input") + """
+, parsed AS MATERIALIZED (
+  SELECT run_id, CASE WHEN pg_input_is_valid(content, 'jsonb')
+         THEN content::jsonb -> 'additional_kwargs' -> 'skill_references' END AS refs
+  FROM candidates
+  WHERE content LIKE '%"skill_references"%'
 )
-
-SKILL_REFS = """
 SELECT s AS skill, count(DISTINCT run_id) AS runs
-FROM (
-  SELECT run_id, content::jsonb AS j
-  FROM run_events
-  WHERE event_type = 'llm.human.input'
-    AND created_at >= now() - make_interval(days => CAST(:days AS int))
-    AND (CAST(:who_ids AS text) IS NULL OR user_id = ANY(string_to_array(:who_ids, ',')))
-    AND content LIKE '%"skill_references"%'
-    AND pg_input_is_valid(content, 'jsonb')
-) e
-CROSS JOIN LATERAL jsonb_array_elements_text(e.j -> 'additional_kwargs' -> 'skill_references') s
+FROM parsed e
+CROSS JOIN LATERAL jsonb_array_elements_text(
+  CASE WHEN jsonb_typeof(e.refs) = 'array' THEN e.refs END
+) s
 GROUP BY 1
 """
 
@@ -277,14 +282,11 @@ WHERE event_type = 'middleware:skill_activation'
 GROUP BY 1
 """
 
-SKILL_DESCRIBES = """
+SKILL_DESCRIBES = _skill_candidates("llm.tool.result") + """
 SELECT count(*) AS n
-FROM run_events
-WHERE event_type = 'llm.tool.result'
-  AND content LIKE '%describe_skill%'
+FROM candidates
+WHERE content LIKE '%describe_skill%'
   AND content NOT LIKE '%auto-%'
-  AND created_at >= now() - make_interval(days => CAST(:days AS int))
-  AND (CAST(:who_ids AS text) IS NULL OR user_id = ANY(string_to_array(:who_ids, ',')))
 """
 
 SKILL_DETAIL = (

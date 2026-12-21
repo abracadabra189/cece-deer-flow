@@ -45,7 +45,6 @@ from queries import (
     SKILL_DESCRIBES,
     SKILL_DETAIL,
     SKILL_REFS,
-    SKILL_TOTAL,
     SKILLS,
     STALE_RUNS,
     TREND_DAILY,
@@ -670,10 +669,14 @@ async def index(
 <form class="filters list-filters" method="get" aria-label="筛选运行记录">
   {'<input type="hidden" name="org" value="1">' if org else ""}
   <input type="hidden" name="user" value="{esc(user)}">
-  <div class="list-filter-period" role="group" aria-label="统计时间">
+  <div class="list-filter-period" role="group" aria-label="时间范围与筛选操作">
     {day_presets(days, preset_params, None)}
     <label class="list-filter-days">自定义天数<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}"></label>
     {day_filter}
+    <div class="list-filter-actions">
+      <a href="/runs{'?org=1' if org else ''}">重置筛选</a>
+      <button type="submit">应用筛选</button>
+    </div>
   </div>
   <div class="list-filter-fields">
   <label>姓名 / 编码 / 邮箱<input name="who" value="{esc(who)}" placeholder="如 张三 / sh02311"></label>
@@ -710,10 +713,6 @@ async def index(
       <option value="0" {"selected" if not details else ""}>隐藏（默认）</option>
     </select>
   </label>
-  </div>
-  <div class="list-filter-actions">
-    <a href="/runs{'?org=1' if org else ''}">重置筛选</a>
-    <button type="submit">应用筛选</button>
   </div>
 </form>
 <div style="overflow-x:auto">
@@ -791,18 +790,18 @@ async def users(request: Request, days: int = Query(7), who: str = "", org: int 
 <form class="filters list-filters" method="get" aria-label="筛选用户">
   {'<input type="hidden" name="org" value="1">' if org else ""}
   <input type="hidden" name="user" value="{esc(user)}">
-  <div class="list-filter-period" role="group" aria-label="统计时间">
+  <div class="list-filter-period" role="group" aria-label="时间范围与筛选操作">
     {day_presets(days, with_org({"who": who, "user": user, "origin": origin, "active": active or ""}, org), None)}
     <label class="list-filter-days">自定义天数<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}"></label>
+    <div class="list-filter-actions">
+      <a href="/users{'?org=1' if org else ''}">重置筛选</a>
+      <button type="submit">应用筛选</button>
+    </div>
   </div>
-  <div class="list-filter-fields">
+  <div class="list-filter-fields user-filter-fields">
     <label>姓名 / 编码 / 邮箱<input name="who" value="{esc(who)}" placeholder="如 张三 / sh02311"></label>
     <label>来源<select name="origin">{origin_options(origin)}</select></label>
     <label class="list-filter-toggle"><input name="active" type="checkbox" value="1" {"checked" if active else ""}>仅活跃用户</label>
-  </div>
-  <div class="list-filter-actions">
-    <a href="/users{'?org=1' if org else ''}">重置筛选</a>
-    <button type="submit">应用筛选</button>
   </div>
 </form>
 <div class="table-scroll"><table>
@@ -1560,8 +1559,7 @@ async def skills(request: Request, days: int = Query(30), org: int = 0) -> HTMLR
         if org:
             org_ids, org_total = await org_member_ids()
         who_ids = ",".join(org_ids) if org else None
-        usage = await cached(("skills", days, who_ids), 60, lambda: fetch(SKILLS, days=days, who_ids=who_ids))
-        total = (await cached(("skill_total", days, who_ids), 60, lambda: fetch(SKILL_TOTAL, days=days, who_ids=who_ids)))[0]
+        total, *usage = await cached(("skills", days, who_ids), 60, lambda: fetch(SKILLS, days=days, who_ids=who_ids))
         refs = await cached(("skill_refs", days, who_ids), 60, lambda: fetch(SKILL_REFS, days=days, who_ids=who_ids))
         acts = await cached(("skill_acts", days, who_ids), 60, lambda: fetch(SKILL_ACTIVATIONS, days=days, who_ids=who_ids))
         describes = (await cached(("skill_describes", days, who_ids), 60, lambda: fetch(SKILL_DESCRIBES, days=days, who_ids=who_ids)))[0]

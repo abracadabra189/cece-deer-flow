@@ -377,6 +377,37 @@ def test_pricing_qwen_flat_and_cache_creation() -> None:
     assert created.complete is True
 
 
+def test_skills_page_reuses_aggregate_and_displays_distinct_run_total(monkeypatch) -> None:
+    calls = []
+
+    async def org_ids():
+        return ["owner"], 1
+
+    async def cached(key, ttl, factory):
+        return await factory()
+
+    async def fetch(sql, **params):
+        calls.append(sql)
+        assert params == {"days": 7, "who_ids": "owner"}
+        if sql == ops_app.SKILLS:
+            return [
+                {"runs": 3, "skills": 2},
+                {"skill": "first", "runs": 2, "category": "public", "description": "", "activation": "slash", "last_used": None},
+                {"skill": "second", "runs": 2, "category": "custom", "description": "", "activation": "automatic", "last_used": None},
+            ]
+        return [{"n": 1}] if sql == ops_app.SKILL_DESCRIBES else []
+
+    monkeypatch.setattr(ops_app, "org_member_ids", org_ids)
+    monkeypatch.setattr(ops_app, "cached", cached)
+    monkeypatch.setattr(ops_app, "fetch", fetch)
+    request = Request({"type": "http", "path": "/skills", "headers": [], "query_string": b"days=7&org=1"})
+    page = asyncio.run(ops_app.skills(request, days=7, org=1)).body.decode()
+    assert calls == [ops_app.SKILLS, ops_app.SKILL_REFS, ops_app.SKILL_ACTIVATIONS, ops_app.SKILL_DESCRIBES]
+    assert '<div class="n">3</div><div class="k">加载轮次</div>' in page
+    assert '<div class="n">2</div><div class="k">技能数</div>' in page
+    assert "/skills/first?org=1" in page
+
+
 def test_skill_labels_and_frontmatter(tmp_path) -> None:
     assert skills_module.activation_label("automatic") == "自动"
     assert skills_module.activation_label("slash") == "手动"
