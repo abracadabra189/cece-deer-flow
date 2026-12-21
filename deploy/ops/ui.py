@@ -186,16 +186,22 @@ form.home-filter-form { display: grid; grid-template-columns: minmax(0, 2fr) min
 .home-panel-links { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 12px; }
 .home-attention { margin: 0 0 10px; padding: 7px 10px; border-left: 2px solid var(--warn); background: var(--surface-3); }
 .home-panel table { min-width: 450px; border-radius: 8px; box-shadow: none; }
-.home-activity { --home-users: #087569; --home-cost: #7545ae; --home-open: #93a5bb; }
+.home-activity { --home-users: #087569; --home-cost: #7545ae; --home-open: #93a5bb;
+  --home-deepseek: #1973cb; --home-qwen: #c46f24; --home-glm: #1c9379; --home-other-model: #58708f; }
 .charts.home-charts { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1120px) {
+  .charts.home-charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .home-charts .chart-card { min-width: 0; padding: 15px 18px 12px; }
 .home-chart-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
 .home-charts .chart-card h3 { font-size: 15px; }
 .home-chart-heading .muted, .home-chart-note { font-size: 12px; }
 .home-chart-note { margin: 6px 0 0; }
-.home-charts .chart-legend { margin: 7px 0 9px; }
+.home-charts .chart-legend { gap: 6px 10px; margin: 7px 0 9px; }
 .home-charts .home-line-key { height: 2px; width: 13px; vertical-align: middle; background: var(--home-users); }
+.home-charts .home-cost-key { background: var(--home-cost); }
 .home-charts .chart-scroll .chart-svg { min-width: 0; }
+.home-charts .chart-svg text { font-size: 13px; }
 .chart-day-link rect, .chart-day-target { fill: transparent; }
 .chart-day-link:hover rect, .chart-day-link:focus-visible rect, .chart-day-target:hover { fill: var(--blue); fill-opacity: .08; }
 .chart-day-link:focus-visible rect { stroke: var(--blue); stroke-width: 1; }

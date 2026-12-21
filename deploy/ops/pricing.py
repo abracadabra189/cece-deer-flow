@@ -50,6 +50,41 @@ class CostEstimate:
     detail: str
 
 
+def token_family_totals(row: dict[str, Any]) -> dict[str, int]:
+    """Attribute a run's total to model families without inflating the recorded total."""
+    def family(model: str) -> str:
+        name = model.lower()
+        if "deepseek" in name:
+            return "deepseek"
+        if "qwen" in name:
+            return "qwen"
+        if "glm" in name:
+            return "glm"
+        return "other" if name and name != "unknown" else "unknown"
+
+    total = max(int(row.get("total_tokens") or 0), 0)
+    if not total:
+        return {}
+    buckets = row.get("token_usage_by_model")
+    if not buckets or not isinstance(buckets, dict):
+        return {family(str(row.get("model_name") or "")): total}
+
+    families: dict[str, int] = {}
+    for model, usage in buckets.items():
+        if not isinstance(usage, dict):
+            continue
+        tokens = _count(usage, "total_tokens") or (_count(usage, "input_tokens") + _count(usage, "output_tokens"))
+        if tokens:
+            key = family(str(model))
+            families[key] = families.get(key, 0) + tokens
+    accounted = sum(families.values())
+    if accounted > total:
+        return {"unknown": total}
+    if accounted < total:
+        families["unknown"] = families.get("unknown", 0) + total - accounted
+    return families
+
+
 def is_idle(created_at: Any, tz: ZoneInfo) -> bool:
     if not isinstance(created_at, datetime):
         return False

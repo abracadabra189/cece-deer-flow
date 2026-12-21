@@ -24,7 +24,7 @@ import charts as charts_module  # noqa: E402
 import skills as skills_module  # noqa: E402
 from db import resolve_user_ids  # noqa: E402
 from starlette.requests import Request  # noqa: E402
-from pricing import estimate_run_cost, fmt_cost  # noqa: E402
+from pricing import estimate_run_cost, fmt_cost, token_family_totals  # noqa: E402
 from queries import build_runs_filter  # noqa: E402
 from ui import (  # noqa: E402
     clamp_days,
@@ -87,7 +87,17 @@ def test_home_renders_small_volume_summary_and_preserves_scope(monkeypatch) -> N
             "home_failures": [
                 {"run_id": "failure-1", "created_at": datetime.now(ops_app.TZ), "status": "error", "error": "<failure>", "user_id": "owner", "title": "测试报告"},
             ],
-            "home_cost": [],
+            "home_cost": [
+                {
+                    "created_at": datetime.now(ops_app.TZ),
+                    "total_tokens": 2000,
+                    "model_name": "deepseek-v4.1-flash-1017",
+                    "token_usage_by_model": {
+                        "deepseek-v4.1-flash-1017": {"total_tokens": 1500, "input_tokens": 1000, "output_tokens": 500},
+                        "qwen3.8-flash": {"input_tokens": 300, "output_tokens": 200},
+                    },
+                },
+            ],
         }[query]
 
     monkeypatch.setattr(ops_app, "user_code_map", mappings)
@@ -114,7 +124,7 @@ def test_home_renders_small_volume_summary_and_preserves_scope(monkeypatch) -> N
     assert page.count('class="chart-card"') == 2
     assert f'?days=7&amp;origin=schedule&amp;org=1&amp;day={today.isoformat()}' in page
     assert "今日 · 运行 4 次 · 成功 1 · 失败 / 超时 1 · 中断 1 · 未结束 1" in page
-    assert "今日 · Token 2,000 · 估算成本" in page
+    assert "今日 · Token 2,000 · DeepSeek 1,500 · Qwen 500 · 估算成本" in page
     assert f'>{(today - timedelta(days=1)):%m-%d}</a></td><td>0</td>' in page
 
 
@@ -426,7 +436,7 @@ def test_charts_render_and_escape() -> None:
 def test_consumption_chart_marks_partial_prices_and_breaks_across_unpriced_days() -> None:
     svg = charts_module.consumption_chart(
         ["12-19", "12-20", "今日"],
-        [2_000, 3_000, 4_000],
+        [{"deepseek": 2_000}, {"qwen": 2_500, "unknown": 500}, {"glm": 4_000}],
         [0.1, None, 0.4],
         ["≥¥0.100", "未定价", "¥0.400"],
         [True, True, False],
@@ -436,7 +446,20 @@ def test_consumption_chart_marks_partial_prices_and_breaks_across_unpriced_days(
     line = svg.split('<path d="')[1].split('"')[0]
     assert line.count("M") == 2 and "L" not in line
     assert 'fill="white" stroke="var(--home-cost)"' in svg
-    assert "12-20 · Token 3,000 · 估算成本 未定价" in svg
+    assert "12-20 · Token 3,000 · Qwen 2,500 · 未归属 500 · 估算成本 未定价" in svg
+    assert 'fill="var(--home-qwen)"' in svg
+    assert 'fill="var(--home-glm)"' in svg
+
+
+def test_model_family_attribution_reconciles_to_run_total() -> None:
+    usage = {
+        "deepseek-v4.1-flash-1017": {"total_tokens": 60},
+        "deepseek-v4.1-flash-1214": {"input_tokens": 10, "output_tokens": 5},
+        "qwen4-max": {"total_tokens": 20},
+    }
+    assert token_family_totals({"total_tokens": 100, "token_usage_by_model": usage}) == {"deepseek": 75, "qwen": 20, "unknown": 5}
+    assert token_family_totals({"total_tokens": 10, "token_usage_by_model": usage}) == {"unknown": 10}
+    assert token_family_totals({"total_tokens": 100, "model_name": "ZHIPU/GLM-5.3-Flash"}) == {"glm": 100}
 
 
 def test_line_chart_breaks_on_missing_points() -> None:

@@ -26,11 +26,11 @@ from auth import (
     make_token,
     verify_token,
 )
-from charts import ACTIVITY_STATUSES, activity_chart, bar_list, consumption_chart, line_chart
+from charts import ACTIVITY_STATUSES, MODEL_FAMILIES, activity_chart, bar_list, consumption_chart, line_chart
 from db import DATABASE_URL, PAGE_LIMIT, cached, company_catalog, company_user_map, fetch, resolve_user_ids, user_code_map
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
-from pricing import CostEstimate, estimate_run_cost, estimate_usage_cost, fmt_cost
+from pricing import CostEstimate, estimate_run_cost, estimate_usage_cost, fmt_cost, token_family_totals
 from queries import (
     ERROR_DAILY,
     ERROR_GROUPS,
@@ -1116,8 +1116,12 @@ async def trends(
     finished = sum(row["finished"] for row in daily)
     interrupted = sum(row["interrupted"] for row in daily)
     costs_by_day: dict[date, CostEstimate] = {}
+    models_by_day: dict[date, dict[str, int]] = {}
     for row in cost_rows:
         run_date = row["created_at"].astimezone(TZ).date()
+        model_totals = models_by_day.setdefault(run_date, {})
+        for family, tokens in token_family_totals(row).items():
+            model_totals[family] = model_totals.get(family, 0) + tokens
         estimate = estimate_run_cost(row, TZ)
         previous = costs_by_day.get(run_date)
         if previous is not None:
@@ -1159,9 +1163,10 @@ async def trends(
     ]
     run_chart = activity_chart(labels, activity, [row.get("users", 0) for row in counts], day_links)
     daily_costs = [costs_by_day.get(day, CostEstimate(0, True, False, "")) for day in dates]
+    daily_models = [models_by_day.get(day, {}) for day in dates]
     spend_chart = consumption_chart(
         labels,
-        [row.get("tokens", 0) for row in counts],
+        daily_models,
         [estimate.total if estimate.complete or estimate.total else None for estimate in daily_costs],
         [fmt_cost(estimate) if estimate.complete or estimate.total else "未定价" for estimate in daily_costs],
         [not estimate.complete for estimate in daily_costs],
@@ -1169,12 +1174,17 @@ async def trends(
         token_tick=fmt_tokens,
     )
     activity_legend = "".join(f'<span><i style="background:{color}"></i>{label}</span>' for label, color in ACTIVITY_STATUSES)
+    model_legend = "".join(
+        f'<span><i style="background:{color}"></i>{label}</span>'
+        for key, label, color in MODEL_FAMILIES
+        if any(day.get(key) for day in daily_models)
+    )
     daily_rows = [
         f'<tr><td><a href="{esc(link)}">{fmt_day(day)}</a></td><td>{row.get("runs", 0)}</td>'
         f'<td>{row.get("ok", 0)}</td><td>{row.get("bad", 0)}</td><td>{row.get("interrupted", 0)}</td>'
         f'<td>{row.get("runs", 0) - row.get("finished", 0)}</td><td>{row.get("users", 0)}</td>'
-        f'<td>{fmt_tokens(row.get("tokens", 0))}</td><td>{esc(fmt_cost(estimate))}</td></tr>'
-        for day, row, link, estimate in reversed(list(zip(dates, counts, day_links, daily_costs, strict=True)))
+        f'<td>{fmt_tokens(sum(models.values()))}</td><td>{esc(fmt_cost(estimate))}</td></tr>'
+        for day, row, link, estimate, models in reversed(list(zip(dates, counts, day_links, daily_costs, daily_models, strict=True)))
     ]
     filter_labels = [
         f"近 {days} 天" if days not in (7, 14, 30) else "",
@@ -1230,6 +1240,7 @@ async def trends(
   </section>
   <section class="chart-card" aria-labelledby="home-cost-chart">
     <div class="home-chart-heading"><h3 id="home-cost-chart">每日消耗</h3><span class="muted">按运行开始日期统计</span></div>
+    <div class="chart-legend">{model_legend}<span><i class="home-line-key home-cost-key"></i>估算成本</span></div>
     <div class="chart-scroll">{spend_chart}</div>
     {'<p class="muted home-chart-note">空心点表示部分用量未定价，金额为已计价部分。无可计价金额的日期以断点表示。</p>' if not cost.complete else ""}
   </section>

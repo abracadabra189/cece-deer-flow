@@ -256,8 +256,10 @@ or custom period. Reset returns to seven days within the current organization.
 The home page combines daily run outcomes and distinct users on a shared date
 axis. Select a day in the chart or the daily table to open its run records
 within the current rolling window and organization, user and source filters.
-The consumption chart aligns daily Token usage with estimated model cost by run
-start date. An open point indicates a partial cost and a gap indicates a day
+The consumption chart stacks daily Token usage by model family and overlays
+estimated model cost by run start date. A run can contribute to several model
+families through its per-model usage records. Unattributed usage has its own
+segment. An open point indicates a partial cost and a gap indicates a day
 with unpriced usage and no priced amount. Days without activity show zero.
 The first and last calendar days can be partial. `/trends` redirects to `/`.
 
