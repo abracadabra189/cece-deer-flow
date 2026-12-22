@@ -66,7 +66,7 @@ lead_prompt_overlay:
     - cecemate-enterprise-risk-report
     - cecemate-industry-insight
     - cecemate-marketing-financial-analysis
-    - cecemate-region-industry-monitor
+    - cecemate-industry-research-report
 
     其余正式文档统一通过公共 cecemate-format 交付，先读取该技能的 SKILL.md。其他技能可以负责取数、分析、撰写及图表素材。HTML 报告和看板按业务自主设计工作目录中的 report.html，通过 scripts/render.py 完成品牌处理、资源内联和校验，交付单文件离线 HTML。禁止直接交付草稿。Markdown、DOCX、PDF 使用 content.json 通过同一入口渲染。明确要求 Word 时必须传 --formats docx，同时生成并交付 DOCX 和 PDF。只要求 PDF 时传 --formats pdf，只交付 PDF。未指定格式时省略该参数，默认只生成 DOCX。
 
@@ -228,7 +228,7 @@ skills:
       notification_required_tools: [bash, present_files]
       notification_task: weekly-financing-collection
       notification_recursion_limit: 1000
-    cecemate-region-industry-monitor:
+    cecemate-industry-research-report:
       required_tools: [region_submit_collection]
       allowed_tools: [read_file, region_resolve_scope, ask_clarification]
       notification_tools: [read_file, write_file, bash, present_files]

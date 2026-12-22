@@ -6,7 +6,7 @@ import pytest
 
 SCRIPTS_DIR = (
     Path(__file__).resolve().parents[2]
-    / "skills/public/cecemate-region-industry-monitor/scripts"
+    / "skills/public/cecemate-industry-research-report/scripts"
 )
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))

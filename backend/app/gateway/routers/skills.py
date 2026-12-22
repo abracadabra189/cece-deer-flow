@@ -996,7 +996,7 @@ _FEATURED_SKILLS = [
         "description": "对指定区域、产业生成产业发展监测报告，覆盖产业政策、重点环节与区域对标等内容。",
         "background_image_path": "/images/cecemate-home/hot-skills/region-industry-monitor-background.png",
         "hover_video_path": "/images/cecemate-home/hot-skills/region-industry-monitor-hover.mp4",
-        "skill_name": "cecemate-region-industry-monitor",
+        "skill_name": "cecemate-industry-research-report",
     },
     {
         "name": "商机清单",

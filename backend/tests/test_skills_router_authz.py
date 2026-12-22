@@ -107,7 +107,7 @@ def test_featured_skills_include_business_opportunities_when_visible(monkeypatch
     app = _make_app(system_role="user")
     names = [
         "cecemate-early-stage-project-weekly",
-        "cecemate-region-industry-monitor",
+        "cecemate-industry-research-report",
         "cecemate-enterprise-risk-report",
         "cece-hydc-data",
     ]

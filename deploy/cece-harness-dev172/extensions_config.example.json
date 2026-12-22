@@ -116,7 +116,7 @@
       "command": "/app/backend/.venv/bin/python",
       "args": [
         "-I",
-        "/app/skills/public/cecemate-region-industry-monitor/scripts/region_gateway.py"
+        "/app/skills/public/cecemate-industry-research-report/scripts/region_gateway.py"
       ],
       "env": {
         "REGION_MCP_CONFIG": "/app/backend/extensions_config.json",

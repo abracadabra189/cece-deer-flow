@@ -1,5 +1,5 @@
 ---
-name: cecemate-region-industry-monitor
+name: cecemate-industry-research-report
 display_name: 区域产业发展监测报告
 display_description: 对指定区域、产业生成产业发展监测报告，覆盖产业政策、重点环节与区域对标等分析内容。
 catalog_category: business_scenario
@@ -51,7 +51,7 @@ version: 9.0.0
    - `deleted_sections` 中已标记删除的章节对应字段留空字符串 `""` 或空数组 `[]`。
 3. **一次 `bash` 固定渲染**：
    ```bash
-   python3 /mnt/skills/public/cecemate-region-industry-monitor/scripts/render_region.py <材料目录> /mnt/user-data/outputs/<区域><产业>产业发展监测报告.html --editorial /mnt/user-data/workspace/editorial.json --receipt-dir /mnt/user-data/workspace/render-<任务标识>
+   python3 /mnt/skills/public/cecemate-industry-research-report/scripts/render_region.py <材料目录> /mnt/user-data/outputs/<区域><产业>产业发展监测报告.html --editorial /mnt/user-data/workspace/editorial.json --receipt-dir /mnt/user-data/workspace/render-<任务标识>
    ```
    - 若返回 `"status": "violations"`，直接按报错给出的字段定位修改 `editorial.json` 后重跑一次渲染，**不要写 `grep` 脚本排查**。
    - 拿到 `"status": "ready"` 后**立即进入第 4 步，禁止运行任何额外的 `bash` 文件检查命令**。
