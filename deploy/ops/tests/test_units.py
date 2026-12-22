@@ -524,3 +524,199 @@ def test_tick_formatters() -> None:
     assert fmt_seconds_tick(45) == "45s"
     assert fmt_seconds_tick(90) == "1.5m"
     assert fmt_seconds_tick(3600) == "1h"
+
+
+def test_thread_view_parses_messages_pairs_tools_and_renders_waterfall() -> None:
+    import thread_view as tv
+
+    t0 = datetime(2026, 12, 22, 10, 0, 0, tzinfo=ops_app.TZ)
+    run = {
+        "run_id": "run-abc-0001",
+        "thread_id": "thread-0001",
+        "status": "success",
+        "model_name": "deepseek-v3",
+        "origin_kind": None,
+        "total_tokens": 1200,
+        "total_input_tokens": 800,
+        "total_output_tokens": 400,
+        "token_usage_by_model": None,
+        "created_at": t0,
+        "updated_at": t0 + timedelta(seconds=6),
+        "first_human_message": "查询报表",
+        "error": None,
+        "stop_reason": None,
+    }
+    raw_events = [
+        {
+            "seq": 1,
+            "run_id": "run-abc-0001",
+            "event_type": "llm.human.input",
+            "category": "message",
+            "content": json.dumps(
+                {
+                    "content": "帮我看 <script>alert(1)</script> 报表",
+                    "additional_kwargs": {"skill_references": ["sql-analyst"]},
+                },
+                ensure_ascii=False,
+            ),
+            "event_metadata": {},
+            "created_at": t0,
+        },
+        {
+            "seq": 2,
+            "run_id": "run-abc-0001",
+            "event_type": "middleware:skill_activation",
+            "category": "middleware",
+            "content": json.dumps({"changes": {"skill_name": "sql-analyst"}}, ensure_ascii=False),
+            "event_metadata": {"caller": "middleware:skill_activation"},
+            "created_at": t0 + timedelta(seconds=1),
+        },
+        {
+            "seq": 3,
+            "run_id": "run-abc-0001",
+            "event_type": "llm.ai.response",
+            "category": "message",
+            "content": json.dumps(
+                {
+                    "content": "",
+                    "additional_kwargs": {
+                        "reasoning_content": "先查数据库",
+                        "skill_usages": [{"name": "sql-analyst", "category": "public", "activation": "manual"}],
+                    },
+                    "tool_calls": [{"id": "call_1", "name": "run_sql", "args": {"sql": "SELECT 1"}}],
+                },
+                ensure_ascii=False,
+            ),
+            "event_metadata": {"model": "deepseek-v3"},
+            "created_at": t0 + timedelta(seconds=2),
+        },
+        {
+            "seq": 4,
+            "run_id": "run-abc-0001",
+            "event_type": "llm.tool.result",
+            "category": "message",
+            "content": json.dumps(
+                {"tool_call_id": "call_1", "name": "run_sql", "content": "rows: [1]"},
+                ensure_ascii=False,
+            ),
+            "event_metadata": {},
+            "created_at": t0 + timedelta(seconds=4),
+        },
+        {
+            "seq": 5,
+            "run_id": "run-abc-0001",
+            "event_type": "llm.ai.response",
+            "category": "message",
+            "content": json.dumps({"content": "结果是 **1**。\n```sql\nSELECT 1\n```"}, ensure_ascii=False),
+            "event_metadata": {"model": "deepseek-v3"},
+            "created_at": t0 + timedelta(seconds=6),
+        },
+    ]
+
+    html_out = tv.render_workbench(
+        thread_id="thread-0001",
+        runs=[run],
+        all_runs=[run],
+        raw_events=raw_events,
+    )
+
+    assert "<script>alert(1)</script>" not in html_out
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html_out
+    assert "💭 思考过程" in html_out
+    assert 'class="tv-tool-chip ok" data-inspect-seq="4" data-call-seq="3"' in html_out
+    assert "tv-orphan-tool" not in html_out
+    assert 'data-tab="trace">Trace 瀑布流</button>' in html_out
+    assert 'class="tv-panel active" data-panel="trace"' in html_out
+    assert 'data-wf-seq="4"' in html_out
+    assert "depth-2" in html_out
+    assert "<strong>1</strong>" in html_out
+    assert '<pre class="tv-code"><code>SELECT 1\n</code></pre>' in html_out
+
+    # Embedded JSON payload must parse cleanly and not break out of <script>.
+    json_str = html_out.split('<script type="application/json" id="ops-inspector-data">', 1)[1].split("</script>", 1)[0]
+    parsed = json.loads(json_str)
+    assert parsed["thread_id"] == "thread-0001"
+    assert len(parsed["events"]) == 5
+    assert parsed["events"][3]["duration_str"] == "2.0s"
+
+
+def test_thread_page_run_page_and_event_detail_api(monkeypatch) -> None:
+    t0 = datetime(2026, 12, 22, 11, 0, 0, tzinfo=ops_app.TZ)
+    big_output = "X" * 9000
+    run_row = {
+        "run_id": "run-12345678",
+        "thread_id": "thread-12345678",
+        "user_id": "u1",
+        "email": "u1@example.com",
+        "display_name": "测试调试会话",
+        "status": "success",
+        "model_name": "deepseek-v3",
+        "origin_kind": None,
+        "assistant_id": "lead_agent",
+        "metadata_json": {"deerflow_trace_id": "trace-99"},
+        "total_tokens": 500,
+        "total_input_tokens": 300,
+        "total_output_tokens": 200,
+        "token_usage_by_model": None,
+        "llm_call_count": 1,
+        "message_count": 2,
+        "first_human_message": "你好",
+        "error": None,
+        "stop_reason": None,
+        "created_at": t0,
+        "updated_at": t0 + timedelta(seconds=3),
+    }
+    event_rows = [
+        {
+            "seq": 10,
+            "run_id": "run-12345678",
+            "event_type": "llm.tool.result",
+            "category": "message",
+            "content": json.dumps({"tool_call_id": "c1", "name": "bash", "content": big_output}),
+            "event_metadata": {"caller": "main"},
+            "created_at": t0 + timedelta(seconds=2),
+        }
+    ]
+
+    async def fake_mappings():
+        return {}, {"u1": "u1@example.com"}, {"u1": "测试员"}, {}
+
+    async def fake_fetch(sql, **params):
+        if "FROM threads_meta" in sql:
+            return [{"display_name": "测试调试会话", "user_id": "u1", "created_at": t0, "status": "idle", "email": "u1@example.com"}]
+        if "FROM runs" in sql:
+            return [run_row]
+        if "WHERE thread_id = :tid AND seq = :seq" in sql:
+            return event_rows if params.get("seq") == 10 else []
+        if "FROM run_events" in sql:
+            return event_rows
+        return []
+
+    monkeypatch.setattr(ops_app, "user_code_map", fake_mappings)
+    monkeypatch.setattr(ops_app, "fetch", fake_fetch)
+
+    req_thread = Request({"type": "http", "path": "/threads/thread-12345678", "headers": [], "query_string": b"org=1"})
+    resp_thread = asyncio.run(ops_app.thread(req_thread, "thread-12345678", page=1, org=1))
+    html_thread = resp_thread.body.decode()
+    assert "测试调试会话" in html_thread
+    assert "Trace 瀑布流" in html_thread
+    assert "/runs/run-12345678?org=1" in html_thread
+    assert '"truncated": true' in html_thread
+
+    req_run = Request({"type": "http", "path": "/runs/run-12345678", "headers": [], "query_string": b""})
+    resp_run = asyncio.run(ops_app.run_detail(req_run, "run-12345678", org=0))
+    html_run = resp_run.body.decode()
+    assert "对话与调用链瀑布流" in html_run
+    assert 'data-wf-seq="10"' in html_run
+
+    # Event detail lazy API
+    resp_bad = asyncio.run(ops_app.api_thread_event_detail("bad id!", 1))
+    assert resp_bad.status_code == 400
+    resp_missing = asyncio.run(ops_app.api_thread_event_detail("thread-12345678", 999))
+    assert resp_missing.status_code == 404
+    resp_ok = asyncio.run(ops_app.api_thread_event_detail("thread-12345678", 10))
+    assert resp_ok.status_code == 200
+    detail_payload = json.loads(resp_ok.body.decode())
+    assert detail_payload["truncated"] is False
+    assert detail_payload["structured"]["text"] == big_output
+    assert big_output in detail_payload["raw"]

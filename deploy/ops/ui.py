@@ -381,7 +381,542 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+/* ADK-inspired split-pane conversation & waterfall workbench */
+.tv-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 14px; margin: 14px 0 12px; background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: 12px; box-shadow: var(--shadow); font-size: 12px; }
+.tv-toolbar-left, .tv-toolbar-right { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.tv-toggle { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); cursor: pointer; user-select: none; }
+.tv-toggle input { width: 14px; height: 14px; margin: 0; padding: 0; accent-color: var(--blue); }
+.tv-btn-ghost { background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--line-strong);
+  box-shadow: none; padding: 5px 10px; border-radius: 8px; font-size: 12px; font-weight: 500; }
+.tv-btn-ghost:hover { background: var(--blue-soft); color: var(--blue); border-color: rgba(1, 106, 222, .3); }
+.tv-workbench { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(380px, 0.95fr); gap: 16px; align-items: start; }
+.tv-workbench.is-collapsed { grid-template-columns: minmax(0, 1fr); }
+.tv-workbench.is-collapsed .tv-inspector { display: none; }
+.tv-chat-pane { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+.tv-run-block { background: var(--surface); border: 1px solid var(--line-strong); border-radius: 14px;
+  box-shadow: var(--shadow); overflow: hidden; }
+.tv-run-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px;
+  padding: 10px 14px; background: var(--surface-2); border-bottom: 1px solid var(--line-strong); }
+.tv-run-title { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; font-size: 13px; }
+.tv-run-id { font-family: var(--mono); font-size: 11px; color: var(--blue); background: var(--blue-soft);
+  padding: 2px 6px; border-radius: 6px; }
+.tv-run-meta { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.tv-skill-pill { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 500;
+  background: var(--watch-soft); color: var(--watch); border: 1px solid rgba(106, 75, 214, .2); }
+.tv-run-body { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.tv-msg { border: 1px solid var(--line-strong); border-radius: 12px; padding: 12px 14px; background: var(--surface);
+  transition: border-color .15s ease, box-shadow .15s ease; cursor: pointer; }
+.tv-msg:hover { border-color: rgba(1, 106, 222, .35); }
+.tv-msg.is-selected, .tv-tool-chip.is-selected, .tv-inline-event.is-selected {
+  border-color: var(--blue) !important; box-shadow: 0 0 0 3px rgba(1, 106, 222, .14) !important; }
+.tv-msg.tv-human { background: #f4f9ff; border-color: #cfe3fb; border-left: 3px solid var(--blue); }
+.tv-msg.tv-ai { background: var(--surface); border-left: 3px solid var(--ok); }
+.tv-msg.tv-error { background: #fff7f7; border-color: rgba(209, 67, 67, .28); border-left: 3px solid var(--bad); }
+.tv-msg.tv-subagent-msg { border-left-color: var(--watch); background: #faf8ff; }
+.tv-msg-head { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-bottom: 7px; }
+.tv-role { font-size: 11px; font-weight: 700; color: var(--ink-2); }
+.tv-msg.tv-human .tv-role { color: var(--blue); }
+.tv-msg.tv-ai .tv-role { color: var(--ok); }
+.tv-msg.tv-error .tv-role { color: var(--bad); }
+.tv-msg-meta { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--muted); }
+.tv-caller-pill, .tv-model-pill { font-family: var(--mono); font-size: 10px; padding: 1px 6px; border-radius: 5px;
+  background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--line-strong); }
+.tv-msg-body { font-size: 13.5px; line-height: 1.62; color: var(--ink); word-break: break-word; }
+.tv-text-seg { white-space: pre-wrap; }
+.tv-code-wrap { position: relative; margin: 8px 0; }
+.tv-code-lang { position: absolute; right: 8px; top: 6px; font-family: var(--mono); font-size: 9px;
+  color: var(--muted); text-transform: uppercase; }
+.tv-code { margin: 0; padding: 10px 12px; background: #f3f6fa; border: 1px solid var(--line-strong);
+  border-radius: 8px; font: 11.5px/1.5 var(--mono); overflow-x: auto; white-space: pre; }
+.tv-inline { font-family: var(--mono); font-size: 12px; padding: 1px 5px; border-radius: 4px;
+  background: var(--surface-2); border: 1px solid var(--line); color: #0c4a8a; }
+.tv-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.tv-tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--blue-soft); color: var(--blue); }
+.tv-tag-att { background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--line-strong); }
+.tv-trunc-note { margin-top: 8px; font-size: 11px; color: var(--blue); }
+.tv-thinking { margin: 0 0 8px; padding: 7px 10px; background: var(--surface-2); border: 1px dashed var(--line-strong);
+  border-radius: 8px; }
+.tv-thinking summary { font-size: 12px; color: var(--ink-2); font-weight: 500; cursor: pointer; }
+.tv-thinking-body { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line);
+  font-size: 12.5px; line-height: 1.55; color: var(--ink-2); }
+.tv-tool-chips { display: flex; flex-wrap: wrap; gap: 7px; margin: 4px 0 8px; }
+.tv-tool-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; text-align: left;
+  padding: 6px 10px; border-radius: 9px; background: #fffdf5; color: var(--ink);
+  border: 1px solid rgba(183, 121, 31, .32); box-shadow: none; font: 12px/1.3 var(--sans); font-weight: 500; }
+.tv-tool-chip:hover { background: var(--warn-soft); border-color: var(--warn); color: var(--ink); }
+.tv-tool-chip.err { background: #fff6f6; border-color: rgba(209, 67, 67, .38); }
+.tv-tool-chip.err:hover { background: var(--bad-soft); }
+.tv-tool-chip.pending { background: var(--surface-2); border-color: var(--line-strong); }
+.tv-chip-icon { font-family: var(--mono); font-weight: 700; font-size: 11px; color: var(--ok); }
+.tv-tool-chip.err .tv-chip-icon { color: var(--bad); }
+.tv-tool-chip.pending .tv-chip-icon { color: var(--muted); }
+.tv-chip-name { font-family: var(--mono); font-size: 11.5px; font-weight: 600; color: var(--warn); white-space: nowrap; }
+.tv-tool-chip.err .tv-chip-name { color: var(--bad); }
+.tv-chip-sub { font-size: 10px; padding: 1px 5px; border-radius: 4px; background: var(--watch-soft); color: var(--watch); }
+.tv-chip-args { font-family: var(--mono); font-size: 11px; color: var(--ink-2); overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; max-width: 340px; }
+.tv-chip-meta { font-family: var(--mono); font-size: 10px; color: var(--muted); white-space: nowrap; margin-left: 2px; }
+.tv-orphan-tool { display: flex; }
+.tv-inline-event { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px;
+  background: var(--surface-2); border: 1px solid var(--line); font-size: 11.5px; color: var(--ink-2); cursor: pointer; }
+.tv-inline-event:hover { border-color: rgba(1, 106, 222, .35); }
+.tv-ev-tag { font-family: var(--mono); font-size: 10.5px; font-weight: 600; white-space: nowrap; }
+.tv-ev-sum { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.tv-internal { display: none; }
+.tv-workbench.show-internal .tv-internal { display: flex; }
+.tv-workbench.show-internal article.tv-internal { display: block; }
+/* Right Inspector */
+.tv-inspector { position: sticky; top: 82px; max-height: calc(100vh - 102px); display: flex; flex-direction: column;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: 14px;
+  box-shadow: var(--shadow); overflow: hidden; }
+.tv-insp-tabs { display: flex; border-bottom: 1px solid var(--line-strong); background: var(--surface-2); padding: 6px 8px 0; gap: 4px; }
+.tv-tab { background: transparent; color: var(--ink-2); box-shadow: none; border: 0; border-bottom: 2px solid transparent;
+  border-radius: 8px 8px 0 0; padding: 7px 11px; font-size: 12px; font-weight: 600; }
+.tv-tab:hover { background: rgba(1, 106, 222, .06); color: var(--blue); }
+.tv-tab.active { background: var(--surface); color: var(--blue); border-bottom-color: var(--blue); }
+.tv-insp-filters { display: flex; flex-wrap: wrap; gap: 5px; padding: 8px 10px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.tv-fchip { background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--line-strong); box-shadow: none;
+  border-radius: 999px; padding: 3px 9px; font-size: 11px; font-weight: 500; }
+.tv-fchip:hover { color: var(--blue); border-color: rgba(1, 106, 222, .35); background: var(--blue-soft); }
+.tv-fchip.active { background: var(--blue); color: #fff; border-color: var(--blue); }
+.tv-insp-list { flex: 1 1 48%; min-height: 180px; overflow-y: auto; border-bottom: 1px solid var(--line-strong); }
+.tv-panel { display: none; padding: 8px 10px; }
+.tv-panel.active { display: block; }
+.tv-wf-note { font-size: 11px; color: var(--muted); margin: 0 0 8px; }
+.tv-wf-group { margin-bottom: 8px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.tv-wf-group-head { display: flex; align-items: center; gap: 8px; padding: 7px 10px; background: var(--surface-2);
+  font-size: 11.5px; cursor: pointer; list-style: none; }
+.tv-wf-group-head::-webkit-details-marker { display: none; }
+.tv-wf-group-title { font-family: var(--mono); font-weight: 600; color: var(--ink); }
+.tv-wf-group-meta { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--muted); }
+.tv-wf-list { display: flex; flex-direction: column; padding: 4px 0; }
+.tv-wf-row { display: grid; grid-template-columns: minmax(130px, 46%) 1fr 48px; align-items: center; gap: 8px;
+  width: 100%; padding: 5px 10px; background: transparent; color: var(--ink); border: 0; border-radius: 0;
+  box-shadow: none; text-align: left; font: 11.5px/1.3 var(--sans); font-weight: 400; }
+.tv-wf-row:hover { background: var(--surface-3); color: var(--ink); }
+.tv-wf-row.is-selected { background: var(--blue-soft); }
+.tv-wf-label { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.tv-wf-label.depth-2 { padding-left: 14px; }
+.tv-wf-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-wf-seq { font-family: var(--mono); font-size: 9.5px; color: var(--muted); flex-shrink: 0; }
+.tv-wf-track { position: relative; height: 10px; border-radius: 5px; background: var(--surface-2); overflow: hidden; }
+.tv-wf-bar { position: absolute; top: 1px; bottom: 1px; min-width: 4px; border-radius: 4px; background: var(--blue); }
+.tv-wf-bar.kind-human { background: #1f8a5b; }
+.tv-wf-bar.kind-ai { background: #016ade; }
+.tv-wf-bar.kind-tool { background: #d9822b; }
+.tv-wf-bar.kind-subagent { background: #6a4bd6; }
+.tv-wf-bar.kind-middleware { background: #1c9379; }
+.tv-wf-bar.kind-context, .tv-wf-bar.kind-workspace, .tv-wf-bar.kind-trace { background: #7a8fa6; }
+.tv-wf-bar.kind-error, .tv-wf-bar.is-err { background: var(--bad); }
+.tv-wf-dur { font-family: var(--mono); font-size: 10px; color: var(--muted); text-align: right; white-space: nowrap; }
+.tv-ev-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: #7a8fa6; }
+.tv-ev-dot.kind-human { background: #1f8a5b; }
+.tv-ev-dot.kind-ai { background: #016ade; }
+.tv-ev-dot.kind-tool { background: #d9822b; }
+.tv-ev-dot.kind-subagent { background: #6a4bd6; }
+.tv-ev-dot.kind-middleware { background: #1c9379; }
+.tv-ev-dot.kind-error { background: var(--bad); }
+.tv-ev-row { display: grid; grid-template-columns: 36px 86px 1fr auto; align-items: center; gap: 6px;
+  width: 100%; padding: 6px 8px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0;
+  background: transparent; color: var(--ink); box-shadow: none; text-align: left; font: 11.5px/1.3 var(--sans); font-weight: 400; }
+.tv-ev-row:hover { background: var(--surface-3); color: var(--ink); }
+.tv-ev-row.is-selected { background: var(--blue-soft); }
+.tv-ev-seq { font-family: var(--mono); font-size: 10px; color: var(--muted); }
+.tv-ev-kind { display: inline-flex; align-items: center; gap: 4px; font-family: var(--mono); font-size: 10px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tv-ev-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.tv-ev-time { font-family: var(--mono); font-size: 10px; color: var(--muted); white-space: nowrap; }
+.tv-run-item { padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; margin-bottom: 7px; cursor: pointer; }
+.tv-run-item:hover { background: var(--surface-3); border-color: rgba(1, 106, 222, .3); }
+.tv-run-item.is-current { border-left: 3px solid var(--blue); }
+.tv-run-item-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; margin-bottom: 4px; }
+.tv-run-item-stat { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--muted); }
+.tv-run-item-q { font-size: 12px; color: var(--ink); margin-bottom: 2px; }
+.tv-run-item-err { margin-top: 4px; font-size: 11px; color: var(--bad); }
+.tv-side-sec { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.tv-side-sec h4 { margin: 0 0 6px; font-size: 12px; color: var(--ink-2); }
+.tv-kv-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 5px 6px;
+  font-size: 12px; border-radius: 6px; }
+.tv-kv-btn { width: 100%; background: transparent; color: var(--ink); border: 0; box-shadow: none; font-weight: 400; text-align: left; }
+.tv-kv-btn:hover { background: var(--surface-3); color: var(--blue); }
+/* Inspector Event Detail */
+.tv-detail { flex: 1 1 52%; min-height: 200px; display: flex; flex-direction: column; overflow: hidden; background: #fbfdff; }
+.tv-detail-head { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 10px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
+.tv-detail-title { font-family: var(--mono); font-size: 11px; font-weight: 600; color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-detail-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.tv-dtab, .tv-dcopy { background: var(--surface); color: var(--ink-2); border: 1px solid var(--line-strong);
+  box-shadow: none; border-radius: 6px; padding: 3px 8px; font-size: 11px; font-weight: 500; }
+.tv-dtab:hover, .tv-dcopy:hover { color: var(--blue); border-color: var(--blue); background: var(--blue-soft); }
+.tv-dtab.active { background: var(--blue); color: #fff; border-color: var(--blue); }
+.tv-detail-body { flex: 1; overflow-y: auto; padding: 10px; font-size: 12px; }
+.tv-detail-sec { margin-bottom: 10px; }
+.tv-detail-sec-label { font-family: var(--mono); font-size: 10px; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--muted); margin-bottom: 4px; }
+.tv-detail-kv { display: grid; grid-template-columns: 96px 1fr; gap: 4px 8px; font-size: 11.5px; }
+.tv-detail-kv dt { color: var(--muted); font-family: var(--mono); }
+.tv-detail-kv dd { margin: 0; color: var(--ink); word-break: break-all; }
+.tv-detail-body pre { margin: 4px 0 0; max-height: 360px; overflow: auto; }
+.tv-loading { color: var(--blue); font-size: 11px; margin-bottom: 6px; }
+@media (max-width: 1100px) {
+  .tv-workbench { grid-template-columns: minmax(0, 1fr); }
+  .tv-inspector { position: static; max-height: 760px; }
+}
 """
+
+INSPECTOR_JS = r"""<script>
+(() => {
+  const dataNode = document.getElementById('ops-inspector-data');
+  const workbench = document.getElementById('tv-workbench');
+  if (!dataNode || !workbench) return;
+
+  let payload = { thread_id: '', events: [] };
+  try {
+    payload = JSON.parse(dataNode.textContent || '{}');
+  } catch (error) {
+    return;
+  }
+
+  const threadId = payload.thread_id || '';
+  const events = Array.isArray(payload.events) ? payload.events : [];
+  const bySeq = new Map(events.map((ev) => [Number(ev.seq), ev]));
+  const fullCache = new Map();
+
+  const eventsList = document.getElementById('tv-events-list');
+  const detailTitle = document.getElementById('tv-detail-title');
+  const detailBody = document.getElementById('tv-detail-body');
+  const copyBtn = document.getElementById('tv-detail-copy');
+  const filtersBar = document.getElementById('tv-insp-filters');
+  const showInternal = document.getElementById('tv-show-internal');
+  const toggleThinking = document.getElementById('tv-toggle-thinking');
+  const toggleInspector = document.getElementById('tv-toggle-inspector');
+
+  let activeTab = 'trace';
+  let activeFilter = 'all';
+  let detailMode = 'structured';
+  let selectedSeq = null;
+  let thinkingExpanded = false;
+
+  const setSelectedClass = (selector, attr, seq) => {
+    document.querySelectorAll(selector).forEach((el) => {
+      const match = Number(el.getAttribute(attr)) === seq;
+      el.classList.toggle('is-selected', match);
+    });
+  };
+
+  const renderEventsList = () => {
+    if (!eventsList) return;
+    eventsList.replaceChildren();
+    const filtered = events.filter((ev) => activeFilter === 'all' || ev.kind === activeFilter);
+    if (!filtered.length) {
+      const empty = document.createElement('div');
+      empty.className = 'muted';
+      empty.style.padding = '12px';
+      empty.textContent = '当前过滤条件下没有事件。';
+      eventsList.appendChild(empty);
+      return;
+    }
+    filtered.forEach((ev) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tv-ev-row' + (Number(ev.seq) === selectedSeq ? ' is-selected' : '');
+      btn.dataset.evSeq = String(ev.seq);
+
+      const seqSpan = document.createElement('span');
+      seqSpan.className = 'tv-ev-seq';
+      seqSpan.textContent = `#${ev.seq}`;
+
+      const kindSpan = document.createElement('span');
+      kindSpan.className = 'tv-ev-kind';
+      const dot = document.createElement('span');
+      dot.className = `tv-ev-dot kind-${ev.kind}`;
+      const kLabel = document.createElement('span');
+      kLabel.textContent = ev.label;
+      kindSpan.append(dot, kLabel);
+
+      const textSpan = document.createElement('span');
+      textSpan.className = 'tv-ev-text';
+      textSpan.textContent = ev.summary || ev.event_type;
+
+      const timeSpan = document.createElement('span');
+      timeSpan.className = 'tv-ev-time';
+      timeSpan.textContent = ev.offset_str || ev.ts_str || '';
+
+      btn.append(seqSpan, kindSpan, textSpan, timeSpan);
+      btn.addEventListener('click', () => selectEvent(Number(ev.seq), { scrollChat: true }));
+      eventsList.appendChild(btn);
+    });
+  };
+
+  const applyFilter = () => {
+    document.querySelectorAll('[data-wf-seq]').forEach((row) => {
+      const kind = row.getAttribute('data-wf-kind') || '';
+      row.style.display = (activeFilter === 'all' || kind === activeFilter) ? '' : 'none';
+    });
+    renderEventsList();
+  };
+
+  const addSec = (parent, title, node) => {
+    const sec = document.createElement('div');
+    sec.className = 'tv-detail-sec';
+    const lab = document.createElement('div');
+    lab.className = 'tv-detail-sec-label';
+    lab.textContent = title;
+    sec.append(lab, node);
+    parent.appendChild(sec);
+  };
+
+  const addPre = (parent, title, text) => {
+    const pre = document.createElement('pre');
+    pre.textContent = text;
+    addSec(parent, title, pre);
+  };
+
+  const renderDetail = (ev, loadingFull = false) => {
+    if (!detailBody || !detailTitle || !ev) return;
+    detailTitle.textContent = `#${ev.seq} · ${ev.event_type} · ${ev.dt_str || ''}`;
+    detailBody.replaceChildren();
+
+    if (loadingFull) {
+      const note = document.createElement('div');
+      note.className = 'tv-loading';
+      note.textContent = `内容较长（${ev.content_len} 字符），正在加载完整数据…`;
+      detailBody.appendChild(note);
+    }
+
+    if (detailMode === 'raw') {
+      const pre = document.createElement('pre');
+      pre.textContent = ev.raw || '';
+      detailBody.appendChild(pre);
+      return;
+    }
+
+    const s = ev.structured || {};
+    const dl = document.createElement('dl');
+    dl.className = 'tv-detail-kv';
+    const pairs = [
+      ['event_type', ev.event_type],
+      ['category', ev.category],
+      ['caller', s.caller || ev.caller || 'main'],
+      ['时间', `${ev.dt_str || ''} (${ev.ts_str || ''})`],
+      ['大小', `${ev.content_len || 0} 字符`],
+    ];
+    if (s.model) pairs.push(['model', s.model]);
+    if (s.tool_name) pairs.push(['tool', s.tool_name]);
+    if (s.tool_call_id) pairs.push(['call_id', s.tool_call_id]);
+    if (s.tool_status) pairs.push(['status', s.tool_status]);
+    if (ev.duration_str) pairs.push(['估算耗时', ev.duration_str]);
+
+    pairs.forEach(([k, v]) => {
+      const dt = document.createElement('dt');
+      dt.textContent = k;
+      const dd = document.createElement('dd');
+      dd.textContent = String(v ?? '');
+      dl.append(dt, dd);
+    });
+    addSec(detailBody, '基本信息', dl);
+
+    if (s.reasoning) {
+      addPre(detailBody, 'Thinking / Reasoning', s.reasoning);
+    }
+    if (Array.isArray(s.tool_calls) && s.tool_calls.length) {
+      s.tool_calls.forEach((call, idx) => {
+        const header = `Tool Call #${idx + 1}: ${call.name}${call.id ? ` (${call.id})` : ''}`;
+        addPre(detailBody, header, call.args || '{}');
+      });
+    }
+    if (s.text) {
+      addPre(detailBody, 'Content', s.text);
+    }
+    if (s.usage && Object.keys(s.usage).length) {
+      addPre(detailBody, 'Token Usage', JSON.stringify(s.usage, null, 2));
+    }
+    if (Array.isArray(s.skill_usages) && s.skill_usages.length) {
+      addPre(detailBody, 'Skills Loaded', JSON.stringify(s.skill_usages, null, 2));
+    }
+    if (s.metadata && Object.keys(s.metadata).length) {
+      addPre(detailBody, 'Event Metadata', JSON.stringify(s.metadata, null, 2));
+    }
+  };
+
+  const fetchFullEvent = async (seq) => {
+    if (!threadId) return;
+    if (fullCache.has(seq)) {
+      if (selectedSeq === seq) renderDetail(fullCache.get(seq), false);
+      return;
+    }
+    try {
+      const resp = await fetch(`/api/threads/${encodeURIComponent(threadId)}/events/${seq}`);
+      if (!resp.ok) throw new Error(String(resp.status));
+      const full = await resp.json();
+      const base = bySeq.get(seq) || {};
+      const merged = { ...base, ...full, truncated: false };
+      fullCache.set(seq, merged);
+      bySeq.set(seq, merged);
+      if (selectedSeq === seq) renderDetail(merged, false);
+    } catch (error) {
+      if (selectedSeq === seq) {
+        const warn = document.createElement('div');
+        warn.className = 'muted';
+        warn.textContent = '完整内容加载失败，当前显示截断预览。';
+        detailBody.prepend(warn);
+      }
+    }
+  };
+
+  const selectEvent = (seq, opts = {}) => {
+    const ev = bySeq.get(seq);
+    if (!ev) return;
+    selectedSeq = seq;
+
+    if (workbench.classList.contains('is-collapsed') && opts.openInspector) {
+      workbench.classList.remove('is-collapsed');
+      if (toggleInspector) {
+        toggleInspector.textContent = '收起调试面板';
+        toggleInspector.setAttribute('aria-expanded', 'true');
+      }
+    }
+
+    setSelectedClass('[data-wf-seq]', 'data-wf-seq', seq);
+    setSelectedClass('[data-ev-seq]', 'data-ev-seq', seq);
+    setSelectedClass('[data-inspect-seq]', 'data-inspect-seq', seq);
+
+    if (opts.scrollInspector) {
+      const target = activeTab === 'events'
+        ? document.querySelector(`[data-ev-seq="${seq}"]`)
+        : document.querySelector(`[data-wf-seq="${seq}"]`);
+      if (target) {
+        const group = target.closest('details');
+        if (group) group.open = true;
+        target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
+    }
+    if (opts.scrollChat) {
+      const chatEl = document.querySelector(`.tv-chat-pane [data-inspect-seq="${seq}"]`);
+      if (chatEl) {
+        if (chatEl.classList.contains('tv-internal') && !workbench.classList.contains('show-internal')) {
+          workbench.classList.add('show-internal');
+          if (showInternal) showInternal.checked = true;
+        }
+        chatEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }
+    }
+
+    renderDetail(ev, Boolean(ev.truncated));
+    if (ev.truncated) fetchFullEvent(seq);
+  };
+
+  // Tabs
+  document.querySelectorAll('.tv-tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      activeTab = tab.dataset.tab || 'trace';
+      document.querySelectorAll('.tv-tab').forEach((t) => {
+        const on = t === tab;
+        t.classList.toggle('active', on);
+        t.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      document.querySelectorAll('.tv-panel').forEach((p) => {
+        p.classList.toggle('active', p.dataset.panel === activeTab);
+      });
+      if (filtersBar) {
+        filtersBar.style.display = activeTab === 'runs' ? 'none' : '';
+      }
+    });
+  });
+
+  // Kind filter chips
+  document.querySelectorAll('.tv-fchip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      activeFilter = chip.dataset.filter || 'all';
+      document.querySelectorAll('.tv-fchip').forEach((c) => c.classList.toggle('active', c === chip));
+      applyFilter();
+    });
+  });
+
+  // Detail view mode switch
+  document.querySelectorAll('.tv-dtab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      detailMode = btn.dataset.dmode || 'structured';
+      document.querySelectorAll('.tv-dtab').forEach((b) => b.classList.toggle('active', b === btn));
+      if (selectedSeq !== null) renderDetail(bySeq.get(selectedSeq), false);
+    });
+  });
+
+  // Copy detail raw JSON
+  if (copyBtn) {
+    copyBtn.addEventListener('click', async () => {
+      if (selectedSeq === null) return;
+      const ev = bySeq.get(selectedSeq);
+      if (!ev) return;
+      try {
+        await navigator.clipboard.writeText(ev.raw || '');
+        const prev = copyBtn.textContent;
+        copyBtn.textContent = '已复制';
+        setTimeout(() => { copyBtn.textContent = prev; }, 1200);
+      } catch (error) {
+        copyBtn.textContent = '复制失败';
+      }
+    });
+  }
+
+  // Waterfall row click
+  document.querySelectorAll('[data-wf-seq]').forEach((row) => {
+    row.addEventListener('click', () => {
+      selectEvent(Number(row.getAttribute('data-wf-seq')), { scrollChat: true });
+    });
+  });
+
+  // Left chat pane click (delegated so tool chips take precedence over parent article)
+  workbench.addEventListener('click', (event) => {
+    if (event.target.closest('summary, a, .tv-inspector')) return;
+    const chip = event.target.closest('[data-inspect-seq]');
+    if (!chip) return;
+    const seq = Number(chip.getAttribute('data-inspect-seq'));
+    if (!Number.isNaN(seq)) {
+      selectEvent(seq, { scrollInspector: true, openInspector: true });
+    }
+  });
+
+  // Runs tab jump
+  document.querySelectorAll('[data-jump-run]').forEach((item) => {
+    item.addEventListener('click', (event) => {
+      if (event.target.closest('a')) return;
+      const rid = item.getAttribute('data-jump-run');
+      const section = document.getElementById(`run-${rid}`);
+      if (section) section.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    });
+  });
+
+  // Toolbar toggles
+  if (showInternal) {
+    showInternal.addEventListener('change', () => {
+      workbench.classList.toggle('show-internal', showInternal.checked);
+    });
+  }
+  if (toggleThinking) {
+    toggleThinking.addEventListener('click', () => {
+      thinkingExpanded = !thinkingExpanded;
+      document.querySelectorAll('.tv-thinking').forEach((d) => { d.open = thinkingExpanded; });
+      toggleThinking.textContent = thinkingExpanded ? '收起全部思考' : '展开全部思考';
+    });
+  }
+  if (toggleInspector) {
+    toggleInspector.addEventListener('click', () => {
+      const collapsed = workbench.classList.toggle('is-collapsed');
+      toggleInspector.textContent = collapsed ? '展开调试面板' : '收起调试面板';
+      toggleInspector.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    });
+  }
+
+  renderEventsList();
+  if (events.length) {
+    selectEvent(Number(events[0].seq), {});
+  }
+})();
+</script>"""
 
 
 def esc(value: Any) -> str:
@@ -772,6 +1307,7 @@ document.addEventListener('click', (event) => {{
   syncHidden();
 }})();
 </script>
+{INSPECTOR_JS}
 </body>
 </html>""",
         headers={

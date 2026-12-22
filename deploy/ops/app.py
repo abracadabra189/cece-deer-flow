@@ -54,6 +54,7 @@ from queries import (
 )
 from skills import activation_label, category_label
 from skills import display_name as skill_display_name
+from thread_view import build_event_detail_payload, render_workbench
 from ui import (
     ENV,
     MAX_DAYS,
@@ -434,6 +435,29 @@ async def api_companies(q: str = "", limit: int = Query(50, ge=1, le=100)) -> JS
             "total": len(items),
         },
         headers={"Cache-Control": "private, max-age=60"},
+    )
+
+
+@app.get("/api/threads/{thread_id}/events/{seq}")
+async def api_thread_event_detail(thread_id: str, seq: int) -> JSONResponse:
+    """Return full (untruncated) structured and raw content for one run event."""
+    if not THREAD_ID_RE.match(thread_id) or seq < 0:
+        return JSONResponse({"error": "invalid thread_id or seq"}, status_code=400)
+    rows = await fetch(
+        """
+        SELECT seq, run_id, event_type, category, content, event_metadata, created_at
+        FROM run_events
+        WHERE thread_id = :tid AND seq = :seq
+        LIMIT 1
+        """,
+        tid=thread_id,
+        seq=seq,
+    )
+    if not rows:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return JSONResponse(
+        build_event_detail_payload(rows[0]),
+        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -1722,7 +1746,7 @@ async def run_detail(request: Request, run_id: str, org: int = 0) -> HTMLRespons
         thread_id = str(run["thread_id"])
         events = await fetch(
             """
-            SELECT seq, event_type, category, content, event_metadata, created_at
+            SELECT seq, run_id, event_type, category, content, event_metadata, created_at
             FROM run_events
             WHERE thread_id = :tid AND run_id = :rid
             ORDER BY seq
@@ -1800,32 +1824,14 @@ async def run_detail(request: Request, run_id: str, org: int = 0) -> HTMLRespons
         else ""
     )
 
-    rendered: list[str] = []
-    for event in events:
-        event_type = event["event_type"]
-        if event_type in ("run.error", "llm.error"):
-            continue
-        if event_type == "llm.human.input":
-            cls, who = "human", "用户"
-        elif event_type == "llm.ai.response":
-            cls, who = "ai", "助手"
-        elif event_type == "llm.tool.result":
-            cls, who = "tool", "工具结果"
-        else:
-            cls, who = "trace", event_type
-        content = event["content"] or ""
-        if cls in ("tool", "trace"):
-            body_html = f"<details><summary>展开（{len(content)} 字符）</summary><pre>{esc(clip(content, 4000))}</pre></details>"
-        else:
-            body_html = f'<div class="body">{esc(clip(content, 4000))}</div>'
-        rendered.append(
-            f"""<div class="msg {cls}">
-  <div class="who">{esc(who)} · seq {int(event["seq"])} · {fmt_dt(event["created_at"])}</div>
-  {body_html}
-</div>"""
-        )
-    if not rendered:
-        rendered.append('<div class="muted">这一轮没有可显示的事件。</div>')
+    workbench_html = render_workbench(
+        thread_id=thread_id,
+        runs=[run],
+        all_runs=[run],
+        raw_events=events,
+        org=org,
+        single_run_mode=True,
+    )
 
     title = f"Run {run_id[:12]}"
     body = f"""
@@ -1842,8 +1848,8 @@ async def run_detail(request: Request, run_id: str, org: int = 0) -> HTMLRespons
 <div class="muted" style="margin:-10px 0 16px">成本估算：{esc(cost.detail)}（按 run 开始时间判定峰/闲时）</div>
 {error_block}
 {skills_block}
-<h2>事件时间线（{len(events)} 条）</h2>
-{"".join(rendered)}
+<h2>对话与调用链瀑布流（{len(events)} 条事件）</h2>
+{workbench_html}
 """
     return page_shell(request, title, body, "runs", org)
 
@@ -1852,7 +1858,7 @@ async def run_detail(request: Request, run_id: str, org: int = 0) -> HTMLRespons
 async def thread(request: Request, thread_id: str, page: int = Query(1), org: int = 0) -> HTMLResponse:
     if not THREAD_ID_RE.match(thread_id):
         return page_shell(request, "会话", '<div class="err">非法的会话 ID</div>', "runs", org)
-    thread_page_size = 100
+    runs_per_page = 20
     try:
         meta_rows = await fetch(
             """
@@ -1863,36 +1869,46 @@ async def thread(request: Request, thread_id: str, page: int = Query(1), org: in
             """,
             tid=thread_id,
         )
-        total_messages = int(
-            (
-                await fetch(
-                    """
-                    SELECT count(*) AS n
-                    FROM run_events
-                    WHERE thread_id = :tid
-                      AND category = 'message'
-                      AND event_type IN ('llm.human.input', 'llm.ai.response', 'llm.tool.result')
-                    """,
-                    tid=thread_id,
-                )
-            )[0]["n"]
-            or 0
-        )
-        page, message_pages, offset = page_bounds(total_messages, page, thread_page_size)
-        messages = await fetch(
+        all_runs = await fetch(
             """
-            SELECT seq, event_type, content, created_at
-            FROM run_events
-            WHERE thread_id = :tid
-              AND category = 'message'
-              AND event_type IN ('llm.human.input', 'llm.ai.response', 'llm.tool.result')
-            ORDER BY seq
-            LIMIT :limit OFFSET :offset
+            SELECT run_id, thread_id, user_id, status, model_name, origin_kind,
+                   total_tokens, total_input_tokens, total_output_tokens, token_usage_by_model,
+                   llm_call_count, message_count, first_human_message, error, stop_reason,
+                   created_at, updated_at
+            FROM runs
+            WHERE thread_id = :tid AND operation_kind = 'run'
+            ORDER BY created_at ASC, run_id ASC
             """,
             tid=thread_id,
-            limit=thread_page_size,
-            offset=offset,
         )
+        total_runs = len(all_runs)
+        page, total_pages, offset = page_bounds(total_runs, page, runs_per_page)
+        page_runs = all_runs[offset : offset + runs_per_page]
+        if page_runs:
+            run_ids_csv = ",".join(str(r["run_id"]) for r in page_runs)
+            events = await fetch(
+                """
+                SELECT seq, run_id, event_type, category, content, event_metadata, created_at
+                FROM run_events
+                WHERE thread_id = :tid
+                  AND run_id = ANY(string_to_array(:run_ids, ','))
+                ORDER BY seq
+                LIMIT 1000
+                """,
+                tid=thread_id,
+                run_ids=run_ids_csv,
+            )
+        else:
+            events = await fetch(
+                """
+                SELECT seq, run_id, event_type, category, content, event_metadata, created_at
+                FROM run_events
+                WHERE thread_id = :tid
+                ORDER BY seq
+                LIMIT 200
+                """,
+                tid=thread_id,
+            )
         _, emails, names, _ = await user_code_map()
     except Exception as exc:  # noqa: BLE001
         return page_shell(request, "会话", error_box(exc), "runs", org)
@@ -1906,28 +1922,32 @@ async def thread(request: Request, thread_id: str, page: int = Query(1), org: in
     owner_note = f"{owner_name}（{owner_email}）" if owner_name and owner_email else owner
     watched = is_watched(owner_email, owner_name)
 
-    rendered = []
-    for message in messages:
-        event_type = message["event_type"]
-        if event_type == "llm.human.input":
-            cls, who = "human", "用户"
-        elif event_type == "llm.ai.response":
-            cls, who = "ai", "助手"
-        else:
-            cls, who = "tool", "工具结果"
-        content = message["content"] or ""
-        if cls == "tool":
-            body_html = f"<details><summary>展开（{len(content)} 字符）</summary><pre>{esc(clip(content, 4000))}</pre></details>"
-        else:
-            body_html = f'<div class="body">{esc(clip(content, 4000))}</div>'
-        rendered.append(
-            f"""<div class="msg {cls}">
-  <div class="who">{who} · seq {int(message["seq"])} · {fmt_dt(message["created_at"])}</div>
-  {body_html}
-</div>"""
+    ok_runs = sum(1 for r in all_runs if r.get("status") == "success")
+    bad_runs = sum(1 for r in all_runs if r.get("status") in ("error", "timeout", "interrupted"))
+    total_tokens = sum(int(r.get("total_tokens") or 0) for r in all_runs)
+    total_in = sum(int(r.get("total_input_tokens") or 0) for r in all_runs)
+    total_out = sum(int(r.get("total_output_tokens") or 0) for r in all_runs)
+    total_cost_amount = 0.0
+    all_complete = True
+    for r in all_runs:
+        est = estimate_run_cost(r, TZ)
+        total_cost_amount += est.total
+        if not est.complete:
+            all_complete = False
+    cost_text = fmt_cost(CostEstimate(total_cost_amount, all_complete, False, "")) if all_runs else "—"
+
+    summary_cards = (
+        cards_row(
+            [
+                kpi("总轮次", total_runs, f"成功 {ok_runs} · 异常 {bad_runs}"),
+                kpi("总 Tokens", fmt_tokens(total_tokens), f"{fmt_tokens(total_in)} in / {fmt_tokens(total_out)} out"),
+                kpi("本页事件", len(events), f"第 {page}/{total_pages} 页（每页 {runs_per_page} 轮）"),
+                kpi("累计估算成本", cost_text, "按各轮开始时间峰/闲时估算"),
+            ]
         )
-    if not rendered:
-        rendered.append('<div class="muted">这个会话还没有可显示的消息。</div>')
+        if all_runs
+        else ""
+    )
 
     def thread_page_href(number: int) -> str:
         pairs: list[tuple[str, str]] = [("page", str(number))]
@@ -1935,23 +1955,35 @@ async def thread(request: Request, thread_id: str, page: int = Query(1), org: in
             pairs.append(("org", "1"))
         return f"/threads/{quote(thread_id, safe='')}?" + urlencode(pairs)
 
-    pager_parts = [f"<span>共 {total_messages} 条消息 · 第 {page}/{message_pages} 页</span>"]
-    if page > 1:
-        pager_parts.append(f'<a href="{thread_page_href(1)}">« 首页</a>')
-        pager_parts.append(f'<a href="{thread_page_href(page - 1)}">‹ 上一页</a>')
-    if page < message_pages:
-        pager_parts.append(f'<a href="{thread_page_href(page + 1)}">下一页 ›</a>')
-        pager_parts.append(f'<a href="{thread_page_href(message_pages)}">末页 »</a>')
-    pager = f'<div class="pager">{"".join(pager_parts)}</div>'
+    pager = ""
+    if total_pages > 1:
+        pager_parts = [f"<span>共 {total_runs} 轮 · 第 {page}/{total_pages} 页</span>"]
+        if page > 1:
+            pager_parts.append(f'<a href="{thread_page_href(1)}">« 首页</a>')
+            pager_parts.append(f'<a href="{thread_page_href(page - 1)}">‹ 上一页</a>')
+        if page < total_pages:
+            pager_parts.append(f'<a href="{thread_page_href(page + 1)}">下一页 ›</a>')
+            pager_parts.append(f'<a href="{thread_page_href(total_pages)}">末页 »</a>')
+        pager = f'<div class="pager">{"".join(pager_parts)}</div>'
 
+    workbench_html = render_workbench(
+        thread_id=thread_id,
+        runs=page_runs,
+        all_runs=all_runs,
+        raw_events=events,
+        org=org,
+        single_run_mode=False,
+        pager_html=pager,
+    )
+    tid_cell = f'<code class="trace" data-copy="{esc(thread_id)}" title="{esc(thread_id)}">{esc(thread_id)}</code>'
     body = f"""
 <div class="back"><a href="/runs{"?org=1" if org else ""}">← 返回运营台</a></div>
 <div class="top">
   <div><h1>{esc(clip(title, 80))}</h1>
-  <div class="muted">用户 {esc(owner_note)} {watch_badge(watched)} · 会话 {esc(thread_id)} · 创建于 {fmt_dt(meta["created_at"]) if meta else "—"}</div></div>
+  <div class="muted">用户 {esc(owner_note)} {watch_badge(watched)} · 会话 {tid_cell} · 创建于 {fmt_dt(meta["created_at"]) if meta else "—"}</div></div>
+  <div>{status_badge(meta["status"]) if (meta and meta.get("status")) else ""}</div>
 </div>
-{pager}
-{"".join(rendered)}
-{pager}
+{summary_cards}
+{workbench_html}
 """
     return page_shell(request, title, body, "runs", org)
