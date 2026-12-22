@@ -987,7 +987,8 @@ html.cecemate-sidebar-resizing * {
   .home-nav [data-sidebar="menu-button"]:focus-visible .home-task-title > span {
     display: block;
     width: max-content;
-    animation: home-task-title-scroll 4s linear 0.5s forwards;
+    animation: home-task-title-scroll var(--title-scroll-duration, 0s) linear
+      0.5s forwards;
   }
 }
 .home-task-status {
@@ -1989,6 +1990,11 @@ html.cecemate-sidebar-resizing * {
   vertical-align: middle;
   background: var(--color-gray-grey-300, #edf2f8);
   border-radius: 16px;
+}
+.cece-ui .is-user .cecemate-reference-chip {
+  margin-right: 8px;
+  top: -2px;
+  background: #f7fbff;
 }
 .cece-ui .cecemate-reference-caret-boundary {
   display: inline;

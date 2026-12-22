@@ -136,6 +136,7 @@ function rowLink(threadId: string): HTMLElement {
 
 afterEach(() => {
   cleanup();
+  rs.unstubAllGlobals();
   nav.activeThreadId = null;
   document.cookie = "locale=; max-age=0; path=/";
   clients.splice(0).forEach((client) => client.clear());
@@ -243,6 +244,47 @@ test("the home search replaces its heading, filters recent tasks and closes on E
   fireEvent.keyDown(field, { key: "Escape" });
   expect(screen.queryByRole("searchbox")).toBeNull();
   expect(screen.getAllByRole("link")).toHaveLength(4);
+});
+
+test("pinned and recent titles scroll at the same speed and adapt to sidebar width", () => {
+  renderList("zh-CN", null, true, [
+    thread("pinned", "置顶标题", { deerflow_pinned: true }, false),
+    thread("recent", "最近任务标题", {}, false),
+  ]);
+  let measure: () => void;
+  const disconnect = rs.fn();
+  rs.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        measure = callback;
+      }
+      observe() {}
+      disconnect = disconnect;
+    },
+  );
+  for (const [id, width] of [
+    ["pinned", 280],
+    ["recent", 440],
+  ] as const) {
+    const link = rowLink(id);
+    const title = link.querySelector<HTMLElement>(".home-task-title")!;
+    const bounds = rs.spyOn(title, "getBoundingClientRect");
+    bounds.mockReturnValue(new DOMRect(0, 0, 200, 20));
+    rs.spyOn(title.firstElementChild!, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, width, 20),
+    );
+    fireEvent.mouseEnter(link.closest("li")!);
+    measure!();
+    expect(title.style.getPropertyValue("--title-scroll-duration")).toBe(
+      id === "pinned" ? "2s" : "6s",
+    );
+    bounds.mockReturnValue(new DOMRect(0, 0, 480, 20));
+    measure!();
+    expect(title.style.getPropertyValue("--title-scroll-duration")).toBe("0s");
+    fireEvent.mouseLeave(link.closest("li")!);
+  }
+  expect(disconnect).toHaveBeenCalledTimes(2);
 });
 
 test("home rows show running and error markers, leaving idle and interrupted rows clear", async () => {

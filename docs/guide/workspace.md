@@ -68,7 +68,8 @@ Typing an ordinary `@name` without selecting a skill keeps it as text.
 
 In CeCeMate, pinned and recent chats show a blue ring while the open chat
 is generating a reply or the server reports a busy, queued or running chat.
-Hover over a truncated title to scroll to the end. Move the pointer away to
+Hover over a truncated title to scroll to the end at a constant speed.
+Longer titles take more time to scroll. Move the pointer away to
 return to the start. Reduced motion keeps the ring and titles still.
 
 #### Additional run markers
