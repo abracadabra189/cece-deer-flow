@@ -178,6 +178,33 @@ def test_list_filters_preserve_scope_and_other_filters_when_changing_dates(monke
             assert '&amp;org=1&amp;details=1">清除日期</a>' in page
 
 
+def test_report_filters_preserve_user_and_diagnosis_view(monkeypatch) -> None:
+    async def mappings():
+        return {}, {}, {}, {}
+
+    async def cached(key, ttl, factory):
+        assert key[0] == "usage_rows"
+        return [{
+            "user_id": "owner", "created_at": datetime.now(ops_app.TZ), "model_name": "unknown",
+            "total_tokens": 110, "total_input_tokens": 100, "total_output_tokens": 10,
+            "token_usage_by_model": {"unknown": {"total_tokens": 110, "cache_read_tokens": 30}},
+        }]
+
+    monkeypatch.setattr(ops_app, "user_code_map", mappings)
+    monkeypatch.setattr(ops_app, "cached", cached)
+    request = Request({"type": "http", "path": "/usage", "headers": [], "query_string": b"user=owner"})
+    page = asyncio.run(ops_app.usage(request, days=7, user="owner")).body.decode()
+    assert 'name="user" value="owner"' in page
+    assert 'href="?user=owner&amp;days=30"' in page
+    assert "缓存命中率 30.0%" in page
+    assert "每日 Token 用量与估算成本" in page
+
+    form = ops_app.report_filters(7, "operator", "owner", "schedule", 1, view="performance")
+    assert 'name="view" value="performance"' in form
+    assert 'href="/abnormal?view=performance&amp;org=1">重置筛选' in form
+    assert "view=performance&amp;org=1&amp;days=30" in form
+
+
 def test_fmt_duration() -> None:
     start = datetime(2026, 1, 1, 12, 0, 0)
     assert fmt_duration(start, start + timedelta(seconds=42)) == "42s"
@@ -406,6 +433,9 @@ def test_skills_page_reuses_aggregate_and_displays_distinct_run_total(monkeypatc
     assert '<div class="n">3</div><div class="k">加载轮次</div>' in page
     assert '<div class="n">2</div><div class="k">技能数</div>' in page
     assert "/skills/first?org=1" in page
+    assert 'href="?org=1&amp;days=30"' in page
+    assert 'href="/skills?org=1">重置筛选' in page
+    assert '<button type="submit">应用筛选</button>' in page
 
 
 def test_skill_labels_and_frontmatter(tmp_path) -> None:
@@ -480,6 +510,17 @@ def test_consumption_chart_marks_partial_prices_and_breaks_across_unpriced_days(
     assert "12-20 · Token 3,000 · Qwen 2,500 · 未归属 500 · 估算成本 未定价" in svg
     assert 'fill="var(--home-qwen)"' in svg
     assert 'fill="var(--home-glm)"' in svg
+
+
+def test_cache_chart_counts_input_once_and_breaks_when_no_input() -> None:
+    svg = charts_module.cache_chart(
+        ["A", "B", "C"], [1000, 0, 200], [100, 10, 50], [400, 0, 0], token_tick=str,
+    )
+    assert "A · Token 1,100 · 未命中输入 600 · 命中输入 400 · 输出 100 · 缓存命中率 40.0%" in svg
+    assert "B · Token 10 · 输出 10 · 缓存命中率 —" in svg
+    assert "C · Token 250 · 未命中输入 200 · 输出 50 · 缓存命中率 0.0%" in svg
+    assert svg.count("<circle") == 2
+    assert " L" not in svg.split('<path d="', 1)[1].split('"', 1)[0]
 
 
 def test_model_family_attribution_reconciles_to_run_total() -> None:

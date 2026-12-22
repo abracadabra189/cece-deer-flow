@@ -186,7 +186,7 @@ form.home-filter-form { display: grid; grid-template-columns: minmax(0, 2fr) min
 .home-panel-links { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 12px; }
 .home-attention { margin: 0 0 10px; padding: 7px 10px; border-left: 2px solid var(--warn); background: var(--surface-3); }
 .home-panel table { min-width: 450px; border-radius: 8px; box-shadow: none; }
-.home-activity { --home-users: #087569; --home-cost: #a83256; --home-open: #93a5bb;
+.home-activity, .usage-charts { --home-users: #087569; --home-cost: #a83256; --home-open: #93a5bb;
   --home-deepseek: #1973cb; --home-qwen: #7545ae; --home-glm: #1c9379; --home-other-model: #58708f; }
 .charts.home-charts { grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 1120px) {
@@ -200,6 +200,8 @@ form.home-filter-form { display: grid; grid-template-columns: minmax(0, 2fr) min
 .home-charts .chart-legend { gap: 6px 10px; margin: 7px 0 9px; }
 .home-charts .home-line-key { height: 2px; width: 13px; vertical-align: middle; background: var(--home-users); }
 .home-charts .home-cost-key { background: var(--home-cost); }
+.usage-charts .cache-chart { --line-color: #7545ae; }
+.usage-charts .cache-chart .home-line-key { background: var(--line-color); }
 .home-charts .chart-scroll .chart-svg { min-width: 0; }
 .home-charts .chart-svg text { font-size: 13px; }
 .chart-day-link rect, .chart-day-target { fill: transparent; }
@@ -247,6 +249,7 @@ form.filters label { display: flex; flex-direction: column; gap: 6px; font-size:
 form.list-filters { display: block; padding: 14px 16px 12px; }
 .list-filter-period { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
   padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.list-filter-period:last-child { padding-bottom: 0; margin-bottom: 0; border-bottom: 0; }
 .list-filter-period .presets { gap: 2px; padding: 3px; background: var(--surface-3); border-radius: 8px; }
 .list-filter-period .presets a { padding: 6px 10px; border-radius: 6px; color: var(--ink-2); text-decoration: none; }
 .list-filter-period .presets a:hover { color: var(--blue); }
@@ -263,6 +266,7 @@ form.list-filters .list-filter-days { flex-direction: row; align-items: center; 
 .list-filter-toggle, .list-filter-actions > * { min-height: 36px; }
 .list-filter-fields .multi > summary { min-width: 0; max-width: none; padding-top: 9px; }
 .list-filter-fields.user-filter-fields { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; }
+.list-filter-fields.report-filter-fields { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
 form.list-filters .list-filter-toggle { flex-direction: row; align-items: center; justify-self: start; gap: 7px;
   padding: 4px 6px; border-radius: 6px; cursor: pointer; font-size: 13px; white-space: nowrap; }
 .list-filter-toggle:hover { background: var(--surface-2); }
@@ -278,7 +282,7 @@ form.list-filters .list-filter-toggle { flex-direction: row; align-items: center
   .list-filter-fields .multi-menu { width: 100%; }
 }
 @media (max-width: 520px) {
-  .list-filter-fields, .list-filter-fields.user-filter-fields { grid-template-columns: minmax(0, 1fr); }
+  .list-filter-fields, .list-filter-fields.user-filter-fields, .list-filter-fields.report-filter-fields { grid-template-columns: minmax(0, 1fr); }
 }
 .filter-field { display: flex; flex-direction: column; gap: 6px; font-size: 11px; color: var(--ink-2); }
 .multi { position: relative; }
@@ -321,6 +325,15 @@ tbody tr:hover td.watch-cell { background: #eae2ff; }
 .watch-label { color: var(--watch); font-weight: 600; }
 .watch-dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--watch); box-shadow: 0 0 0 3px rgba(106, 75, 214, .14); margin-right: 6px; vertical-align: 1px; }
 .nowrap { white-space: nowrap; }
+.run-owner { width: 164px; min-width: 150px; max-width: 164px; overflow-wrap: anywhere; }
+.run-owner strong { font-weight: 600; }
+.run-owner .company { margin-top: 3px; color: var(--ink-2); font-size: 12px; }
+.run-owner .muted { margin-top: 2px; font-size: 11px; }
+.run-question { min-width: 300px; width: 40%; overflow-wrap: anywhere; }
+.run-question .q { margin-top: 4px; }
+.run-tools { max-width: 126px; overflow-wrap: anywhere; }
+.diagnosis-tables.grid { grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr)); }
+.diagnosis-tables > div { min-width: 0; overflow-x: auto; }
 .q { color: var(--ink); }
 .answer { color: var(--muted); font-size: 12px; margin-top: 3px; }
 .badge { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 500; white-space: nowrap; border: 1px solid transparent; }
@@ -358,8 +371,6 @@ label.inline { flex-direction: row; align-items: center; gap: 6px; }
 .presets { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; font-size: 11px; color: var(--muted); }
 .presets a { color: var(--blue); }
 .presets a.active { font-weight: 700; text-decoration: underline; }
-.presets .sep { color: var(--line-strong); }
-.presets .reset { color: var(--muted); }
 .skip { position: absolute; left: -9999px; top: 12px; background: var(--surface); color: var(--ink);
   padding: 8px 12px; border-radius: 8px; box-shadow: var(--shadow); z-index: 100; }
 .skip:focus { left: 16px; }
@@ -1025,19 +1036,25 @@ def query_pairs(params: dict[str, Any]) -> list[tuple[str, str]]:
     return pairs
 
 
-def day_presets(days: int, params: dict[str, Any], reset_href: str | None = "/", *, presets: tuple[tuple[int, str], ...] = ((1, "今天"), (7, "7天"), (30, "30天"))) -> str:
+def filter_period(days: int, params: dict[str, Any], path: str, day_filter: str = "") -> str:
     base = {key: value for key, value in params.items() if key != "days" and value is not None and value != ""}
     links = []
-    for value, label in presets:
+    for value, label in ((1, "近 1 天"), (7, "近 7 天"), (30, "近 30 天")):
         attrs = ' class="active" aria-current="true"' if days == value else ""
         query = urlencode(query_pairs(base) + [("days", value)])
         links.append(f'<a href="?{esc(query)}"{attrs}>{label}</a>')
-    if reset_href is not None:
-        if base.get("org"):
-            separator = "&" if "?" in reset_href else "?"
-            reset_href = f"{reset_href}{separator}org=1"
-        links.append(f'<span class="sep">·</span><a class="reset" href="{esc(reset_href)}">重置</a>')
-    return f'<span class="presets">{"".join(links)}</span>'
+    scope = urlencode(query_pairs({key: base.get(key) for key in ("view", "org")}))
+    reset_href = f"{path}?{scope}" if scope else path
+    return f"""
+  <div class="list-filter-period" role="group" aria-label="时间范围与筛选操作">
+    <span class="presets">{"".join(links)}</span>
+    <label class="list-filter-days">自定义天数<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" required></label>
+    {day_filter}
+    <div class="list-filter-actions">
+      <a href="{esc(reset_href)}">重置筛选</a>
+      <button type="submit">应用筛选</button>
+    </div>
+  </div>"""
 
 
 def clamp_days(days: int) -> int:

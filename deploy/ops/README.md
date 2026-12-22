@@ -231,7 +231,8 @@ million tokens. It is applied when a usage bucket carries
   runs, failures and timeouts, estimated cost, and up to five recent failures.
   The 224 deployment uses `OPS_ENV=test224`.
 - `/runs` — recent runs (default 7 days), with user/status/origin/company/keyword
-  filters, tool summary, error type, duration, token split and trace.
+  filters, tool summary, error type, duration, token split and trace. Name,
+  company and email share a column to leave more space for the question.
 - `/users` — every user, ranked by runs in the window, with tokens and failures.
 - `/abnormal` — merged diagnosis page: `view=failures` has failure rate, error
   types, daily failures and recent failures; `view=performance` has the largest
@@ -240,9 +241,10 @@ million tokens. It is applied when a usage bucket carries
   `/outliers` redirect here.
 - `/skills` — skills actually loaded per run (`skill_usages`), plus explicit
   `@` references and middleware activations; `/skills/{name}` shows one skill.
-- `/usage` — global token usage (all users, or the selected scope): daily
-  input/output/cache, per-model and per-user breakdown, cache-hit rate and
-  estimated cost.
+- `/usage` — daily tokens by model family with an estimated cost line, and
+  uncached input, cached input and output with a cache-hit rate line. Days
+  without input have no hit rate. Tables rank models and users by tokens
+  and show daily totals.
 - A scope switcher in the nav (`全部用户` / company label) applies every page;
   `/org` redirects to `/?org=1`.
 - `/runs/{run_id}` — one run's error, token split, loaded skills and event
@@ -250,8 +252,10 @@ million tokens. It is applied when a usage bucket carries
 - `/threads/{thread_id}` — the message timeline: user input, assistant answers,
   and collapsed tool results.
 
-Use the date buttons for 7, 14, or 30 days, or open **更多筛选** for a user, source
-or custom period. Reset returns to seven days within the current organization.
+On the home page, use the date buttons for 7, 14, or 30 days, or open
+**更多筛选** for a user, source or custom period. The other five pages offer
+1, 7 and 30 days or a custom period. **重置筛选** restores the page defaults
+and keeps the organization and the selected diagnosis tab.
 
 The home page combines daily run outcomes and distinct users on a shared date
 axis. Select a day in the chart or the daily table to open its run records

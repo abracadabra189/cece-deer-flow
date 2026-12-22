@@ -26,7 +26,7 @@ from auth import (
     make_token,
     verify_token,
 )
-from charts import ACTIVITY_STATUSES, MODEL_FAMILIES, activity_chart, bar_list, consumption_chart, line_chart
+from charts import ACTIVITY_STATUSES, MODEL_FAMILIES, TOKEN_COMPONENTS, activity_chart, bar_list, cache_chart, consumption_chart, line_chart
 from db import DATABASE_URL, PAGE_LIMIT, cached, company_catalog, company_user_map, fetch, resolve_user_ids, user_code_map
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
@@ -62,9 +62,9 @@ from ui import (
     cards_row,
     clamp_days,
     clip,
-    day_presets,
     error_box,
     esc,
+    filter_period,
     fmt_day,
     fmt_dt,
     fmt_duration,
@@ -582,10 +582,10 @@ async def index(
         body_rows.append(
             f"""<tr>
   <td class="nowrap">{fmt_dt(row["created_at"])}<div class="muted">{esc(origin_label(row["origin_kind"]))}</div></td>
-  <td{watch_cell(watched)}><span title="{esc(secondary or label)}">{watch_span(label, watched)}</span>
+  <td{watch_cell(watched, "run-owner")}><strong>{watch_span(label, watched)}</strong>
+      {f'<div class="company">{esc(company_name)}</div>' if company_name else ""}
       {f'<div class="muted">{esc(secondary)}</div>' if secondary else ""}</td>
-  <td class="nowrap" title="{esc(company_name)}">{esc(clip(company_name, 20) or "—")}</td>
-  <td><a href="/threads/{esc(row["thread_id"])}{"?org=1" if org else ""}">{esc(clip(row["display_name"], 40) or "(未命名会话)")}</a>
+  <td class="run-question"><a href="/threads/{esc(row["thread_id"])}{"?org=1" if org else ""}">{esc(clip(row["display_name"], 40) or "(未命名会话)")}</a>
       <div class="q">{esc(question)}</div>
       {f'<div class="answer">答：{esc(answer)}</div>' if answer else ""}
       {f'<div class="answer">错误：{esc(error)}</div>' if error else ""}
@@ -596,12 +596,12 @@ async def index(
   <td class="nowrap">{fmt_duration(row["created_at"], row["updated_at"])}</td>
   <td class="nowrap" title="in {fmt_tokens(row["total_input_tokens"])} / out {fmt_tokens(row["total_output_tokens"])}">{fmt_tokens(row["total_tokens"])}</td>
   <td class="nowrap">{cost_cell}</td>
-  <td>{tools_cell or "—"}</td>
+  <td class="run-tools">{tools_cell or "—"}</td>
   <td class="nowrap">{esc(row["model_name"] or "—")}{assistant_note}</td>
 </tr>"""
         )
     if not body_rows:
-        body_rows.append('<tr><td colspan="11" class="muted">没有匹配的运行记录。可以扩大时间范围，或重置筛选。</td></tr>')
+        body_rows.append('<tr><td colspan="10" class="muted">没有匹配的运行记录。可以扩大时间范围，或重置筛选。</td></tr>')
 
     base_params: dict[str, Any] = {"days": days}
     for key, value in (("user", user), ("who", who), ("status", status), ("origin", origin), ("q", q)):
@@ -693,15 +693,7 @@ async def index(
 <form class="filters list-filters" method="get" aria-label="筛选运行记录">
   {'<input type="hidden" name="org" value="1">' if org else ""}
   <input type="hidden" name="user" value="{esc(user)}">
-  <div class="list-filter-period" role="group" aria-label="时间范围与筛选操作">
-    {day_presets(days, preset_params, None)}
-    <label class="list-filter-days">自定义天数<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}"></label>
-    {day_filter}
-    <div class="list-filter-actions">
-      <a href="/runs{'?org=1' if org else ''}">重置筛选</a>
-      <button type="submit">应用筛选</button>
-    </div>
-  </div>
+  {filter_period(days, preset_params, "/runs", day_filter)}
   <div class="list-filter-fields">
   <label>姓名 / 编码 / 邮箱<input name="who" value="{esc(who)}" placeholder="如 张三 / sh02311"></label>
   <div class="filter-field"><span>公司</span>
@@ -741,7 +733,7 @@ async def index(
 </form>
 <div style="overflow-x:auto">
 <table>
-<thead><tr><th>时间</th><th>用户</th><th title="st_mgr_user.company">公司</th><th>会话 / 问题</th><th>状态</th>
+<thead><tr><th>时间</th><th>用户 / 公司</th><th>会话 / 问题</th><th>状态</th>
 <th>run / trace</th><th>耗时</th><th>tokens</th><th>成本</th><th>工具 {tool_header}</th><th>模型</th></tr></thead>
 <tbody>{"".join(body_rows)}</tbody>
 </table>
@@ -814,14 +806,7 @@ async def users(request: Request, days: int = Query(7), who: str = "", org: int 
 <form class="filters list-filters" method="get" aria-label="筛选用户">
   {'<input type="hidden" name="org" value="1">' if org else ""}
   <input type="hidden" name="user" value="{esc(user)}">
-  <div class="list-filter-period" role="group" aria-label="时间范围与筛选操作">
-    {day_presets(days, with_org({"who": who, "user": user, "origin": origin, "active": active or ""}, org), None)}
-    <label class="list-filter-days">自定义天数<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}"></label>
-    <div class="list-filter-actions">
-      <a href="/users{'?org=1' if org else ''}">重置筛选</a>
-      <button type="submit">应用筛选</button>
-    </div>
-  </div>
+  {filter_period(days, with_org({"who": who, "user": user, "origin": origin, "active": active or ""}, org), "/users")}
   <div class="list-filter-fields user-filter-fields">
     <label>姓名 / 编码 / 邮箱<input name="who" value="{esc(who)}" placeholder="如 张三 / sh02311"></label>
     <label>来源<select name="origin">{origin_options(origin)}</select></label>
@@ -834,6 +819,21 @@ async def users(request: Request, days: int = Query(7), who: str = "", org: int 
 </table></div>
 """
     return page_shell(request, "用户", body, "users", org, scope_note(org_ids, org_total))
+
+
+def report_filters(days: int, who: str, user: str, origin: str, org: int, *, view: str = "") -> str:
+    params = with_org({"user": user, "who": who, "origin": origin, "view": view}, org)
+    return f"""
+<form class="filters list-filters" method="get" aria-label="{'筛选异常' if view else '筛选用量'}">
+  {'<input type="hidden" name="org" value="1">' if org else ""}
+  {f'<input type="hidden" name="view" value="{esc(view)}">' if view else ""}
+  <input type="hidden" name="user" value="{esc(user)}">
+  {filter_period(days, params, "/abnormal" if view else "/usage")}
+  <div class="list-filter-fields report-filter-fields">
+    <label>姓名 / 编码 / 邮箱<input name="who" value="{esc(who)}" placeholder="如 张三 / sh02311"></label>
+    <label>来源<select name="origin">{origin_options(origin)}</select></label>
+  </div>
+</form>"""
 
 
 def abnormal_tabs(days: int, who: str, user: str, origin: str, org: int, active: str) -> str:
@@ -969,16 +969,8 @@ async def errors_view(
 <div class="top"><h1>异常</h1><div class="muted">近 {days} 天 · 失败与中断</div></div>
 {abnormal_tabs(days, who, user, origin, org, "failures")}
 {cards}
-<form class="filters" method="get">
-  <input type="hidden" name="view" value="failures">
-  {'<input type="hidden" name="org" value="1">' if org else ""}
-  <input type="hidden" name="user" value="{esc(user)}">
-  <label>天数{day_presets(days, with_org({"user": user, "who": who, "origin": origin}, org), "/abnormal?view=failures")}<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" style="width:80px"></label>
-  <label>名字 / 编码 / 邮箱<input name="who" value="{esc(who)}" style="width:200px"></label>
-  <label>来源<select name="origin">{origin_options(origin)}</select></label>
-  <button type="submit">筛选</button>
-</form>
-<div class="grid">
+{report_filters(days, who, user, origin, org, view="failures")}
+<div class="grid diagnosis-tables">
   <div>
     <h2>按错误类型</h2>
     <table><thead><tr><th>错误</th><th>runs</th><th>用户</th><th>最近</th><th>示例</th></tr></thead>
@@ -1071,15 +1063,7 @@ async def outliers_view(request: Request, days: int = Query(7), who: str = "", u
 <div class="top"><h1>异常</h1><div class="muted">近 {days} 天 · 大 run、长 run、疑似卡死</div></div>
 {abnormal_tabs(days, who, user, origin, org, "performance")}
 {cards}
-<form class="filters" method="get">
-  <input type="hidden" name="view" value="performance">
-  {'<input type="hidden" name="org" value="1">' if org else ""}
-  <input type="hidden" name="user" value="{esc(user)}">
-  <label>天数{day_presets(days, with_org({"user": user, "who": who, "origin": origin}, org), "/abnormal?view=performance")}<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" style="width:80px"></label>
-  <label>名字 / 编码 / 邮箱<input name="who" value="{esc(who)}" style="width:200px"></label>
-  <label>来源<select name="origin">{origin_options(origin)}</select></label>
-  <button type="submit">筛选</button>
-</form>
+{report_filters(days, who, user, origin, org, view="performance")}
 <div class="charts">
   <section class="chart-card"><h3>成功运行耗时</h3><p class="muted">样本 {sample_count} 次 · 蓝色 P50 / 橙色 P95</p><div class="chart-scroll">{percentiles_chart}</div></section>
   <section class="chart-card"><h3>耗时分布</h3><p class="muted">成功样本 {sample_count} 次</p>{duration_chart}</section>
@@ -1090,6 +1074,30 @@ async def outliers_view(request: Request, days: int = Query(7), who: str = "", u
 <h2 id="stale-runs">长时间未更新 / 超长运行</h2>{table(stale)}
 """
     return page_shell(request, "异常", body, "abnormal", org, scope_note(org_ids, org_total))
+
+
+def consumption_panel(labels: list[str], daily_models: list[dict[str, int]], daily_costs: list[CostEstimate]) -> str:
+    spend_chart = consumption_chart(
+        labels,
+        daily_models,
+        [estimate.total if estimate.complete or estimate.total else None for estimate in daily_costs],
+        [fmt_cost(estimate) if estimate.complete or estimate.total else "未定价" for estimate in daily_costs],
+        [not estimate.complete for estimate in daily_costs],
+        cost_tick=fmt_cost_tick,
+        token_tick=fmt_tokens,
+    )
+    model_legend = "".join(
+        f'<span><i style="background:{color}"></i>{label}</span>'
+        for key, label, color in MODEL_FAMILIES
+        if any(day.get(key) for day in daily_models)
+    )
+    return f"""
+  <section class="chart-card" aria-labelledby="home-cost-chart">
+    <div class="home-chart-heading"><h3 id="home-cost-chart">每日消耗</h3><span class="muted">按运行开始日期统计</span></div>
+    <div class="chart-legend">{model_legend}<span><i class="home-line-key home-cost-key"></i>估算成本</span></div>
+    <div class="chart-scroll">{spend_chart}</div>
+    {'<p class="muted home-chart-note">空心点表示部分用量未定价，金额为已计价部分。无可计价金额的日期以断点表示。</p>' if not all(estimate.complete for estimate in daily_costs) else ""}
+  </section>"""
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -1187,21 +1195,7 @@ async def trends(
     run_chart = activity_chart(labels, activity, [row.get("users", 0) for row in counts], day_links)
     daily_costs = [costs_by_day.get(day, CostEstimate(0, True, False, "")) for day in dates]
     daily_models = [models_by_day.get(day, {}) for day in dates]
-    spend_chart = consumption_chart(
-        labels,
-        daily_models,
-        [estimate.total if estimate.complete or estimate.total else None for estimate in daily_costs],
-        [fmt_cost(estimate) if estimate.complete or estimate.total else "未定价" for estimate in daily_costs],
-        [not estimate.complete for estimate in daily_costs],
-        cost_tick=fmt_cost_tick,
-        token_tick=fmt_tokens,
-    )
     activity_legend = "".join(f'<span><i style="background:{color}"></i>{label}</span>' for label, color in ACTIVITY_STATUSES)
-    model_legend = "".join(
-        f'<span><i style="background:{color}"></i>{label}</span>'
-        for key, label, color in MODEL_FAMILIES
-        if any(day.get(key) for day in daily_models)
-    )
     daily_rows = [
         f'<tr><td><a href="{esc(link)}">{fmt_day(day)}</a></td><td>{row.get("runs", 0)}</td>'
         f'<td>{row.get("ok", 0)}</td><td>{row.get("bad", 0)}</td><td>{row.get("interrupted", 0)}</td>'
@@ -1261,12 +1255,7 @@ async def trends(
     <div class="chart-legend">{activity_legend}<span><i class="home-line-key"></i>活跃用户</span></div>
     <div class="chart-scroll">{run_chart}</div>
   </section>
-  <section class="chart-card" aria-labelledby="home-cost-chart">
-    <div class="home-chart-heading"><h3 id="home-cost-chart">每日消耗</h3><span class="muted">按运行开始日期统计</span></div>
-    <div class="chart-legend">{model_legend}<span><i class="home-line-key home-cost-key"></i>估算成本</span></div>
-    <div class="chart-scroll">{spend_chart}</div>
-    {'<p class="muted home-chart-note">空心点表示部分用量未定价，金额为已计价部分。无可计价金额的日期以断点表示。</p>' if not cost.complete else ""}
-  </section>
+  {consumption_panel(labels, daily_models, daily_costs)}
 </div>
 <details class="home-details">
   <summary>查看每日明细</summary>
@@ -1318,6 +1307,7 @@ async def usage(request: Request, days: int = Query(30), org: int = 0, who: str 
     today = datetime.now(TZ).date()
     day_keys = [today - timedelta(days=offset) for offset in range(days, -1, -1)]
     daily: dict[Any, dict[str, float]] = {day: {"tokens": 0, "input": 0, "output": 0, "cache": 0, "runs": 0, "cost": 0.0, "complete": True} for day in day_keys}
+    models_by_day: dict[date, dict[str, int]] = {day: {} for day in day_keys}
     models: dict[str, dict[str, Any]] = {}
     users: dict[str, dict[str, Any]] = {}
     total_tokens = total_input = total_output = total_cache = 0
@@ -1343,6 +1333,10 @@ async def usage(request: Request, days: int = Query(30), org: int = 0, who: str 
             for usage in usage_map.values():
                 if isinstance(usage, dict):
                     cache_tokens += max(int(usage.get("cache_read_tokens") or 0), 0)
+        cache_tokens = min(cache_tokens, input_tokens)
+        day_models = models_by_day[day]
+        for family, count in token_family_totals(row).items():
+            day_models[family] = day_models.get(family, 0) + count
         cost = estimate_run_cost(row, TZ)
         total_cost += cost.total
         cost_complete = cost_complete and cost.complete
@@ -1355,14 +1349,14 @@ async def usage(request: Request, days: int = Query(30), org: int = 0, who: str 
         bucket["cost"] += cost.total
         bucket["complete"] = bool(bucket["complete"]) and cost.complete
 
-        user = users.setdefault(uid, {"tokens": 0, "input": 0, "output": 0, "cache": 0, "runs": 0, "cost": 0.0, "complete": True})
-        user["tokens"] += tokens
-        user["input"] += input_tokens
-        user["output"] += output_tokens
-        user["cache"] += cache_tokens
-        user["runs"] += 1
-        user["cost"] += cost.total
-        user["complete"] = user["complete"] and cost.complete
+        user_totals = users.setdefault(uid, {"tokens": 0, "input": 0, "output": 0, "cache": 0, "runs": 0, "cost": 0.0, "complete": True})
+        user_totals["tokens"] += tokens
+        user_totals["input"] += input_tokens
+        user_totals["output"] += output_tokens
+        user_totals["cache"] += cache_tokens
+        user_totals["runs"] += 1
+        user_totals["cost"] += cost.total
+        user_totals["complete"] = user_totals["complete"] and cost.complete
 
         if isinstance(usage_map, dict) and usage_map:
             for model, usage in usage_map.items():
@@ -1418,45 +1412,19 @@ async def usage(request: Request, days: int = Query(30), org: int = 0, who: str 
         ]
     )
 
-    labels = [fmt_day(day) for day in day_keys]
-    totals = [daily[day]["tokens"] for day in day_keys]
-    inputs = [daily[day]["input"] for day in day_keys]
-    outputs = [daily[day]["output"] for day in day_keys]
-    caches = [daily[day]["cache"] for day in day_keys]
-    costs = [daily[day]["cost"] for day in day_keys]
-    token_chart = line_chart(
+    labels = [fmt_day(day) if day != today else "今日" for day in day_keys]
+    daily_costs = [
+        CostEstimate(round(float(daily[day]["cost"]), 6), bool(daily[day]["complete"]), False, "")
+        for day in day_keys
+    ]
+    io_chart = cache_chart(
         labels,
-        [("总 tokens", totals, "var(--blue)")],
-        area=True,
-        y_fmt=fmt_tokens,
-        value_fmt=fmt_tokens,
-        aria_label="每日 Token 总量",
+        [int(daily[day]["input"]) for day in day_keys],
+        [int(daily[day]["output"]) for day in day_keys],
+        [int(daily[day]["cache"]) for day in day_keys],
+        token_tick=fmt_tokens,
     )
-    io_chart = line_chart(
-        labels,
-        [
-            ("输入", inputs, "var(--blue)"),
-            ("输出", outputs, "var(--warn)"),
-            ("缓存命中", caches, "var(--watch)"),
-        ],
-        y_fmt=fmt_tokens,
-        value_fmt=fmt_tokens,
-        aria_label="每日输入输出",
-    )
-    cost_chart = line_chart(
-        labels,
-        [("成本", costs, "var(--watch)")],
-        y_fmt=fmt_cost_tick,
-        value_fmt=lambda value: fmt_cost(CostEstimate(total=value, complete=cost_complete, idle=False, detail="")),
-        area=True,
-        aria_label="每日成本",
-    )
-    model_bars = bar_list(
-        [(model, int(entry["tokens"]), f"{int(entry['runs'])} runs") for model, entry in sorted(models.items(), key=lambda item: -item[1]["tokens"])[:8]],
-        color="var(--blue)",
-        value_fmt=fmt_tokens,
-        empty="窗口内没有模型用量",
-    )
+    io_legend = "".join(f'<span><i style="background:{color}"></i>{label}</span>' for _, label, color in TOKEN_COMPONENTS)
 
     model_rows = []
     max_model_tokens = max((int(entry["tokens"]) for entry in models.values()), default=0)
@@ -1513,46 +1481,22 @@ async def usage(request: Request, days: int = Query(30), org: int = 0, who: str 
         )
 
     charts_html = f"""
-<div class="charts">
-  <div class="chart-card">
-    <h3>每日 Token 总量</h3>
-    <div class="chart-sub">全部模型合计</div>
-    <div class="chart-scroll">{token_chart}</div>
-    <div class="chart-legend"><span><i style="background:var(--blue)"></i>tokens</span></div>
-  </div>
-  <div class="chart-card">
-    <h3>输入 / 输出 / 缓存</h3>
-    <div class="chart-sub">缓存为命中部分，已包含在输入中</div>
+<div class="charts home-charts usage-charts">
+  {consumption_panel(labels, [models_by_day[day] for day in day_keys], daily_costs)}
+  <section class="chart-card cache-chart" aria-labelledby="cache-chart-title">
+    <div class="home-chart-heading"><h3 id="cache-chart-title">输入、输出与缓存</h3><span class="muted">命中率按输入 Token 计算</span></div>
+    <div class="chart-legend">{io_legend}<span><i class="home-line-key"></i>缓存命中率</span></div>
     <div class="chart-scroll">{io_chart}</div>
-    <div class="chart-legend"><span><i style="background:var(--blue)"></i>输入</span><span><i style="background:var(--warn)"></i>输出</span><span><i style="background:var(--watch)"></i>缓存命中</span></div>
-  </div>
-  <div class="chart-card">
-    <h3>每日成本</h3>
-    <div class="chart-sub">按 run 开始时间计价 · 合计 {esc(fmt_cost(cost_summary))}</div>
-    <div class="chart-scroll">{cost_chart}</div>
-    <div class="chart-legend"><span><i style="background:var(--watch)"></i>估算成本（≥ 含未定价模型）</span></div>
-  </div>
-  <div class="chart-card">
-    <h3>模型用量</h3>
-    <div class="chart-sub">按 tokens · Top {min(8, len(models))}</div>
-    {model_bars}
-  </div>
+  </section>
 </div>
 """
 
     body = f"""
 <div class="top"><h1>用量与成本</h1><div class="muted">近 {days} 天 · Token 与估算成本</div></div>
 {cards}
-<form class="filters" method="get">
-  {'<input type="hidden" name="org" value="1">' if org else ""}
-  <input type="hidden" name="user" value="{esc(user)}">
-  <label>姓名 / 编码 / 邮箱<input name="who" value="{esc(who)}"></label>
-  <label>来源<select name="origin">{origin_options(origin)}</select></label>
-  <label>天数{day_presets(days, with_org({"who": who, "user": user, "origin": origin}, org), "/usage")}<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" style="width:80px"></label>
-  <button type="submit">刷新</button>
-</form>
+{report_filters(days, who, user, origin, org)}
 {charts_html}
-<h2>按模型</h2>
+<h2>模型用量排名</h2>
 <div style="overflow-x:auto"><table>
 <thead><tr><th>模型</th><th>runs</th><th>输入</th><th>输出</th><th>缓存</th><th>tokens</th><th>成本</th></tr></thead>
 <tbody>{"".join(model_rows)}</tbody></table></div>
@@ -1628,15 +1572,14 @@ async def skills(request: Request, days: int = Query(30), org: int = 0) -> HTMLR
     body = f"""
 <div class="top"><h1>技能使用</h1><div class="muted">近 {days} 天 · 按实际加载统计</div></div>
 {cards}
-<form class="filters" method="get">
+<form class="filters list-filters" method="get" aria-label="筛选技能使用">
   {'<input type="hidden" name="org" value="1">' if org else ""}
-  <label>天数{day_presets(days, with_org({}, org), "/skills")}<input name="days" type="number" min="1" max="{MAX_DAYS}" value="{days}" style="width:80px"></label>
-  <button type="submit">刷新</button>
+  {filter_period(days, with_org({}, org), "/skills")}
 </form>
-<table>
+<div class="table-scroll"><table>
 <thead><tr><th>技能</th><th>分类</th><th>激活方式</th><th>使用轮次</th><th>占比</th><th>用户指定（@）</th><th>激活记录</th><th>最近使用</th></tr></thead>
 <tbody>{"".join(body_rows)}</tbody>
-</table>
+</table></div>
 <div class="muted" style="margin-top:8px">
 已排除 auto-* 自动生成技能。自动 = 模型自行判断并加载；手动 = 用户用 / 或 @ 指定。<br>
 用户指定（@） = 用户消息里的显式引用；激活记录 = 中间件记录的激活次数。<br>

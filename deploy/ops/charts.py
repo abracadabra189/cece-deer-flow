@@ -228,6 +228,56 @@ def consumption_chart(
     token_tick: Callable[[float], str],
 ) -> str:
     """Overlay estimated cost on daily Token bars stacked by model family."""
+    maximum = max((value for value in costs if value is not None), default=0)
+    return _token_chart(
+        labels, tokens_by_model, MODEL_FAMILIES, list(zip(costs, cost_labels, partial, strict=True)),
+        line_name="估算成本", axis_title="估算成本（元）", line_color="var(--home-cost)",
+        line_axis=_axis(maximum, integer=False, fmt=cost_tick), token_tick=token_tick,
+    )
+
+
+TOKEN_COMPONENTS = (
+    ("uncached", "未命中输入", "var(--blue)"),
+    ("cached", "命中输入", "var(--home-glm)"),
+    ("output", "输出", "var(--warn)"),
+)
+
+
+def cache_chart(
+    labels: Sequence[str],
+    inputs: Sequence[int],
+    outputs: Sequence[int],
+    hits: Sequence[int],
+    *,
+    token_tick: Callable[[float], str],
+) -> str:
+    """Cache reads are part of input. A day without input has no hit rate."""
+    breakdown = []
+    points = []
+    for total, output, hit in zip(inputs, outputs, hits, strict=True):
+        cached = min(total, max(0, hit))
+        breakdown.append({"uncached": total - cached, "cached": cached, "output": output})
+        rate = 100 * cached / total if total else None
+        points.append((rate, f"{rate:.1f}%" if rate is not None else "—", False))
+    return _token_chart(
+        labels, breakdown, TOKEN_COMPONENTS, points,
+        line_name="缓存命中率", axis_title="缓存命中率", line_color="var(--line-color)",
+        line_axis=(100, [(tick, f"{tick}%") for tick in range(0, 101, 25)]), token_tick=token_tick,
+    )
+
+
+def _token_chart(
+    labels: Sequence[str],
+    breakdown: Sequence[dict[str, int]],
+    series: Sequence[tuple[str, str, str]],
+    points: Sequence[tuple[float | None, str, bool]],
+    *,
+    line_name: str,
+    axis_title: str,
+    line_color: str,
+    line_axis: tuple[float, list[tuple[float, str]]],
+    token_tick: Callable[[float], str],
+) -> str:
     if not labels:
         return _empty()
     height, axis_y = 196, 29
@@ -235,46 +285,47 @@ def consumption_chart(
     base = axis_y + plot_h
     slot = (WIDTH - PAD_L - HOME_RIGHT) / len(labels)
     bar_w = min(34, slot * 0.58)
-    token_top, token_ticks = _axis(max(sum(day.values()) for day in tokens_by_model), integer=True, fmt=token_tick)
-    cost_top, cost_ticks = _axis(max((value for value in costs if value is not None), default=0), integer=False, fmt=cost_tick)
+    token_top, token_ticks = _axis(max(sum(day.values()) for day in breakdown), integer=True, fmt=token_tick)
+    line_top, line_ticks = line_axis
     parts = [
         f'<text x="{PAD_L}" y="13" fill="{TEXT}" font-size="11">Token 用量</text>',
         f'<g transform="translate(0 {axis_y - PAD_T})">{_grid(token_top, token_ticks, plot_h, HOME_RIGHT)}</g>',
-        f'<text x="{WIDTH - HOME_RIGHT}" y="13" text-anchor="end" fill="var(--home-cost)" font-size="11">估算成本（元）</text>',
+        f'<text x="{WIDTH - HOME_RIGHT}" y="13" text-anchor="end" fill="{line_color}" font-size="11">{escape(axis_title)}</text>',
     ]
-    for tick, label in cost_ticks:
-        y = base - tick * plot_h / cost_top
-        parts.append(f'<text x="{WIDTH - HOME_RIGHT + 8}" y="{y + 3:.1f}" fill="var(--home-cost)" font-size="10">{escape(label)}</text>')
+    for tick, label in line_ticks:
+        y = base - tick * plot_h / line_top
+        parts.append(f'<text x="{WIDTH - HOME_RIGHT + 8}" y="{y + 3:.1f}" fill="{line_color}" font-size="10">{escape(label)}</text>')
     segments, dots, targets = [], [], []
     previous_known = False
-    for index, (label, models, cost, cost_label, is_partial) in enumerate(zip(labels, tokens_by_model, costs, cost_labels, partial, strict=True)):
+    for index, (label, day, point) in enumerate(zip(labels, breakdown, points, strict=True)):
+        value, value_label, is_partial = point
         left = PAD_L + slot * index
         x = left + slot / 2
         stack = 0.0
-        model_details = []
-        for key, name, color in MODEL_FAMILIES:
-            count = models.get(key, 0)
+        details = []
+        for key, name, color in series:
+            count = day.get(key, 0)
             if count:
                 bar_h = count * plot_h / token_top
                 stack += bar_h
                 parts.append(f'<rect x="{x - bar_w / 2:.2f}" y="{base - stack:.2f}" width="{bar_w:.2f}" height="{bar_h:.2f}" fill="{color}"/>')
-                model_details.append(f"{name} {count:,}")
-        if cost is not None:
-            y = base - cost * plot_h / cost_top
+                details.append(f"{name} {count:,}")
+        if value is not None:
+            y = base - value * plot_h / line_top
             segments.append(f"{'L' if previous_known else 'M'}{x:.2f} {y:.2f}")
             if len(labels) <= 31 or is_partial or not previous_known or index == len(labels) - 1:
-                fill = "white" if is_partial else "var(--home-cost)"
-                dots.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="2.6" fill="{fill}" stroke="var(--home-cost)" stroke-width="1.3"/>')
-        previous_known = cost is not None
-        title = escape(" · ".join((label, f"Token {sum(models.values()):,}", *model_details, f"估算成本 {cost_label}")))
+                fill = "white" if is_partial else line_color
+                dots.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="2.6" fill="{fill}" stroke="{line_color}" stroke-width="1.3"/>')
+        previous_known = value is not None
+        title = escape(" · ".join((label, f"Token {sum(day.values()):,}", *details, f"{line_name} {value_label}")))
         targets.append(f'<rect class="chart-day-target" x="{left:.2f}" y="{axis_y - 5}" width="{slot:.2f}" height="{height - axis_y + 5}"><title>{title}</title></rect>')
     if segments:
         line = " ".join(segments)
         parts.append(f'<path d="{line}" fill="none" stroke="white" stroke-width="4.5" stroke-linejoin="round"/>')
-        parts.append(f'<path d="{line}" fill="none" stroke="var(--home-cost)" stroke-width="2" stroke-linejoin="round"/>')
+        parts.append(f'<path d="{line}" fill="none" stroke="{line_color}" stroke-width="2" stroke-linejoin="round"/>')
     parts.extend(dots)
     parts.append(_x_labels(labels, len(labels), height, pad_right=HOME_RIGHT, include_last=True))
-    return f'<svg class="chart-svg" viewBox="0 0 {WIDTH} {height}" role="img" aria-label="每日 Token 用量与估算成本">{"".join(parts + targets)}</svg>'
+    return f'<svg class="chart-svg" viewBox="0 0 {WIDTH} {height}" role="img" aria-label="每日 Token 用量与{escape(line_name)}">{"".join(parts + targets)}</svg>'
 
 
 def bar_list(
