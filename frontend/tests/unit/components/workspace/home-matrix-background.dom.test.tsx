@@ -15,7 +15,7 @@ function createMockCanvasContext() {
     textBaseline: "alphabetic" as CanvasTextBaseline,
     scale: rs.fn(),
     fillText: rs.fn(),
-    fillRect: rs.fn(),
+    clearRect: rs.fn(),
     drawImage: rs.fn(),
   };
 }
@@ -89,7 +89,7 @@ describe("HomeMatrixBackground", () => {
 
       fireEvent.pointerMove(window, { clientX: 120, clientY: 140 });
       (rafCallback as FrameRequestCallback | null)?.(performance.now() + 16);
-      expect(mainCtx.fillRect).toHaveBeenCalled();
+      expect(mainCtx.clearRect).toHaveBeenCalled();
 
       unmount();
       expect(cancelAnimationFrameSpy).toHaveBeenCalledWith(42);

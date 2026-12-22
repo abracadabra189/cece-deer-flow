@@ -65,7 +65,7 @@ export function HomeMatrixBackground({ className }: { className?: string }) {
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (prefersReducedMotion) return;
 
-    const ctx = canvas.getContext("2d", { alpha: false });
+    const ctx = canvas.getContext("2d", { alpha: true });
     if (!ctx) return;
 
     const p = MATRIX_PARAMS;
@@ -215,8 +215,7 @@ export function HomeMatrixBackground({ className }: { className?: string }) {
 
       if (atlas && w > 0 && h > 0) {
         ctx.globalAlpha = 1;
-        ctx.fillStyle = p.bg;
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
 
         for (let i = 0; i < cols; i++) {
           const drop = rain[i];
