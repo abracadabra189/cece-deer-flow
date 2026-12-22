@@ -65,7 +65,9 @@ test("renders only the current HTML in the sandboxed frame", async () => {
   expect(atob(current.slice(current.indexOf(",") + 1))).toContain(
     "<h1>Current</h1>",
   );
-  expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
+  expect(frame.getAttribute("sandbox")).toBe(
+    "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox",
+  );
   await act(async () => {
     resolveOld({ content: "<h1>Old</h1>", failedResources: 0 });
   });

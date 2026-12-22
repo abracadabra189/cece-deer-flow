@@ -4,7 +4,7 @@ catalog_category: general_tool
 reference_cases: []
 starter_prompt: 请检索指定企业的基本信息、融资动态和主要经营风险，并注明数据来源。
 starter_references: []
-display_description: display_description_cece-hydc-data_ABC
+display_description: display_description_cece-hydc-data_ABC。
 example_queries:
   - "上海人工智能产业有哪些重点企业？主要分布在哪些园区？"
   - cece-hydc-data_query2

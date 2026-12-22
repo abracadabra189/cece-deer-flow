@@ -19,7 +19,7 @@ description: 当用户要求对单家或多家企业生成风险监控报告、�
 
 # 企业风险监控报告
 
-面向单家或多家企业的周期性风险监控报告。全部取数、去重、情感纠偏、重点企业打分与事实包生成由后台持久化任务自动完成，最终由内置渲染器直接输出固定封面与封底（`blue_wave` / `blue_silk` 两套视觉风格默认随机切换）的品牌 Word（`.docx`，用户明确要求时可同时附带 `.pdf` 及配套 `.xlsx`）。**禁止绕过 `risk_*` 工具直接调用底层企业/舆情 MCP。**
+面向单家或多家企业的周期性风险监控报告。全部取数、去重、情感纠偏、重点企业打分与事实包生成由后台持久化任务自动完成，最终由内置渲染器默认同时输出固定封面与封底（`blue_wave` / `blue_silk` 两套视觉风格默认随机切换）的品牌 Word（`.docx`）与配套 PDF（`.pdf`，按需另附 `.xlsx`）。**禁止绕过 `risk_*` 工具直接调用底层企业/舆情 MCP。**
 
 ## 第一轮：确认口径并提交后台采集任务
 
@@ -37,7 +37,7 @@ description: 当用户要求对单家或多家企业生成风险监控报告、�
    - `status == "resolved"`：直接带返回的 `resolved_companies`、`resolved_regions`、`resolved_region_codes`、`resolved_industry` 提交；
    - `status == "needs_confirmation"`：用 `ask_clarification` 展示中文候选项供用户点选，**不要要求用户输入编码或信用代码**；
    - `status == "not_found"`：换更标准或上位词重试（最多 2 次）；仍无命中则温和说明并请用户调整。
-2. **调一次 `risk_submit_collection`**：传入已确认参数（若用户点名深度分析某几家，传 `focus_companies`；默认重点深化 5 家，上限 10 家；用户明确要 PDF 时传 `output_format="docx_pdf"`）。
+2. **调一次 `risk_submit_collection`**：传入已确认参数（若用户点名深度分析某几家，传 `focus_companies`；默认重点深化 5 家，上限 10 家；默认同时交付 Word + PDF，即 `output_format="docx_pdf"`）。
 3. **立即结束本轮**：向用户简短告知任务已受理、监测范围与周期，等待后台完成后自动唤醒同一会话（不轮询进度、不重复提交）。**若 `risk_resolve_scope` / `risk_submit_collection` 工具不可用，直接告知“企业风险监测采集服务当前不可用”并立即结束，严禁循环重试或回退调用底层企业/舆情 MCP。**
 
 ## 第二轮：唤醒后固定 4 步成稿交付
@@ -52,11 +52,11 @@ description: 当用户要求对单家或多家企业生成风险监控报告、�
    - `focus_enterprises[i]`：`business_layout`（对外投资/实控/主营点评）与 `risk_analysis`（**强制四步齐全且各企业互不雷同**：`event_restore` 事件还原禁用“上述事件”指代 / `impact` 影响判断 / `transmission` 传导路径 / `action` 处置建议）；工商/司法计数一律以内网事实为准，`web_highlights` 仅作公开背景佐证；
    - `signal_judgments`：为重点关注与积极信号企业补写影响方向与具体建议动作；
    - 全文禁止内部工具/接口/字段名、产业编码、裸 URL 链接、`（N条合并）`/`（来源：xxx）`/`待补`/`详见工商登记`、`0元`、空括号与 Markdown 标题标记。
-3. **执行固定渲染与门禁命令**（将 `<材料目录>` 与 `<任务标识>` 替换为本次回执值；默认随机选择封面风格，如需指定追加 `--theme blue_wave` 或 `--theme blue_silk`；若需同时出 PDF 追加 `--formats docx,pdf`）：
+3. **执行固定渲染与门禁命令**（将 `<材料目录>` 与 `<任务标识>` 替换为本次回执值；默认随机选择封面风格且同时生成 `.docx` 与 `.pdf`，如需指定风格追加 `--theme blue_wave` 或 `--theme blue_silk`）：
 
 ```bash
 python3 /mnt/skills/public/cecemate-enterprise-risk-report/scripts/render_risk.py <材料目录>/statistics --out-dir /mnt/user-data/outputs --editorial /mnt/user-data/workspace/editorial.json --receipt-dir /mnt/user-data/workspace/render-<任务标识>
 ```
 
    若返回 `"status": "violations"`，直接按报错中的 `field` 路径定向修改 `editorial.json` 后重跑，禁止运行 `grep` 或自写检查脚本。
-4. **立即交付**：收到 `"status": "ready"` 后，立即调用 `present_files(filepaths=receipt["files"])` 交付生成的 `.docx`（及配套 `.pdf`/`.xlsx`，如有），随后用 3–5 行中文汇报本期监测企业数、重点关注企业数、司法/经营风险与舆情条数、数据缺口，以及（若为 `overview` 模式）引导用户按行业/区域收敛或点名深度分析。
+4. **立即交付**：收到 `"status": "ready"` 后，立即调用 `present_files(filepaths=receipt["files"])` 一并交付生成的 `.docx` 与 `.pdf`（及配套 `.xlsx`，如有），随后用 3–5 行中文汇报本期监测企业数、重点关注企业数、司法/经营风险与舆情条数、数据缺口，以及（若为 `overview` 模式）引导用户按行业/区域收敛或点名深度分析。

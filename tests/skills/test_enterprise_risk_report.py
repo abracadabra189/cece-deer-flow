@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -473,6 +474,9 @@ def test_end_to_end_checks_and_docx_render(tmp_path: Path) -> None:
         }
         good_editorial["industries"][1]["local_dynamics"] = "本集合生物医药与医疗健康板块企业本期以资本金补充为主，未见司法涉诉或行政处罚记录，对区域产业基本盘形成稳定支撑。"
 
+    has_soffice = bool(shutil.which("soffice") or shutil.which("libreoffice"))
+    fmt_args = [] if has_soffice else ["--formats", "docx"]
+
     good_path = tmp_path / "good_editorial.json"
     good_path.write_text(json.dumps(good_editorial, ensure_ascii=False), encoding="utf-8")
     good_proc = subprocess.run(
@@ -488,6 +492,7 @@ def test_end_to_end_checks_and_docx_render(tmp_path: Path) -> None:
             str(tmp_path / "receipt"),
             "--toc",
             "off",
+            *fmt_args,
         ],
         text=True,
         capture_output=True,
@@ -500,6 +505,10 @@ def test_end_to_end_checks_and_docx_render(tmp_path: Path) -> None:
     docx_files = [Path(p) for p in receipt["files"] if p.endswith(".docx")]
     assert len(docx_files) == 1
     assert docx_files[0].is_file()
+    if has_soffice:
+        pdf_files = [Path(p) for p in receipt["files"] if p.endswith(".pdf")]
+        assert len(pdf_files) == 1
+        assert pdf_files[0].is_file() and pdf_files[0].stat().st_size > 1000
     assert zipfile.is_zipfile(docx_files[0])
     with zipfile.ZipFile(docx_files[0]) as zf:
         names = zf.namelist()
@@ -510,7 +519,7 @@ def test_end_to_end_checks_and_docx_render(tmp_path: Path) -> None:
         assert "evenAndOddHeaders" not in settings_xml
         assert "updateFields" in settings_xml
 
-    # 3. Explicit themes (blue_wave & blue_silk) with TOC enabled both render cleanly
+    # 3. Explicit themes (blue_wave & blue_silk) with TOC enabled both render cleanly (Word + PDF together by default)
     for theme_name in ("blue_wave", "blue_silk"):
         t_out = tmp_path / f"out_{theme_name}"
         t_proc = subprocess.run(
@@ -526,6 +535,7 @@ def test_end_to_end_checks_and_docx_render(tmp_path: Path) -> None:
                 theme_name,
                 "--toc",
                 "on",
+                *fmt_args,
             ],
             text=True,
             capture_output=True,
@@ -535,12 +545,56 @@ def test_end_to_end_checks_and_docx_render(tmp_path: Path) -> None:
         t_rec = json.loads(t_proc.stdout)
         assert t_rec["theme"] == theme_name
         assert t_rec["toc_enabled"] is True
-        t_docx = Path(t_rec["files"][0])
+        t_docx = Path(next(p for p in t_rec["files"] if p.endswith(".docx")))
+        if has_soffice:
+            t_pdf = Path(next(p for p in t_rec["files"] if p.endswith(".pdf")))
+            assert t_pdf.is_file() and t_pdf.stat().st_size > 1000
         with zipfile.ZipFile(t_docx) as zf:
             media = [n for n in zf.namelist() if n.startswith("word/media/")]
             assert len(media) >= 5  # cover + summary + toc + header logo + back cover
             doc_xml = zf.read("word/document.xml").decode("utf-8")
             assert "摘要" in doc_xml and "目录" in doc_xml and "中国经济信息社上海总部" in doc_xml
+            # Industry key enterprise dynamics use Figma 141:228 card layout instead of 4-col table
+            assert "本期动态：" in doc_xml
+            assert "行业研判：" in doc_xml or ("F2F8FF" in doc_xml and "E0EEFF" in doc_xml)
+            assert "重点企业本期动态" in doc_xml
+            assert "表 2　" not in doc_xml or "重点企业本期动态" not in doc_xml.split("表 2　", 1)[1][:40]
+            # Appendix uses Figma 145:1749 borderless table with serial number & #F5F8FB header, starting on a new page
+            assert "监测企业全量名录" in doc_xml
+            assert "F5F8FB" in doc_xml
+            assert "序号" in doc_xml
+            assert "w:pageBreakBefore" in doc_xml
+
+    # 4. Strict PDF pairing: requesting pdf when soffice is unavailable must fail with render_error
+    no_lo_env = {"PATH": ""}
+    fail_out = tmp_path / "out_no_lo"
+    fail_receipt_dir = tmp_path / "receipt_no_lo"
+    fail_proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPTS / "render_risk.py"),
+            str(stats_dir),
+            "--out-dir",
+            str(fail_out),
+            "--editorial",
+            str(good_path),
+            "--receipt-dir",
+            str(fail_receipt_dir),
+            "--formats",
+            "docx,pdf",
+            "--toc",
+            "off",
+        ],
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        capture_output=True,
+        env=no_lo_env,
+        check=False,
+    )
+    assert fail_proc.returncode == 1
+    fail_rec = json.loads((fail_receipt_dir / "render-receipt.json").read_text(encoding="utf-8"))
+    assert fail_rec["status"] == "render_error"
 
 
 def test_p0_renderer_and_template_fixes(tmp_path: Path) -> None:
@@ -680,6 +734,18 @@ def test_p0_renderer_and_template_fixes(tmp_path: Path) -> None:
     assert 'relativeFrom="page"' in doc.paragraphs[-1]._p.xml
     assert "position:absolute;left:0.00cm;top:0.00cm" in doc.paragraphs[-1]._p.xml
     assert "back_cover.png" in doc.paragraphs[-1]._p.xml
+
+    # TOC table uses 0.25pt white borders (no dotted guide lines, suppresses Word/WPS dashed gridlines)
+    toc_tbl_xml = doc.tables[0]._tbl.xml
+    assert "dotted" not in toc_tbl_xml
+    assert 'w:color="FFFFFF"' in toc_tbl_xml
+
+    # Focus enterprise subsections (重要动态 / 股东结构 / 业务布局 / 风险分析) are flush-left (no indent)
+    focus_paras = [p for p in doc.paragraphs if "事件还原：" in p.text or "实际控制人：" in p.text]
+    assert focus_paras
+    for fp in focus_paras:
+        assert not fp.paragraph_format.first_line_indent or fp.paragraph_format.first_line_indent.cm == 0.0
+        assert not fp.paragraph_format.left_indent or fp.paragraph_format.left_indent.cm == 0.0
 
     # 5. TOC page-number parser maps LibreOffice PDF text cleanly back to bookmark -> page number
     sample_pdf_pages = [

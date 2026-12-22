@@ -146,6 +146,12 @@ h2 { font-size: 18px; margin: 26px 0 12px; }
 .card:hover { transform: translateY(-1px); box-shadow: var(--shadow-lg); }
 .card .n { font-family: var(--mono); font-size: 28px; font-weight: 600; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
 .card .k { font-size: 10px; letter-spacing: .08em; color: var(--ink-2); }
+.cards a.card { color: var(--ink); text-decoration: none; }
+.cards a.card:focus-visible, .home-details summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+.home-period { margin-bottom: 8px; }
+.home-details { margin: 0 0 16px; }
+.home-details summary { width: fit-content; cursor: pointer; padding: 5px 0; }
+.table-scroll { overflow-x: auto; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 22px; }
 .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(520px, 100%), 1fr)); gap: 16px; margin-bottom: 6px; }
 .chart-card { background: var(--surface); border: 1px solid var(--line-strong); border-radius: 14px;
@@ -379,10 +385,10 @@ def query_pairs(params: dict[str, Any]) -> list[tuple[str, str]]:
     return pairs
 
 
-def day_presets(days: int, params: dict[str, Any], reset_href: str = "/") -> str:
-    base = {key: value for key, value in params.items() if value is not None and value != ""}
+def day_presets(days: int, params: dict[str, Any], reset_href: str = "/", *, presets: tuple[tuple[int, str], ...] = ((1, "今天"), (7, "7天"), (30, "30天"))) -> str:
+    base = {key: value for key, value in params.items() if key != "days" and value is not None and value != ""}
     links = []
-    for value, label in ((1, "今天"), (7, "7天"), (30, "30天")):
+    for value, label in presets:
         attrs = ' class="active"' if days == value else ""
         links.append(f'<a href="?{urlencode(query_pairs(base) + [("days", value)])}"{attrs}>{label}</a>')
     if base.get("org"):
@@ -440,12 +446,12 @@ def stacked_bar(ok: int, bad: int, width: int = 140) -> str:
 
 
 NAV_ITEMS = [
-    ("trends", "/", "趋势"),
-    ("runs", "/runs", "运营台"),
+    ("trends", "/", "首页"),
+    ("runs", "/runs", "运行记录"),
     ("users", "/users", "用户"),
-    ("skills", "/skills", "技能"),
-    ("abnormal", "/abnormal", "异常"),
-    ("usage", "/usage", "用量"),
+    ("skills", "/skills", "技能使用"),
+    ("abnormal", "/abnormal", "异常排查"),
+    ("usage", "/usage", "用量与成本"),
 ]
 
 
@@ -674,6 +680,9 @@ def cards_row(items: list[str]) -> str:
     return f'<div class="cards">{"".join(items)}</div>'
 
 
-def kpi(label: str, value: Any, note: str = "") -> str:
+def kpi(label: str, value: Any, note: str = "", href: str = "") -> str:
     note_html = f'<div class="muted">{esc(note)}</div>' if note else ""
-    return f'<div class="card"><div class="n">{esc(value)}</div><div class="k">{esc(label)}</div>{note_html}</div>'
+    content = f'<div class="n">{esc(value)}</div><div class="k">{esc(label)}</div>{note_html}'
+    if href:
+        return f'<a class="card" href="{esc(href)}">{content}</a>'
+    return f'<div class="card">{content}</div>'

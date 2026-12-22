@@ -38,6 +38,8 @@ def build_runs_filter(
         params["who_ids"] = who_ids
     if status == "failed":
         where.append(f"{alias}.status IN ('error', 'timeout', 'interrupted')")
+    elif status == "failure":
+        where.append(f"{alias}.status IN ('error', 'timeout')")
     elif status:
         where.append(f"{alias}.status = :status")
         params["status"] = status
@@ -150,11 +152,33 @@ ORDER BY r.updated_at DESC
 LIMIT 20
 """
 
-TREND_DAILY = f"""
-SELECT r.created_at::date AS day,
+HOME_SUMMARY = """
+SELECT count(DISTINCT r.user_id) AS users,
+       count(*) FILTER (
+           WHERE r.status IN ('pending', 'running')
+             AND r.updated_at < now() - interval '30 minutes'
+       ) AS stale
+FROM runs r
+WHERE __WHERE__
+"""
+
+HOME_RECENT_FAILURES = """
+SELECT r.run_id, r.user_id, r.created_at, r.status, r.error,
+       coalesce(nullif(t.display_name, ''), '未命名会话') AS title
+FROM runs r
+LEFT JOIN threads_meta t ON t.thread_id = r.thread_id AND t.user_id = r.user_id
+WHERE __WHERE__ AND r.status IN ('error', 'timeout')
+ORDER BY r.updated_at DESC, r.run_id DESC
+LIMIT 5
+"""
+
+TREND_DAILY = """
+SELECT timezone(:tz, r.created_at)::date AS day,
        count(*) AS runs,
        count(*) FILTER (WHERE r.status = 'success') AS ok,
-       count(*) FILTER (WHERE r.status IN {BAD_STATUSES}) AS bad,
+       count(*) FILTER (WHERE r.status IN ('error', 'timeout')) AS bad,
+       count(*) FILTER (WHERE r.status = 'interrupted') AS interrupted,
+       count(*) FILTER (WHERE r.status IN ('success', 'error', 'timeout', 'interrupted')) AS finished,
        coalesce(sum(r.total_tokens), 0) AS tokens,
        count(DISTINCT r.user_id) AS users
 FROM runs r
@@ -164,7 +188,7 @@ ORDER BY 1 DESC
 """
 
 TREND_PERCENTILES = """
-SELECT r.created_at::date AS day,
+SELECT timezone(:tz, r.created_at)::date AS day,
        percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM (r.updated_at - r.created_at))) AS p50,
        percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM (r.updated_at - r.created_at))) AS p95
 FROM runs r
@@ -173,26 +197,19 @@ GROUP BY 1
 ORDER BY 1 DESC
 """
 
-TREND_MODELS = """
-SELECT coalesce(r.model_name, '-') AS model, count(*) AS runs, coalesce(sum(r.total_tokens), 0) AS tokens
-FROM runs r
-WHERE __WHERE__
-GROUP BY 1
-ORDER BY 2 DESC
-"""
-
-TREND_ORIGINS = """
-SELECT coalesce(r.origin_kind, 'interactive') AS origin, count(*) AS runs
-FROM runs r
-WHERE __WHERE__
-GROUP BY 1
-ORDER BY 2 DESC
-"""
-
 TREND_DURATIONS = """
-SELECT extract(epoch FROM (r.updated_at - r.created_at)) AS seconds
+SELECT CASE
+           WHEN r.updated_at - r.created_at < interval '10 seconds' THEN 0
+           WHEN r.updated_at - r.created_at < interval '30 seconds' THEN 1
+           WHEN r.updated_at - r.created_at < interval '1 minute' THEN 2
+           WHEN r.updated_at - r.created_at < interval '3 minutes' THEN 3
+           WHEN r.updated_at - r.created_at < interval '10 minutes' THEN 4
+           ELSE 5
+       END AS bucket,
+       count(*) AS runs
 FROM runs r
 WHERE __WHERE__ AND r.status = 'success'
+GROUP BY 1
 """
 
 SKILL_USED_CTE = """

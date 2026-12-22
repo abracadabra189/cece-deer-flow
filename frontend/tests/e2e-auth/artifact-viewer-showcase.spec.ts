@@ -53,7 +53,10 @@ test.describe("standalone artifact viewer access", () => {
     );
 
     const frame = page.locator('iframe[title="Artifact preview"]');
-    await expect(frame).toHaveAttribute("sandbox", "allow-scripts allow-forms");
+    await expect(frame).toHaveAttribute(
+      "sandbox",
+      "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox",
+    );
     const report = frame.contentFrame();
     const overview = report.getByRole("link", {
       name: "Overview",

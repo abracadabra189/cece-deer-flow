@@ -162,7 +162,7 @@ DOCX 中按普通正文段落输出，Markdown 输出带语气标签的引用块
 
 ## 输出约定
 
-默认只生成 DOCX。按需指定 `--formats`，封面可用 `--cover-pair pair-01` 至 `pair-08` 或 `classic`。下方是全格式输出示意。
+明确要求 Word 时必须传 `--formats docx`，同时生成并交付 DOCX 和 PDF。只要求 PDF 时传 `--formats pdf`，只交付 PDF。未指定格式时省略该参数，默认只生成 DOCX。封面可用 `--cover-pair pair-01` 至 `pair-08` 或 `classic`。下方是全格式输出示意。
 
 ```
 outputs/<title>/

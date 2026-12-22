@@ -200,7 +200,7 @@ test.describe("Artifact viewer window", () => {
         const frame = viewer.locator('iframe[title="Artifact preview"]');
         await expect(frame).toHaveAttribute(
           "sandbox",
-          "allow-scripts allow-forms",
+          "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox",
         );
         await expect(frame).toHaveAttribute("src", /^data:text\/html[;,]/);
         await expect(

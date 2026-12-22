@@ -7,6 +7,7 @@ the read-only database.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 from datetime import date, datetime, timedelta
@@ -16,9 +17,11 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import auth as auth_module  # noqa: E402
+import app as ops_app  # noqa: E402
 import charts as charts_module  # noqa: E402
 import skills as skills_module  # noqa: E402
 from db import resolve_user_ids  # noqa: E402
+from starlette.requests import Request  # noqa: E402
 from pricing import estimate_run_cost, fmt_cost  # noqa: E402
 from queries import build_runs_filter  # noqa: E402
 from ui import (  # noqa: E402
@@ -44,6 +47,65 @@ from app import (  # noqa: E402
     watch_cell,
     with_org,
 )
+
+
+def test_home_renders_small_volume_summary_and_preserves_scope(monkeypatch) -> None:
+    today = datetime.now(ops_app.TZ).date()
+    cache_keys = []
+
+    async def mappings():
+        return {"owner": "operator"}, {}, {"owner": "测试用户"}, {}
+
+    async def org_ids():
+        return ["owner"], 1
+
+    async def cached(key, ttl, factory):
+        cache_keys.append(key)
+        return await factory()
+
+    async def fetch(sql, **params):
+        assert params["days"] == 7 and params["who_ids"] == "owner" and params["origin"] == "schedule"
+        assert "r.origin_kind = :origin" in sql and "r.user_id = ANY" in sql
+        if " AS stale" in sql:
+            query = "home_summary"
+        elif " AS finished" in sql:
+            query = "home_daily"
+        elif "LIMIT 5" in sql:
+            assert "t.display_name" in sql
+            query = "home_failures"
+        else:
+            assert "r.token_usage_by_model" in sql
+            query = "home_cost"
+        return {
+            "home_summary": [{"users": 1, "stale": 1}],
+            "home_daily": [
+                {"day": today, "runs": 3, "ok": 1, "bad": 1, "interrupted": 1, "finished": 3, "users": 1},
+                {"day": today - timedelta(days=2), "runs": 1, "ok": 1, "bad": 0, "interrupted": 0, "finished": 1, "users": 1},
+            ],
+            "home_failures": [
+                {"run_id": "failure-1", "created_at": datetime.now(ops_app.TZ), "status": "error", "error": "<failure>", "user_id": "owner", "title": "测试报告"},
+            ],
+            "home_cost": [],
+        }[query]
+
+    monkeypatch.setattr(ops_app, "user_code_map", mappings)
+    monkeypatch.setattr(ops_app, "org_member_ids", org_ids)
+    monkeypatch.setattr(ops_app, "cached", cached)
+    monkeypatch.setattr(ops_app, "fetch", fetch)
+    request = Request({"type": "http", "path": "/", "headers": [], "query_string": b"days=7&origin=schedule&org=1"})
+    response = asyncio.run(ops_app.trends(request, days=7, origin="schedule", org=1))
+    page = response.body.decode()
+
+    assert len(cache_keys) == 4 and all(key[1:] == (7, "", "owner", "schedule") for key in cache_keys)
+    assert '<div class="n">1</div><div class="k">活跃用户</div>' in page
+    assert '<div class="n">1</div><div class="k">失败与超时</div>' in page
+    assert "已结束 4 次" in page and "中断 1 次" in page
+    assert "/runs/failure-1?org=1" in page and "&lt;failure&gt;" in page
+    assert "/users?days=7&amp;origin=schedule&amp;org=1&amp;active=1" in page
+    assert "/usage?days=7&amp;origin=schedule&amp;org=1" in page
+    assert "/abnormal?days=7&amp;origin=schedule&amp;org=1&amp;view=performance#stale-runs" in page
+    assert page.count('class="chart-card"') == 2
+    assert f'<td>{(today - timedelta(days=1)):%m-%d}</td><td>0</td>' in page
 
 
 def test_fmt_duration() -> None:

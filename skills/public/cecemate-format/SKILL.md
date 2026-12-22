@@ -4,7 +4,7 @@ catalog_category: general_tool
 reference_cases: []
 starter_prompt: 请将我提供的内容整理为 CeCeMate 风格的正式报告，保留原始事实与数据口径。
 starter_references: []
-display_description: 通过标准化视觉体系、组件与交互规则，实现跨载体（报告、文档、网页、看板、H5）的一致性管控，减少沟通成本与重复设计，保障交付品质稳定，支撑规模化、可持续的内容与产品输出
+display_description: 通过标准化视觉体系、组件与交互规则，实现跨载体（报告、文档、网页、看板、H5）的一致性管控，减少沟通成本与重复设计，保障交付品质稳定，支撑规模化、可持续的内容与产品输出。
 example_queries:
   - cecemate-format_query1
   - cecemate-format_query2
@@ -43,12 +43,12 @@ icon_path: /images/skills/cecemate-format.svg
 
 ## 渲染与交付
 
-默认只出 DOCX。用户指定时追加 `--formats`，从 `md,html,docx,pdf` 只选所需格式，一次执行。
+明确要求 Word 时必须传 `--formats docx`，同时生成并交付 DOCX 和 PDF。只要求 PDF 时传 `--formats pdf`，只交付 PDF。未指定格式时省略该参数，默认只生成 DOCX。其他指定格式（md、html）按需用逗号合并，一次执行。
 
 ```bash
 python /mnt/skills/public/cecemate-format/scripts/render.py "/mnt/user-data/workspace/<名称>/content.json" --out "/mnt/user-data/outputs/<名称>"
 ```
 
-- 退出码 0 即已校验。立即调用 `present_files` 交付返回路径中的所需文件。不要回读全文、检查报告、解包、重复校验或逐页预览。
+- 退出码 0 即已校验。立即调用 `present_files` 交付所有返回的成品路径。不要回读全文、检查报告、解包、重复校验或逐页预览。
 - 仅用户要求视觉验收或已有明确版式缺陷时定点查看，最多封面、目录及一页相关正文。正常续表、留白无需重做。
 - 失败只看对应错误与相关片段，修正后仅重试失败格式一次。不跳过校验、不手写成品。仍失败说明原因，只交付已验证的文件，必要时提供已核验正文。

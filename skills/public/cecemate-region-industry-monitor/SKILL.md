@@ -1,7 +1,7 @@
 ---
 name: cecemate-region-industry-monitor
 display_name: 区域产业发展监测报告
-display_description: 对指定区域、指定产业生成产业发展监测报告，覆盖产业政策、优质主体、重点环节与区域对标等分析内容，支持 HTML、Word 等多类交付物。
+display_description: 对指定区域、产业生成产业发展监测报告，覆盖产业政策、重点环节与区域对标等分析内容。
 catalog_category: business_scenario
 icon_path: /images/skills/region-industry-monitor.svg
 example_queries:

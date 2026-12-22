@@ -614,6 +614,7 @@ def _check_compliance(
 ) -> list[dict[str, str]]:
     violations: list[dict[str, str]] = []
     body_only = re.sub(r"<style>.*?</style>", "", html_text, flags=re.S)
+    body_only = re.sub(r"<script>.*?</script>", "", body_only, flags=re.S)
     # Exclude fixed platform grade definition table (.def) from G2 negative-word scanning
     scan_html = re.sub(r'<div class="def">.*?</table></div>', "", body_only, flags=re.S)
     main_plain = re.sub(r"<[^>]+>", " ", scan_html)
@@ -1832,6 +1833,29 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
         "</footer>"
     )
 
+    toc_script = (
+        "<script>(function(){"
+        "var nav=document.querySelector('nav.toc'),tocPage=document.querySelector('.tocpage');"
+        "if(!nav)return;"
+        "var links=Array.prototype.slice.call(nav.querySelectorAll('a[href^=\"#\"]'));"
+        "var secs=links.map(function(a){return document.getElementById(a.getAttribute('href').slice(1));}).filter(Boolean);"
+        "var ticking=false;"
+        "function update(){"
+        "ticking=false;"
+        "var show=tocPage?(tocPage.getBoundingClientRect().bottom<=0):(window.scrollY>360);"
+        "nav.classList.toggle('is-visible',show);"
+        "var cur='';"
+        "for(var i=0;i<secs.length;i++){if(secs[i].getBoundingClientRect().top<=88)cur=secs[i].id;}"
+        "if(!cur&&secs.length&&show)cur=secs[0].id;"
+        "links.forEach(function(a){a.classList.toggle('active',a.getAttribute('href')==='#'+cur);});"
+        "}"
+        "function onScroll(){if(!ticking){ticking=true;requestAnimationFrame(update);}}"
+        "window.addEventListener('scroll',onScroll,{passive:true});"
+        "window.addEventListener('resize',onScroll,{passive:true});"
+        "update();"
+        "})();</script>"
+    )
+
     full_html = (
         "<!DOCTYPE html>\n"
         '<html lang="zh-CN">\n<head>\n<meta charset="UTF-8">\n'
@@ -1841,7 +1865,7 @@ def render_html(data_dir: Path, editorial: dict[str, Any], output_path: Path) ->
         f"{cover_html}\n{toc_page}\n{sticky_nav}\n"
         f'{"".join(c0_parts)}\n{"".join(c2_parts)}\n{"".join(c1_parts)}\n'
         f'{"".join(c3_parts)}\n{"".join(c4_parts)}\n{"".join(c5_parts)}\n{footer_html}\n'
-        "</div>\n</body>\n</html>\n"
+        f"</div>\n{toc_script}\n</body>\n</html>\n"
     )
 
     violations = _check_compliance(full_html, cover_html, figs.n, editorial)

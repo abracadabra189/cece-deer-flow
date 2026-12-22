@@ -100,7 +100,32 @@ def test_featured_skills_use_first_example_and_filter_unavailable_skills(monkeyp
     assert response.status_code == 200
     cards = response.json()["featured_skills"]
     assert [(card["skill_name"], card["prompt"]) for card in cards] == [(weekly.name, "First example")]
-    assert cards[0]["background_image_path"].endswith("/1.png")
+    assert cards[0]["background_image_path"].endswith("/early-stage-project-weekly-background.png")
+
+
+def test_featured_skills_include_business_opportunities_when_visible(monkeypatch):
+    app = _make_app(system_role="user")
+    names = [
+        "cecemate-early-stage-project-weekly",
+        "cecemate-region-industry-monitor",
+        "cecemate-enterprise-risk-report",
+        "cece-hydc-data",
+    ]
+    skills = [SimpleNamespace(name=name, enabled=True, example_queries=[f"Example for {name}"]) for name in names]
+    monkeypatch.setattr(skills_router, "_load_user_skills", lambda config: skills)
+
+    async def filter_visible(request, config, candidates):
+        return candidates
+
+    monkeypatch.setattr(skills_router, "_filter_visible_skills", filter_visible)
+    with TestClient(app) as client:
+        response = client.get("/api/skills/featured")
+
+    assert response.status_code == 200
+    cards = response.json()["featured_skills"]
+    assert [card["skill_name"] for card in cards] == names
+    assert cards[-1]["name"] == "商机清单"
+    assert cards[-1]["prompt"] == "Example for cece-hydc-data"
 
 
 def test_non_admin_upload_is_rejected_before_multipart_parsing(monkeypatch):
