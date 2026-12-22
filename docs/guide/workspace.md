@@ -58,6 +58,13 @@ cannot identify it. Choosing a new template cancels the current polish request.
 
 ### Run status in the sidebar
 
+In CeCeMate, pinned and recent chats show a blue ring while the open chat
+is generating a reply or the server reports a busy, queued or running chat.
+Hover over a truncated title to scroll to the end. Move the pointer away to
+return to the start. Reduced motion keeps the ring and titles still.
+
+#### Additional run markers
+
 Set the top-level `sidebar_run_status` key to `true` in `config.yaml` and
 refresh the workspace to show these markers. It is off by default. Turning it
 off preserves the original unread indicators and does not affect scheduling.

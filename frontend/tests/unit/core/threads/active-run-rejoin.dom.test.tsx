@@ -8,7 +8,7 @@ import { AuthQueryScopeContext } from "@/core/auth/query-scope";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
 import { DEFAULT_LOCAL_SETTINGS } from "@/core/settings/local";
-import { useThreadStream } from "@/core/threads/hooks";
+import { useLiveThreadId, useThreadStream } from "@/core/threads/hooks";
 
 type StreamOptions = {
   threadId?: string;
@@ -141,6 +141,32 @@ function renderThread(threadId: string | null = "thread-1", account?: string) {
   );
   return { queryClient, ...rendered };
 }
+
+test("the sidebar follows the live stream across switches and clears on finish or unmount", async () => {
+  apiMockState.listRuns.mockResolvedValue([]);
+  streamMockState.isLoading = true;
+  const { queryClient, rerender, unmount } = renderThread();
+  const sidebar = renderHook(useLiveThreadId, {
+    wrapper: createWrapper(queryClient),
+  });
+  await flushFrames();
+  expect(sidebar.result.current).toBe("thread-1");
+
+  streamMockState.isLoading = false;
+  rerender({ activeThreadId: "thread-1" });
+  await flushFrames();
+  expect(sidebar.result.current).toBeNull();
+
+  streamMockState.isLoading = true;
+  rerender({ activeThreadId: "thread-2" });
+  await flushFrames();
+  expect(sidebar.result.current).toBe("thread-2");
+  unmount();
+  await flushFrames();
+  expect(sidebar.result.current).toBeNull();
+  sidebar.unmount();
+  queryClient.clear();
+});
 
 test("keeps the local stream connected when a new chat receives its thread ID", async () => {
   const { unmount } = renderThread(null);
