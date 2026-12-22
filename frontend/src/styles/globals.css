@@ -973,8 +973,22 @@ html.cecemate-sidebar-resizing * {
   color: inherit !important;
   font-weight: inherit !important;
 }
-.home-nav [data-sidebar="menu-item"]:hover [data-sidebar="menu-button"] {
-  padding-right: 25px;
+.home-task-title {
+  flex: 1;
+  container-type: inline-size;
+}
+@keyframes home-task-title-scroll {
+  to {
+    transform: translateX(min(0px, 100cqi - 100%));
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .home-nav [data-sidebar="menu-item"]:hover .home-task-title > span,
+  .home-nav [data-sidebar="menu-button"]:focus-visible .home-task-title > span {
+    display: block;
+    width: max-content;
+    animation: home-task-title-scroll 4s linear 0.5s forwards;
+  }
 }
 .home-task-status {
   width: 12px;
@@ -983,6 +997,9 @@ html.cecemate-sidebar-resizing * {
   flex: none;
   margin-left: auto;
   object-fit: contain;
+}
+.home-task-running {
+  padding: 0;
 }
 .home-pinned-tasks {
   margin-bottom: 16px;
@@ -1617,7 +1634,14 @@ html.cecemate-sidebar-resizing * {
 .home-nav [data-sidebar="menu-button"]:has(.home-task-status) {
   padding-right: 0;
 }
-.home-nav [data-sidebar="menu-item"]:hover .home-task-status {
+.home-nav
+  [data-sidebar="menu-item"]:is(:hover, :focus-within)
+  [data-sidebar="menu-button"] {
+  padding-right: 25px;
+}
+.home-nav
+  [data-sidebar="menu-item"]:is(:hover, :focus-within)
+  .home-task-status:not(.home-task-running) {
   visibility: hidden;
 }
 .cece-ui .cecemate-composer .cecemate-composer-footer {

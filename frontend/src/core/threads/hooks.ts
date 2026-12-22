@@ -5,6 +5,7 @@ import {
   type QueryClient,
   type InfiniteData,
   type QueryFilters,
+  skipToken,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -2133,6 +2134,17 @@ function isThreadMissingError(error: unknown): boolean {
   return status === 403 || status === 404;
 }
 
+// A list refresh can report idle while the open chat is still streaming.
+// Keep the live stream separate from the account's paginated server snapshots.
+const LIVE_THREAD_KEY = ["live-thread-id"] as const;
+
+export function useLiveThreadId() {
+  return useQuery<string | null>({
+    queryKey: LIVE_THREAD_KEY,
+    queryFn: skipToken,
+  }).data;
+}
+
 export function useThreadStream({
   threadId,
   displayThreadId,
@@ -4031,6 +4043,20 @@ export function useThreadStream({
     messages: mergedMessages,
   } as typeof thread;
 
+  const liveThreadId =
+    !hiddenFromThreadLists && mergedThread.isLoading
+      ? activeStreamThreadId
+      : null;
+  useEffect(() => {
+    if (!liveThreadId) return;
+    queryClient.setQueryData(LIVE_THREAD_KEY, liveThreadId);
+    return () => {
+      queryClient.setQueryData<string | null>(LIVE_THREAD_KEY, (current) =>
+        current === liveThreadId ? null : current,
+      );
+    };
+  }, [liveThreadId, queryClient]);
+
   return {
     thread: mergedThread,
     pendingUsageMessages,
@@ -4428,6 +4454,14 @@ function applyStreamedThreadTitle(
     .finally(() => setThreadTitleInCaches(queryClient, threadId, title));
 }
 
+export function isThreadRunning(thread: AgentThread) {
+  return (
+    thread.status === "busy" ||
+    thread.execution_status === "running" ||
+    thread.execution_status === "queued"
+  );
+}
+
 export function useInfiniteThreads(
   params: InfiniteThreadsParams = {
     sortBy: "updated_at",
@@ -4463,12 +4497,7 @@ export function useInfiniteThreads(
     // chat. Refresh its shared list, not one runs endpoint per sidebar row.
     refetchInterval: (query) =>
       watchExecution &&
-      query.state.data?.pages.some((page) =>
-        page.threads.some(
-          ({ execution_status }) =>
-            execution_status === "running" || execution_status === "queued",
-        ),
-      )
+      query.state.data?.pages.some((page) => page.threads.some(isThreadRunning))
         ? THREAD_SEARCH_REFETCH_INTERVAL_MS
         : false,
     refetchIntervalInBackground: false,

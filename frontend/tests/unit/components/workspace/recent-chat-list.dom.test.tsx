@@ -245,7 +245,7 @@ test("the home search replaces its heading, filters recent tasks and closes on E
   expect(screen.getAllByRole("link")).toHaveLength(4);
 });
 
-test("home rows only show a status icon for failed threads", async () => {
+test("home rows show running and error markers, leaving idle and interrupted rows clear", async () => {
   const statuses = ["busy", "interrupted", "error", "idle"] as const;
   renderList(
     "zh-CN",
@@ -259,7 +259,26 @@ test("home rows only show a status icon for failed threads", async () => {
   expect(
     await within(rowLink("2")).findByRole("img", { name: "出错" }),
   ).toBeTruthy();
-  for (const index of ["0", "1", "3"]) {
+  const spinner = within(rowLink("0")).getByRole("img", { name: "运行中" });
+  expect(spinner.classList.contains("motion-safe:animate-spin")).toBe(true);
+  for (const index of ["1", "3"]) {
     expect(within(rowLink(index)).queryByRole("img")).toBeNull();
   }
+});
+
+test("home pinned and recent tasks show active runs even with idle thread snapshots", () => {
+  renderList("zh-CN", null, true, [
+    {
+      ...thread("a", "置顶", { deerflow_pinned: true }, false),
+      execution_status: "running",
+    },
+    { ...thread("b", "最近", {}, false), execution_status: "queued" },
+    { ...thread("c", "完成", {}, false), execution_status: "completed" },
+  ]);
+  for (const id of ["a", "b"]) {
+    expect(
+      within(rowLink(id)).getByRole("img", { name: "运行中" }),
+    ).toBeTruthy();
+  }
+  expect(within(rowLink("c")).queryByRole("img")).toBeNull();
 });

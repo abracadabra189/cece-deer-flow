@@ -10,6 +10,11 @@ import {
 } from "@testing-library/react";
 
 import * as inlineReferenceUtils from "@/components/workspace/mentions/inline-references";
+import {
+  editedSkillMetadata,
+  legacySkillTitle,
+  prepareSkillMessage,
+} from "@/components/workspace/mentions/message-skills";
 import { MessageListItem } from "@/components/workspace/messages/message-list-item";
 import type { BackgroundTask } from "@/core/background-tasks";
 import { I18nContext } from "@/core/i18n/context";
@@ -125,7 +130,11 @@ describe("MessageListItem skill-reference copy", () => {
       },
     } as unknown as Message;
 
-    renderRow(message, { showCopyButton: true });
+    const { container } = renderRow(message, { showCopyButton: true });
+    expect(
+      container.querySelector(".cecemate-reference-chip")?.textContent,
+    ).toBe("早期科技项目投资周报");
+    expect(container.textContent).not.toContain("@早期科技项目投资周报");
     await act(async () => {
       fireEvent.click(
         screen.getByRole("button", { name: enUS.clipboard.copyToClipboard }),
@@ -139,6 +148,107 @@ describe("MessageListItem skill-reference copy", () => {
         "早期科技项目投资周报",
       )} 帮我生成一级市场融资看板`,
     );
+  });
+
+  it("restores multiple inline chips, keeps typed @text and copies them in order", async () => {
+    const first = inlineReferenceUtils.referenceToken("skill", "a", "行业报告");
+    const second = inlineReferenceUtils.referenceToken(
+      "skill",
+      "b",
+      "数据分析",
+    );
+    const draft = `${first} 请联系 @行业报告 并用 ${second} 分析`;
+    const prepared = prepareSkillMessage(
+      draft,
+      inlineReferenceUtils.inlineReferences(draft),
+    );
+    expect(prepared.text).toBe("请联系 @行业报告 并用 分析");
+    const { container } = renderRow(
+      {
+        ...makeMessage("human"),
+        content: prepared.text,
+        additional_kwargs: prepared.metadata,
+      } as Message,
+      { showCopyButton: true },
+    );
+    const chips = container.querySelectorAll(".cecemate-reference-chip");
+    expect(Array.from(chips, (chip) => chip.textContent)).toEqual([
+      "行业报告",
+      "数据分析",
+    ]);
+    expect(container.textContent).toContain("请联系 @行业报告 并用 ");
+    expect(
+      container.querySelector(".cecemate-reference-chip button"),
+    ).toBeNull();
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: enUS.clipboard.copyToClipboard }),
+      );
+    });
+    expect(richCopyCalls).toHaveBeenCalledExactlyOnceWith(draft);
+    expect(
+      editedSkillMetadata(
+        {
+          ...makeMessage("human"),
+          content: prepared.text,
+          additional_kwargs: prepared.metadata,
+        } as Message,
+        "改写的问题",
+      ),
+    ).toMatchObject({
+      skill_references: ["a", "b"],
+      skill_mentions: [
+        { id: "a", offset: 0 },
+        { id: "b", offset: 0 },
+      ],
+    });
+  });
+
+  it("does not repeat a skill-only fallback label or convert ordinary text into a chip", () => {
+    const token = inlineReferenceUtils.referenceToken("skill", "a", "行业报告");
+    const prepared = prepareSkillMessage(
+      token,
+      inlineReferenceUtils.inlineReferences(token),
+    );
+    const { container } = renderRow(
+      {
+        ...makeMessage("human"),
+        content: prepared.text,
+        additional_kwargs: prepared.metadata,
+      } as Message,
+      { showCopyButton: false },
+    );
+    expect(container.textContent).toBe("行业报告");
+    const plain = renderRow(
+      { ...makeMessage("human"), content: "@行业报告 请分析" } as Message,
+      { showCopyButton: false },
+    );
+    expect(
+      plain.container.querySelector(".cecemate-reference-chip"),
+    ).toBeNull();
+    expect(plain.container.textContent).toBe("@行业报告 请分析");
+  });
+
+  it("shortens a legacy prompt title only when it matches a selected skill and the first question", () => {
+    const content = "@research 分析 @同事 发来的文件";
+    const message = {
+      ...makeMessage("human"),
+      content,
+      additional_kwargs: { skill_references: ["research"] },
+    } as Message;
+    expect(legacySkillTitle(content, message, [])).toBe(
+      "分析 @同事 发来的文件",
+    );
+    expect(legacySkillTitle("@research 自定义标题", message, [])).toBe(
+      "@research 自定义标题",
+    );
+    expect(
+      legacySkillTitle(
+        content,
+        { ...message, additional_kwargs: {} } as Message,
+        [],
+      ),
+    ).toBe(content);
   });
 });
 

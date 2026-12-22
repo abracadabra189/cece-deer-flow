@@ -1,5 +1,6 @@
 "use client";
 
+import { skipToken, useQuery } from "@tanstack/react-query";
 import {
   Download,
   FileJson,
@@ -56,7 +57,9 @@ import { isStaticWebsiteOnly } from "@/core/static-mode";
 import { exportThread, type ThreadExportFormat } from "@/core/threads/export";
 import {
   fetchThreadExportMessages,
+  isThreadRunning,
   useInfiniteThreads,
+  useLiveThreadId,
   useMoveThreadToProject,
   usePinThread,
   useRenameThread,
@@ -78,6 +81,10 @@ import { env } from "@/env";
 import { isIMEComposing } from "@/lib/ime";
 import { cn } from "@/lib/utils";
 
+import {
+  LEGACY_SKILL_TITLES,
+  type LegacySkillTitles,
+} from "./mentions/message-skills";
 import { MoveToProjectMenu, NewProjectDialog } from "./move-to-project-menu";
 import {
   ThreadOriginIcon,
@@ -95,6 +102,7 @@ import { VirtualThreadList } from "./thread-list-virtualizer";
 export function ThreadSidebarItem({
   thread,
   isActive,
+  isStreaming = false,
   branchEntry,
   recentThreadId,
   home = false,
@@ -102,6 +110,7 @@ export function ThreadSidebarItem({
   home?: boolean;
   thread: AgentThread;
   isActive: boolean;
+  isStreaming?: boolean;
   branchEntry?: ThreadBranchEntry | undefined;
   recentThreadId?: string | undefined;
 }) {
@@ -241,7 +250,8 @@ export function ThreadSidebarItem({
   // The open thread is being read, so it never shows the dot (the chat page
   // clears its server-side unread state).
   const unread = thread.unread === true && !isActive;
-  const showFailureIcon = home && thread.status === "error";
+  const running = home && (isStreaming || isThreadRunning(thread));
+  const showFailureIcon = home && !running && thread.status === "error";
   const rowLabel = unread
     ? unreadLabelOfThread(branchLabel ?? title, t, origin)
     : branchLabel;
@@ -283,10 +293,11 @@ export function ThreadSidebarItem({
           <span
             className={cn(
               "min-w-0 truncate",
+              home && "home-task-title",
               home && isActive && "home-task-active-label",
             )}
           >
-            {title}
+            {home ? <span>{title}</span> : title}
           </span>
           {(channelSource !== null || (unread && !home)) && (
             <span className="ml-auto inline-flex shrink-0 items-center gap-1.5">
@@ -300,6 +311,15 @@ export function ThreadSidebarItem({
               )}
               {unread && !home && <ThreadUnreadDot />}
             </span>
+          )}
+          {running && (
+            <Image
+              alt={t.usage.running}
+              className="home-task-status home-task-running motion-safe:animate-spin"
+              height={12}
+              src="/images/cecemate-home/task-busy.svg"
+              width={12}
+            />
           )}
           {showFailureIcon && (
             <Image
@@ -509,6 +529,7 @@ export function RecentChatList({ home = false }: { home?: boolean } = {}) {
   const [expanded, setExpanded] = useState(true);
   const searchButton = useRef<HTMLButtonElement>(null);
   const listVisible = !home || searching || expanded;
+  const liveThreadId = useLiveThreadId();
   const { t } = useI18n();
   const { thread_id: threadIdFromPath } = useParams<{
     thread_id: string;
@@ -521,17 +542,37 @@ export function RecentChatList({ home = false }: { home?: boolean } = {}) {
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
-  } = useInfiniteThreads({
-    ...(home && searchTerm && query.trim() && !isStaticWebsiteOnly()
-      ? { query: searchTerm }
-      : {}),
-    archived:
-      env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ? undefined : false,
-  });
-  const threadListModel = useMemo(
-    () => buildThreadListModel(infiniteThreads?.pages ?? []),
-    [infiniteThreads?.pages],
+  } = useInfiniteThreads(
+    {
+      ...(home && searchTerm && query.trim() && !isStaticWebsiteOnly()
+        ? { query: searchTerm }
+        : {}),
+      archived:
+        env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ? undefined : false,
+    },
+    { watchExecution: home && !isStaticWebsiteOnly() },
   );
+  const { data: legacyTitles } = useQuery<LegacySkillTitles>({
+    queryKey: LEGACY_SKILL_TITLES,
+    queryFn: skipToken,
+  });
+  const threadListModel = useMemo(() => {
+    const pages = infiniteThreads?.pages ?? [];
+    if (!home || !legacyTitles) return buildThreadListModel(pages);
+    return buildThreadListModel(
+      pages.map((page) =>
+        page.map((thread) => {
+          const verified = legacyTitles[thread.thread_id];
+          if (!verified || verified.original !== thread.values?.title)
+            return thread;
+          return {
+            ...thread,
+            values: { ...thread.values, title: verified.title },
+          };
+        }),
+      ),
+    );
+  }, [home, infiniteThreads?.pages, legacyTitles]);
   const { threads } = threadListModel;
   const displayedThreads = useMemo(() => {
     if (
@@ -627,6 +668,7 @@ export function RecentChatList({ home = false }: { home?: boolean } = {}) {
                 thread={thread}
                 home
                 isActive={thread.thread_id === threadIdFromPath}
+                isStreaming={thread.thread_id === liveThreadId}
                 branchEntry={pinnedBranchList.entriesById.get(thread.thread_id)}
                 recentThreadId={threads[0]?.thread_id}
               />
@@ -724,6 +766,7 @@ export function RecentChatList({ home = false }: { home?: boolean } = {}) {
                     thread={thread}
                     home={home}
                     isActive={thread.thread_id === threadIdFromPath}
+                    isStreaming={thread.thread_id === liveThreadId}
                     branchEntry={branchList.entriesById.get(thread.thread_id)}
                     recentThreadId={threads[0]?.thread_id}
                   />
