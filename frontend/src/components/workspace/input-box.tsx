@@ -221,6 +221,7 @@ import {
   type MentionPickerHandle,
   type MentionSelection,
 } from "./mentions/mention-picker";
+import { prepareSkillMessage } from "./mentions/message-skills";
 import { getMentionQuery, type MentionQuery } from "./mentions/query";
 import { useThread } from "./messages/context";
 import {
@@ -1800,14 +1801,13 @@ export function InputBox({
           })),
         ...artifactFiles,
       ];
-      const skillReferences = [
-        ...new Set(
-          inlineReferences(textInput.value)
-            .filter((ref) => ref.kind === "skill")
-            .map((ref) => ref.id),
-        ),
-      ];
-      if (skillReferences.length > MAX_EXPLICIT_SKILLS) {
+      const skillMessage = currentReferences.some((ref) => ref.kind === "skill")
+        ? prepareSkillMessage(textInput.value, currentReferences)
+        : null;
+      if (
+        (skillMessage?.metadata.skill_references.length ?? 0) >
+        MAX_EXPLICIT_SKILLS
+      ) {
         toast.warning(t.inputBox.mentionMultipleSkills);
         return Promise.reject(new Error("Too many skill references."));
       }
@@ -1835,9 +1835,7 @@ export function InputBox({
         ...(WEB_SEARCH_AVAILABLE && webSearchEnabled
           ? { web_search_enabled: true }
           : {}),
-        ...(skillReferences.length
-          ? { skill_references: skillReferences }
-          : {}),
+        ...skillMessage?.metadata,
         ...(quotes.length ? buildReferenceMessageMetadata(quoteContexts) : {}),
         ...(referenceIds.length
           ? buildConversationReferenceMetadata(activeConversations)
@@ -1900,7 +1898,10 @@ export function InputBox({
       };
       const submit = () => {
         setRunUsageSubmissionKey((key) => key + 1);
-        return onSubmit?.(message, submitOptions);
+        return onSubmit?.(
+          skillMessage ? { ...message, text: skillMessage.text } : message,
+          submitOptions,
+        );
       };
 
       // Guard against submitting before the initial model auto-selection

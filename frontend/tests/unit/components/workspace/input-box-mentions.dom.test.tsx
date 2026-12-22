@@ -820,10 +820,22 @@ describe("unified composer mentions", () => {
     );
     fireEvent.keyDown(editor, { key: "Enter" });
     await waitFor(() => expect(submit).toHaveBeenCalled());
-    expect(submit.mock.calls[0]![0].text).toBe("Use @research  carefully");
+    expect(submit.mock.calls[0]![0].text).toBe("Use carefully");
+    expect(submit.mock.calls[0]![1].additionalKwargs.skill_mentions).toEqual([
+      { id: "research", label: "research", offset: 4 },
+    ]);
     expect(submit.mock.calls[0]![1].additionalKwargs.skill_references).toEqual([
       "research",
     ]);
+  });
+  it("sends a skill-only prompt with its label as a nonempty fallback", async () => {
+    const submit = rs.fn();
+    saveDraft("skill-only", referenceToken("skill", "research", "research"));
+    const { container } = renderComposer("skill-only", submit);
+    fireEvent.submit(container.querySelector("form")!);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]![0].text).toBe("research");
+    expect(submit.mock.calls[0]![1].additionalKwargs.skill_only).toBe(true);
   });
   it("leaves emails and cancelled or composing queries as text", () => {
     const { container } = renderComposer();
@@ -1023,7 +1035,7 @@ describe("reference review regressions", () => {
     expect(submit.mock.calls[0]![1].conversationReferences).toBeUndefined();
     expect(submit.mock.calls[0]![0].text).toContain("@Writer brief");
   });
-  it("keeps the original template field when disabled references on both sides are flattened", async () => {
+  it("sends a filled template field when disabled references on both sides are flattened", async () => {
     capability.enabled = false;
     const threadId = "disabled-template-refs";
     const key = buildComposerDraftKey({ userId: "user-1", threadId });
@@ -1033,22 +1045,30 @@ describe("reference review regressions", () => {
     saveDraft(threadId, text, {
       suggestionPlaceholder: { start, end: start + field.length, text: field },
     });
-    const warn = rs.spyOn(toast, "warning");
     const submit = rs.fn();
     const { container } = renderComposer(threadId, submit);
     const normalized = "@Brief [topic] research [topic] @Notes";
-    const normalizedStart = normalized.lastIndexOf(field);
-
     await waitFor(() =>
       expect(readComposerDraft(window.sessionStorage, key)).toMatchObject({
         text: normalized,
-        suggestionPlaceholder: {
-          start: normalizedStart,
-          end: normalizedStart + field.length,
-          text: field,
-        },
       }),
     );
+    expect(
+      readComposerDraft(window.sessionStorage, key)?.suggestionPlaceholder,
+    ).toBeUndefined();
+    fireEvent.submit(container.querySelector("form")!);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]![0].text).toBe(normalized);
+  });
+  it("still blocks an empty template field after a selected skill", async () => {
+    const warn = rs.spyOn(toast, "warning");
+    const submit = rs.fn();
+    const threadId = "skill-empty-field";
+    saveDraft(
+      threadId,
+      referenceToken("skill", "research", "research") + " research []",
+    );
+    const { container } = renderComposer(threadId, submit);
     fireEvent.submit(container.querySelector("form")!);
     await waitFor(() =>
       expect(warn).toHaveBeenCalledWith(
@@ -1357,9 +1377,7 @@ describe("reference discovery failures and polish round trips", () => {
     );
     fireEvent.submit(container.querySelector("form")!);
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
-    expect(submit.mock.calls[0]![0].text).toBe(
-      "Use @research-tools first, then @research.",
-    );
+    expect(submit.mock.calls[0]![0].text).toBe("Use first, then.");
     expect(submit.mock.calls[0]![1].additionalKwargs.skill_references).toEqual([
       "research-tools",
       "research",

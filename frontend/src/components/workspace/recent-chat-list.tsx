@@ -1,5 +1,6 @@
 "use client";
 
+import { skipToken, useQuery } from "@tanstack/react-query";
 import {
   Download,
   FileJson,
@@ -80,6 +81,10 @@ import { env } from "@/env";
 import { isIMEComposing } from "@/lib/ime";
 import { cn } from "@/lib/utils";
 
+import {
+  LEGACY_SKILL_TITLES,
+  type LegacySkillTitles,
+} from "./mentions/message-skills";
 import { MoveToProjectMenu, NewProjectDialog } from "./move-to-project-menu";
 import {
   ThreadOriginIcon,
@@ -547,10 +552,27 @@ export function RecentChatList({ home = false }: { home?: boolean } = {}) {
     },
     { watchExecution: home && !isStaticWebsiteOnly() },
   );
-  const threadListModel = useMemo(
-    () => buildThreadListModel(infiniteThreads?.pages ?? []),
-    [infiniteThreads?.pages],
-  );
+  const { data: legacyTitles } = useQuery<LegacySkillTitles>({
+    queryKey: LEGACY_SKILL_TITLES,
+    queryFn: skipToken,
+  });
+  const threadListModel = useMemo(() => {
+    const pages = infiniteThreads?.pages ?? [];
+    if (!home || !legacyTitles) return buildThreadListModel(pages);
+    return buildThreadListModel(
+      pages.map((page) =>
+        page.map((thread) => {
+          const verified = legacyTitles[thread.thread_id];
+          if (!verified || verified.original !== thread.values?.title)
+            return thread;
+          return {
+            ...thread,
+            values: { ...thread.values, title: verified.title },
+          };
+        }),
+      ),
+    );
+  }, [home, infiniteThreads?.pages, legacyTitles]);
   const { threads } = threadListModel;
   const displayedThreads = useMemo(() => {
     if (

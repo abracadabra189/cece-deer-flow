@@ -15,6 +15,12 @@ import {
 } from "@/components/workspace/input-box";
 import { KnowledgeScopeSelector } from "@/components/workspace/knowledge-scope-selector";
 import {
+  editedSkillMetadata,
+  LEGACY_SKILL_TITLES,
+  legacySkillTitle,
+  type LegacySkillTitles,
+} from "@/components/workspace/mentions/message-skills";
+import {
   MessageList,
   MESSAGE_LIST_DEFAULT_PADDING_BOTTOM,
 } from "@/components/workspace/messages";
@@ -67,6 +73,7 @@ import { useThreadScheduledTaskEvents } from "@/core/scheduled-tasks/events";
 import { useScheduleToolResultRefresh } from "@/core/scheduled-tasks/hooks";
 import { useThreadSettings } from "@/core/settings";
 import { resolveThreadContext, selectThreadModel } from "@/core/settings/store";
+import { useSkills } from "@/core/skills/hooks";
 import { createThread } from "@/core/threads/api";
 import {
   useBranchThread,
@@ -232,6 +239,32 @@ export default function ChatPage() {
   });
 
   const hasThreadMessages = thread.messages.length > 0;
+  const { skills } = useSkills();
+  const rawTitle = threadMetadata.data?.values?.title || thread.values.title;
+  const firstPrompt =
+    rawTitle?.includes("@") && !hasMoreHistory
+      ? thread.messages.find(
+          (message) =>
+            message.type === "human" && !isHiddenFromUIMessage(message),
+        )
+      : undefined;
+  const displayTitle = useMemo(
+    () =>
+      firstPrompt && rawTitle
+        ? legacySkillTitle(rawTitle, firstPrompt, skills)
+        : rawTitle,
+    [firstPrompt, rawTitle, skills],
+  );
+  useEffect(() => {
+    if (!rawTitle || !displayTitle || displayTitle === rawTitle) return;
+    queryClient.setQueryData<LegacySkillTitles>(
+      LEGACY_SKILL_TITLES,
+      (previous) => ({
+        ...previous,
+        [threadId]: { original: rawTitle, title: displayTitle },
+      }),
+    );
+  }, [displayTitle, queryClient, rawTitle, threadId]);
   // A schedule_task result refreshes the header button and cards at once.
   useScheduleToolResultRefresh(isMock ? null : threadId, thread.messages);
 
@@ -558,16 +591,27 @@ export default function ChatPage() {
     [regenerateMessage, threadId],
   );
   const handleEditAndRegenerate = useCallback(
-    (messageId: string, replacementText: string) =>
-      editAndRegenerateMessage(
-        threadId,
-        messageId,
-        replacementText,
-        currentKnowledgeScopeSnapshot
+    (messageId: string, replacementText: string) => {
+      const source = thread.messages.find(
+        (message) => message.id === messageId,
+      );
+      // The edit endpoint only recognizes literal @names in edited text.
+      // Keep structured skills attached when editing the question alone.
+      const skillMetadata =
+        source && editedSkillMetadata(source, replacementText);
+      return editAndRegenerateMessage(threadId, messageId, replacementText, {
+        ...(currentKnowledgeScopeSnapshot
           ? { [KNOWLEDGE_SCOPE_KEY]: currentKnowledgeScopeSnapshot }
-          : undefined,
-      ),
-    [currentKnowledgeScopeSnapshot, editAndRegenerateMessage, threadId],
+          : {}),
+        ...skillMetadata,
+      });
+    },
+    [
+      currentKnowledgeScopeSnapshot,
+      editAndRegenerateMessage,
+      thread.messages,
+      threadId,
+    ],
   );
   const handleBranchTurn = useCallback(
     async (messageId: string, messageIds: string[]) => {
@@ -674,7 +718,7 @@ export default function ChatPage() {
                     className="cecemate-chat-title"
                     threadId={threadId}
                     thread={thread}
-                    canonicalTitle={threadMetadata.data?.values?.title}
+                    canonicalTitle={displayTitle}
                   />
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
