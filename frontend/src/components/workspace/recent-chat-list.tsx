@@ -94,6 +94,25 @@ import {
 import { useThreadDeleteDialog } from "./thread-delete-dialog";
 import { VirtualThreadList } from "./thread-list-virtualizer";
 
+const TITLE_SCROLL_PIXELS_PER_SECOND = 40;
+
+function watchTitleScrollSpeed(title: HTMLSpanElement) {
+  const text = title.firstElementChild;
+  if (!text) return;
+  // The actions appearing on hover also change the available width.
+  const observer = new ResizeObserver(() => {
+    const overflow =
+      text.getBoundingClientRect().width - title.getBoundingClientRect().width;
+    title.style.setProperty(
+      "--title-scroll-duration",
+      `${Math.max(0, overflow) / TITLE_SCROLL_PIXELS_PER_SECOND}s`,
+    );
+  });
+  observer.observe(title);
+  observer.observe(text);
+  return () => observer.disconnect();
+}
+
 /**
  * A single thread row in the sidebar: link + hover action menu (pin, rename,
  * share, export, delete) + rename dialog. Shared by the flat recent-chat list
@@ -132,6 +151,9 @@ export function ThreadSidebarItem({
   const [newTaskGroupDialogOpen, setNewTaskGroupDialogOpen] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const [exporting, setExporting] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const trackTitle = home && (hovered || focused);
 
   const handleRenameSubmit = useCallback(() => {
     if (renameValue.trim()) {
@@ -257,10 +279,21 @@ export function ThreadSidebarItem({
     : branchLabel;
 
   return (
-    <SidebarMenuItem className="group/side-menu-item">
+    <SidebarMenuItem
+      className="group/side-menu-item"
+      onMouseEnter={home ? () => setHovered(true) : undefined}
+      onMouseLeave={home ? () => setHovered(false) : undefined}
+    >
       <SidebarMenuButton isActive={isActive} asChild>
         <Link
           aria-label={rowLabel}
+          onFocus={
+            home
+              ? (event) =>
+                  setFocused(event.currentTarget.matches(":focus-visible"))
+              : undefined
+          }
+          onBlur={home ? () => setFocused(false) : undefined}
           className="text-muted-foreground min-w-0 whitespace-nowrap group-hover/side-menu-item:overflow-hidden"
           data-unread={unread ? "true" : undefined}
           data-branch-depth={
@@ -291,6 +324,7 @@ export function ThreadSidebarItem({
             />
           )}
           <span
+            ref={trackTitle ? watchTitleScrollSpeed : undefined}
             className={cn(
               "min-w-0 truncate",
               home && "home-task-title",
