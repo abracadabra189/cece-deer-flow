@@ -59,7 +59,7 @@ import {
   fetchThreadExportMessages,
   isThreadRunning,
   useInfiniteThreads,
-  useLiveThreadId,
+  useLiveThreadIds,
   useMoveThreadToProject,
   usePinThread,
   useRenameThread,
@@ -563,7 +563,7 @@ export function RecentChatList({ home = false }: { home?: boolean } = {}) {
   const [expanded, setExpanded] = useState(true);
   const searchButton = useRef<HTMLButtonElement>(null);
   const listVisible = !home || searching || expanded;
-  const liveThreadId = useLiveThreadId();
+  const liveThreadIds = useLiveThreadIds();
   const { t } = useI18n();
   const { thread_id: threadIdFromPath } = useParams<{
     thread_id: string;
@@ -702,7 +702,7 @@ export function RecentChatList({ home = false }: { home?: boolean } = {}) {
                 thread={thread}
                 home
                 isActive={thread.thread_id === threadIdFromPath}
-                isStreaming={thread.thread_id === liveThreadId}
+                isStreaming={liveThreadIds.has(thread.thread_id)}
                 branchEntry={pinnedBranchList.entriesById.get(thread.thread_id)}
                 recentThreadId={threads[0]?.thread_id}
               />
@@ -800,7 +800,7 @@ export function RecentChatList({ home = false }: { home?: boolean } = {}) {
                     thread={thread}
                     home={home}
                     isActive={thread.thread_id === threadIdFromPath}
-                    isStreaming={thread.thread_id === liveThreadId}
+                    isStreaming={liveThreadIds.has(thread.thread_id)}
                     branchEntry={branchList.entriesById.get(thread.thread_id)}
                     recentThreadId={threads[0]?.thread_id}
                   />

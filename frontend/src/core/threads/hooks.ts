@@ -8,6 +8,7 @@ import {
   skipToken,
   useInfiniteQuery,
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -2134,15 +2135,56 @@ function isThreadMissingError(error: unknown): boolean {
   return status === 403 || status === 404;
 }
 
-// A list refresh can report idle while the open chat is still streaming.
-// Keep the live stream separate from the account's paginated server snapshots.
-const LIVE_THREAD_KEY = ["live-thread-id"] as const;
+// A list refresh can report idle even while a run continues after navigation.
+const LIVE_THREADS_KEY = ["live-threads"] as const;
+type LiveThreads = Record<string, "streaming" | "background">;
 
-export function useLiveThreadId() {
-  return useQuery<string | null>({
-    queryKey: LIVE_THREAD_KEY,
+export function useLiveThreadIds() {
+  const queryClient = useQueryClient();
+  const { data: live = {} } = useQuery<LiveThreads>({
+    queryKey: LIVE_THREADS_KEY,
     queryFn: skipToken,
-  }).data;
+  });
+  // Only check streams we actually left running, never every sidebar row.
+  const background = Object.keys(live).filter(
+    (id) => live[id] === "background",
+  );
+  const ended = useQueries({
+    queries: background.map((id) => ({
+      queryKey: ["sidebar-background-run", id],
+      queryFn: async () => {
+        const runs = await getAPIClient().runs.list(id);
+        return runs.some((run) => ACTIVE_RUN_STATUSES.has(String(run.status)));
+      },
+      refetchInterval: THREAD_SEARCH_REFETCH_INTERVAL_MS,
+      refetchOnMount: "always" as const,
+      gcTime: 0,
+      retry: false,
+    })),
+    combine: (checks) =>
+      background.filter((_, index) => {
+        const check = checks[index];
+        if (!check?.isFetchedAfterMount) return false;
+        return check.isSuccess
+          ? !check.data
+          : isThreadMissingError(check.error);
+      }),
+  });
+  useEffect(() => {
+    if (!ended.length) return;
+    queryClient.setQueryData<LiveThreads>(LIVE_THREADS_KEY, (current) => {
+      if (!current) return;
+      const next = { ...current };
+      for (const id of ended) {
+        if (current[id] === "background") delete next[id];
+      }
+      return next;
+    });
+    void queryClient.invalidateQueries({
+      queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX,
+    });
+  }, [ended, queryClient]);
+  return new Set(Object.keys(live));
 }
 
 export function useThreadStream({
@@ -4043,19 +4085,33 @@ export function useThreadStream({
     messages: mergedMessages,
   } as typeof thread;
 
-  const liveThreadId =
-    !hiddenFromThreadLists && mergedThread.isLoading
-      ? activeStreamThreadId
-      : null;
+  const sidebarThreadId = hiddenFromThreadLists ? null : activeStreamThreadId;
+  // Losing the SSE subscription on navigation is not a run completion.
   useEffect(() => {
-    if (!liveThreadId) return;
-    queryClient.setQueryData(LIVE_THREAD_KEY, liveThreadId);
+    if (!sidebarThreadId) return;
     return () => {
-      queryClient.setQueryData<string | null>(LIVE_THREAD_KEY, (current) =>
-        current === liveThreadId ? null : current,
-      );
+      queryClient.setQueryData<LiveThreads>(LIVE_THREADS_KEY, (current) => {
+        if (current?.[sidebarThreadId] !== "streaming") return;
+        const next = { ...current };
+        if (isMock) delete next[sidebarThreadId];
+        else next[sidebarThreadId] = "background";
+        return next;
+      });
     };
-  }, [liveThreadId, queryClient]);
+  }, [sidebarThreadId, isMock, queryClient]);
+  useEffect(() => {
+    if (!sidebarThreadId) return;
+    queryClient.setQueryData<LiveThreads>(LIVE_THREADS_KEY, (current) => {
+      if (mergedThread.isLoading) {
+        return { ...current, [sidebarThreadId]: "streaming" };
+      }
+      // A reopened chat can still be reconnecting to its background run.
+      if (current?.[sidebarThreadId] !== "streaming") return;
+      const next = { ...current };
+      delete next[sidebarThreadId];
+      return next;
+    });
+  }, [sidebarThreadId, mergedThread.isLoading, queryClient]);
 
   return {
     thread: mergedThread,

@@ -8,7 +8,8 @@ import { AuthQueryScopeContext } from "@/core/auth/query-scope";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
 import { DEFAULT_LOCAL_SETTINGS } from "@/core/settings/local";
-import { useLiveThreadId, useThreadStream } from "@/core/threads/hooks";
+import { useLiveThreadIds, useThreadStream } from "@/core/threads/hooks";
+import { THREAD_SEARCH_REFETCH_INTERVAL_MS } from "@/core/threads/thread-search-query";
 
 type StreamOptions = {
   threadId?: string;
@@ -142,28 +143,99 @@ function renderThread(threadId: string | null = "thread-1", account?: string) {
   return { queryClient, ...rendered };
 }
 
-test("the sidebar follows the live stream across switches and clears on finish or unmount", async () => {
-  apiMockState.listRuns.mockResolvedValue([]);
+test("the sidebar tracks concurrent chats independently after switching and unmounting", async () => {
+  const active = new Set(["thread-1", "thread-2"]);
+  apiMockState.listRuns.mockImplementation(async (id) =>
+    id && active.has(id) ? [ACTIVE_RUN] : [],
+  );
   streamMockState.isLoading = true;
   const { queryClient, rerender, unmount } = renderThread();
-  const sidebar = renderHook(useLiveThreadId, {
+  const sidebar = renderHook(useLiveThreadIds, {
     wrapper: createWrapper(queryClient),
   });
   await flushFrames();
-  expect(sidebar.result.current).toBe("thread-1");
+  expect(sidebar.result.current).toEqual(new Set(["thread-1"]));
 
+  rerender({ activeThreadId: "thread-2" });
+  await flushFrames();
+  expect(sidebar.result.current).toEqual(active);
+  unmount();
+  await flushFrames();
+  expect(sidebar.result.current).toEqual(active);
+
+  async function poll() {
+    await act(async () => {
+      await rs.advanceTimersByTimeAsync(
+        THREAD_SEARCH_REFETCH_INTERVAL_MS + 100,
+      );
+    });
+    await flushFrames();
+  }
+  active.delete("thread-1");
+  await poll();
+  expect(sidebar.result.current).toEqual(active);
+  apiMockState.listRuns.mockClear();
+  apiMockState.listRuns.mockRejectedValueOnce(new Error("offline"));
+  await poll();
+  expect(sidebar.result.current).toEqual(active);
+  expect(apiMockState.listRuns.mock.calls).toEqual([["thread-2"]]);
+  active.clear();
+  await poll();
+  expect(sidebar.result.current.size).toBe(0);
+  apiMockState.listRuns.mockClear();
+  await poll();
+  expect(apiMockState.listRuns).not.toHaveBeenCalled();
+  sidebar.unmount();
+  queryClient.clear();
+});
+
+test("switching to an idle chat and reconnecting keeps only the original ring", async () => {
+  apiMockState.listRuns.mockImplementation(async (id) =>
+    id === "thread-1" ? [ACTIVE_RUN] : [],
+  );
+  streamMockState.isLoading = true;
+  const { queryClient, rerender, unmount } = renderThread();
+  const sidebar = renderHook(useLiveThreadIds, {
+    wrapper: createWrapper(queryClient),
+  });
+  await flushFrames();
+  streamMockState.isLoading = false;
+  rerender({ activeThreadId: "thread-2" });
+  await flushFrames();
+  expect(sidebar.result.current).toEqual(new Set(["thread-1"]));
+
+  rerender({ activeThreadId: "thread-1" });
+  await flushFrames();
+  expect(sidebar.result.current).toEqual(new Set(["thread-1"]));
+  streamMockState.isLoading = true;
+  rerender({ activeThreadId: "thread-1" });
+  await flushFrames();
+  apiMockState.listRuns.mockClear();
+  await act(async () => {
+    await rs.advanceTimersByTimeAsync(THREAD_SEARCH_REFETCH_INTERVAL_MS * 2);
+  });
+  expect(apiMockState.listRuns).not.toHaveBeenCalled();
+  expect(sidebar.result.current).toEqual(new Set(["thread-1"]));
+  unmount();
+  sidebar.unmount();
+  queryClient.clear();
+});
+
+test("a foreground finish removes its ring without starting background polling", async () => {
+  apiMockState.listRuns.mockResolvedValue([]);
+  streamMockState.isLoading = true;
+  const { queryClient, rerender, unmount } = renderThread();
+  const sidebar = renderHook(useLiveThreadIds, {
+    wrapper: createWrapper(queryClient),
+  });
+  await flushFrames();
+  apiMockState.listRuns.mockClear();
   streamMockState.isLoading = false;
   rerender({ activeThreadId: "thread-1" });
   await flushFrames();
-  expect(sidebar.result.current).toBeNull();
-
-  streamMockState.isLoading = true;
-  rerender({ activeThreadId: "thread-2" });
-  await flushFrames();
-  expect(sidebar.result.current).toBe("thread-2");
+  expect(sidebar.result.current.size).toBe(0);
+  expect(apiMockState.listRuns).not.toHaveBeenCalled();
   unmount();
-  await flushFrames();
-  expect(sidebar.result.current).toBeNull();
   sidebar.unmount();
   queryClient.clear();
 });
