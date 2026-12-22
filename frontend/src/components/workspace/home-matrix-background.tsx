@@ -14,13 +14,15 @@ const MATRIX_PARAMS = {
   order: "random" as const,
   size: 14,
   radius: 56,
-  fade: 900,
-  color: "#B8C9FF",
+  fade: 1100,
+  color: "#9CB4FF",
   brightness: 100,
   shuffle: true,
+  shuffleMoveMs: 320,
+  shuffleRatePerSec: 2.2,
   ambient: 18,
   rain: 0.1,
-  speed: 12,
+  speed: 6,
   glow: 0.06,
 };
 
@@ -29,6 +31,20 @@ interface MatrixCell {
   dim: number;
   t: number;
   power: number;
+  falloff: number;
+}
+
+/**
+ * Keeps full intensity in the center (1.0) and smoothly tapers down to very
+ * faint (0.10) toward the surrounding margins.
+ */
+function computeRadialFalloff(x: number, y: number, w: number, h: number) {
+  const nx = (x - w * 0.5) / Math.max(1, w * 0.42);
+  const ny = (y - h * 0.5) / Math.max(1, h * 0.42);
+  const d = Math.hypot(nx, ny);
+  const t = Math.max(0, Math.min(1, (d - 0.28) / 0.72));
+  const smooth = t * t * (3 - 2 * t);
+  return 1 - smooth * 0.9;
 }
 
 interface MatrixDrop {
@@ -114,12 +130,22 @@ export function HomeMatrixBackground({ className }: { className?: string }) {
       dy = Math.round(p.size * 1.42);
       cols = Math.ceil(w / dx);
       rows = Math.ceil(h / dy);
-      cells = Array.from({ length: cols * rows }, () => ({
-        id: rand(),
-        dim: Math.random() < 0.52 ? 0 : 0.55 + Math.random() * 0.45,
-        t: -1e6,
-        power: 0,
-      }));
+      cells = Array.from({ length: cols * rows }, (_, index) => {
+        const col = index % cols;
+        const row = Math.floor(index / cols);
+        return {
+          id: rand(),
+          dim: Math.random() < 0.52 ? 0 : 0.55 + Math.random() * 0.45,
+          t: -1e6,
+          power: 0,
+          falloff: computeRadialFalloff(
+            (col + 0.5) * dx,
+            (row + 0.5) * dy,
+            w,
+            h,
+          ),
+        };
+      });
       rain = Array.from({ length: cols }, () => ({
         y: Math.random() * (rows + 10) - 10,
         v: 0.65 + Math.random() * 0.7,
@@ -169,7 +195,7 @@ export function HomeMatrixBackground({ className }: { className?: string }) {
           if (!cell) continue;
           const old = cell.power * Math.max(0, 1 - (t - cell.t) / p.fade);
           if (z >= old) {
-            if (p.shuffle && t - cell.t > 75) cell.id = rand();
+            if (p.shuffle && t - cell.t > p.shuffleMoveMs) cell.id = rand();
             cell.t = t;
             cell.power = z;
           }
@@ -220,14 +246,18 @@ export function HomeMatrixBackground({ className }: { className?: string }) {
               ),
             );
             if (!light && (!cell.dim || !p.ambient)) continue;
-            if (p.shuffle && light > 0.15 && Math.random() < dt * 10) {
+            if (
+              p.shuffle &&
+              light > 0.15 &&
+              Math.random() < dt * p.shuffleRatePerSec
+            ) {
               cell.id = rand();
             }
 
             const x = Math.round(i * dx * scale);
             const y = Math.round(j * dy * scale);
             if (cell.dim) {
-              ctx.globalAlpha = (cell.dim * p.ambient) / 100;
+              ctx.globalAlpha = ((cell.dim * p.ambient) / 100) * cell.falloff;
               ctx.drawImage(
                 atlas,
                 (cell.id % 32) * sw,
@@ -241,7 +271,7 @@ export function HomeMatrixBackground({ className }: { className?: string }) {
               );
             }
             if (light) {
-              ctx.globalAlpha = light;
+              ctx.globalAlpha = light * cell.falloff;
               ctx.drawImage(
                 atlas,
                 (cell.id % 32) * sw,

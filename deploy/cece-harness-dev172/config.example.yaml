@@ -338,6 +338,8 @@ database:
   command_timeout: 30
 
 # Required for multi-worker Gateway deployment.
+sidebar_run_status: true
+
 run_events:
   backend: db
   max_trace_content: 10240
