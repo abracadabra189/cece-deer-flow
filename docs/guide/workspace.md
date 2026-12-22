@@ -66,8 +66,10 @@ Typing an ordinary `@name` without selecting a skill keeps it as text.
 
 ### Run status in the sidebar
 
-In CeCeMate, pinned and recent chats show a blue ring while the open chat
-is generating a reply or the server reports a busy, queued or running chat.
+In CeCeMate, pinned and recent chats show a blue ring while a reply is
+generating or the server reports a busy, queued or running chat.
+Switching chats keeps the ring on each active chat. The sidebar checks
+background runs every five seconds and removes the ring when they stop.
 Hover over a truncated title to scroll to the end at a constant speed.
 Longer titles take more time to scroll. Move the pointer away to
 return to the start. Reduced motion keeps the ring and titles still.
