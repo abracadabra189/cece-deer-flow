@@ -761,3 +761,13 @@ def test_thread_page_run_page_and_event_detail_api(monkeypatch) -> None:
     assert detail_payload["truncated"] is False
     assert detail_payload["structured"]["text"] == big_output
     assert big_output in detail_payload["raw"]
+
+
+def test_shell_includes_cecemate_letter_background_on_all_pages() -> None:
+    from ui import shell
+
+    for show_nav in (True, False):
+        page = shell("Test", "<p>body</p>", show_nav=show_nav, show_footer=show_nav).body.decode()
+        assert '<canvas id="ops-bg-canvas" aria-hidden="true"></canvas>' in page
+        assert "const UNIQUE_GLYPHS = ['C', 'e', 'M', 'a', 't'];" in page
+        assert "backdrop-filter: blur(10px);" in page

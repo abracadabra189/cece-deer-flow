@@ -69,7 +69,13 @@ body {
   font: 14px/1.55 var(--sans);
   -webkit-font-smoothing: antialiased;
 }
-.wrap { max-width: 1560px; margin: 0 auto; }
+.wrap { max-width: 1560px; margin: 0 auto; position: relative; z-index: 1; }
+canvas#ops-bg-canvas {
+  position: fixed; inset: 0; width: 100vw; height: 100vh; display: block;
+  pointer-events: none; z-index: 0; opacity: .78;
+  -webkit-mask-image: radial-gradient(ellipse 96% 92% at 50% 50%, #000 68%, transparent 100%);
+  mask-image: radial-gradient(ellipse 96% 92% at 50% 50%, #000 68%, transparent 100%);
+}
 a { color: var(--blue); text-decoration: none; text-underline-offset: 3px; }
 a:hover { color: #014ea6; text-decoration: underline; }
 h1, h2 { font-family: var(--sans); font-weight: 700; letter-spacing: -.02em; }
@@ -576,7 +582,367 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
   .tv-workbench { grid-template-columns: minmax(0, 1fr); }
   .tv-inspector { position: static; max-height: 760px; }
 }
+/* Frosted glass surface blending over the CeCeMate 3D letter nebula */
+.card, .login-card, .home-toolbar, .home-panel, .chart-card, form.filters, table,
+.msg, .scope-banner, .tv-toolbar, .tv-run-block, .tv-inspector {
+  background: rgba(255, 255, 255, .88);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+tbody tr:nth-child(even) td { background: rgba(251, 253, 255, .68); }
+tbody tr:hover td { background: rgba(240, 247, 255, .86); }
 """
+
+BG_LETTERS_JS = r"""<script>
+(() => {
+  const canvas = document.getElementById('ops-bg-canvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d', { alpha: true });
+  if (!ctx) return;
+
+  const PALETTE = [
+    [64, 134, 248],
+    [98, 158, 255],
+    [132, 138, 252],
+    [156, 126, 252],
+  ];
+  const UNIQUE_GLYPHS = ['C', 'e', 'M', 'a', 't'];
+  const BRAND_GLYPH_SEQ = [0, 1, 0, 1, 2, 3, 4, 1]; // C e C e M a t e
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  let width = 0;
+  let height = 0;
+  let dpr = 1;
+  let inputFocused = false;
+  let rafId = 0;
+  let lastTime = 0;
+
+  const smoothFactor = (speed, dt) => 1 - Math.exp(-speed * dt);
+  const peripheralSoften = (sx, sy) => {
+    const nx = (sx - width * 0.5) / Math.max(1, width * 0.46);
+    const ny = (sy - height * 0.5) / Math.max(1, height * 0.46);
+    const d = Math.hypot(nx, ny);
+    const t = Math.max(0, Math.min(1, (d - 0.32) / 0.68));
+    const smooth = t * t * (3 - 2 * t);
+    return 1 - smooth * 0.74;
+  };
+
+  const letters3d = {
+    pointer: { x: 0, y: 0, tx: 0, ty: 0, active: false, presence: 0 },
+    cam: { rotX: 0, rotY: 0, tRotX: 0, tRotY: 0 },
+    calmFactor: 1,
+    items: [],
+    pulses: [],
+    ripples: [],
+    nextPulseAt: 0,
+    atlas: null,
+    cellPx: 64,
+
+    paintAtlas() {
+      const cell = this.cellPx;
+      if (!this.atlas) {
+        this.atlas = document.createElement('canvas');
+        this.atlas.width = cell * UNIQUE_GLYPHS.length;
+        this.atlas.height = cell * 5;
+      }
+      const a = this.atlas.getContext('2d');
+      a.clearRect(0, 0, this.atlas.width, this.atlas.height);
+      a.textAlign = 'center';
+      a.textBaseline = 'middle';
+
+      for (let row = 0; row < 5; row++) {
+        const isNeutral = row === 0;
+        const col = isNeutral ? [174, 189, 219] : PALETTE[row - 1];
+        a.fillStyle = `rgb(${col[0]},${col[1]},${col[2]})`;
+        for (let g = 0; g < UNIQUE_GLYPHS.length; g++) {
+          const ch = UNIQUE_GLYPHS[g];
+          const isUpper = ch === 'C' || ch === 'M';
+          const weight = isNeutral ? 500 : 700;
+          const fontSize = isUpper ? 34 : 31;
+          a.font = `${weight} ${fontSize}px "SF Pro Display", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif`;
+          a.fillText(ch, (g + 0.5) * cell, (row + 0.5) * cell);
+        }
+      }
+    },
+
+    resize() {
+      width = window.innerWidth;
+      height = window.innerHeight;
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+
+      this.items = [];
+      const spacing = width < 768 ? 50 : 56;
+      const cols = Math.ceil((width * 1.16) / spacing);
+      const rows = Math.ceil((height * 1.16) / spacing);
+      const offX = ((cols - 1) * spacing) / 2;
+      const offY = ((rows - 1) * spacing) / 2;
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const stagger = (r % 2) * (spacing * 0.48);
+          const bx = c * spacing - offX + stagger + (Math.random() - 0.5) * 14;
+          const by = r * spacing - offY + (Math.random() - 0.5) * 14;
+          const bz = (Math.random() - 0.5) * 190;
+          const glyphIdx = BRAND_GLYPH_SEQ[(c + r * 3) % BRAND_GLYPH_SEQ.length];
+          this.items.push({
+            bx, by, bz,
+            x: bx, y: by, z: bz,
+            glyphIdx,
+            tilt: (Math.random() - 0.5) * 0.16,
+            baseTilt: (Math.random() - 0.5) * 0.14,
+            pitch: 0,
+            phase: Math.random() * Math.PI * 2,
+            energy: 0,
+            colorRow: ((c + r) % 4) + 1,
+          });
+        }
+      }
+      if (!this.pointer.active) {
+        this.pointer.x = this.pointer.tx = width * 0.5;
+        this.pointer.y = this.pointer.ty = height * 0.5;
+      }
+      this.paintAtlas();
+    },
+
+    render(now, dt) {
+      if (!reducedMotion && now >= this.nextPulseAt && this.pulses.length < 2) {
+        this.nextPulseAt = now + 4200 + Math.random() * 3400;
+        const side = Math.random() < 0.5 ? -1 : 1;
+        this.pulses.push({
+          x: side * (width * (0.24 + Math.random() * 0.22)),
+          y: (Math.random() - 0.5) * height * 0.65,
+          radius: 0,
+          maxRadius: 270,
+          strength: 0.45,
+        });
+      }
+
+      const ptrEase = smoothFactor(11, dt);
+      this.pointer.x += (this.pointer.tx - this.pointer.x) * ptrEase;
+      this.pointer.y += (this.pointer.ty - this.pointer.y) * ptrEase;
+      this.pointer.presence += ((this.pointer.active ? 1 : 0) - this.pointer.presence) * smoothFactor(5, dt);
+
+      const camEase = smoothFactor(2.8, dt);
+      this.cam.rotX += (this.cam.tRotX - this.cam.rotX) * camEase;
+      this.cam.rotY += (this.cam.tRotY - this.cam.rotY) * camEase;
+      this.calmFactor += ((inputFocused ? 0.55 : 1) - this.calmFactor) * smoothFactor(4, dt);
+
+      for (let i = this.ripples.length - 1; i >= 0; i--) {
+        this.ripples[i].radius += 380 * dt;
+        this.ripples[i].strength *= Math.exp(-2.3 * dt);
+        if (this.ripples[i].strength < 0.02) this.ripples.splice(i, 1);
+      }
+      for (let i = this.pulses.length - 1; i >= 0; i--) {
+        this.pulses[i].radius += 90 * dt;
+        this.pulses[i].strength *= Math.exp(-0.92 * dt);
+        if (this.pulses[i].strength < 0.02 || this.pulses[i].radius > this.pulses[i].maxRadius) {
+          this.pulses.splice(i, 1);
+        }
+      }
+
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      const px = this.pointer.x - width * 0.5;
+      const py = this.pointer.y - height * 0.5;
+      const focusRadius = 250;
+      const focusRadiusSq = focusRadius * focusRadius;
+      const posEase = smoothFactor(5.8, dt);
+      const rotEase = smoothFactor(5.0, dt);
+      const energyEase = smoothFactor(5.6, dt);
+
+      const cosY = Math.cos(this.cam.rotY);
+      const sinY = Math.sin(this.cam.rotY);
+      const cosX = Math.cos(this.cam.rotX);
+      const sinX = Math.sin(this.cam.rotX);
+      const halfW = width * 0.5;
+      const halfH = height * 0.5;
+      const focal = 760;
+      const cell = this.cellPx;
+      const baseDraw = 30;
+      const halfDraw = baseDraw * 0.5;
+
+      for (let i = 0; i < this.items.length; i++) {
+        const p = this.items[i];
+        const ambientZ = reducedMotion ? 0 : Math.sin(now * 0.00045 + p.bx * 0.0032 + p.by * 0.0032 + p.phase) * 11;
+        let targetX = p.bx;
+        let targetY = p.by;
+        let targetZ = p.bz + ambientZ;
+        let targetTilt = p.baseTilt + (reducedMotion ? 0 : Math.sin(now * 0.0005 + p.phase) * 0.06);
+        let targetPitch = 0;
+        let targetEnergy = 0;
+
+        if (!reducedMotion && this.pointer.presence > 0.01) {
+          const dx = p.bx - px;
+          const dy = p.by - py;
+          const distSq = dx * dx + dy * dy;
+          if (distSq < focusRadiusSq) {
+            const dist = Math.sqrt(distSq) || 0.001;
+            const u = 1 - dist / focusRadius;
+            const smooth = u * u * (3 - 2 * u) * this.pointer.presence;
+            targetZ += smooth * 195 * this.calmFactor;
+            targetX += ((dx / dist) * 24 - (dy / dist) * 8) * smooth * this.calmFactor;
+            targetY += ((dy / dist) * 24 + (dx / dist) * 8) * smooth * this.calmFactor;
+            targetTilt = Math.max(-0.34, Math.min(0.34, (dx / focusRadius) * 0.42 * smooth));
+            targetPitch = Math.min(0.28, (dist / focusRadius) * 0.32 * smooth);
+            targetEnergy = Math.max(targetEnergy, smooth * this.calmFactor);
+          }
+        }
+
+        for (let k = 0; k < this.pulses.length; k++) {
+          const pl = this.pulses[k];
+          const d = Math.hypot(p.bx - pl.x, p.by - pl.y);
+          const band = Math.abs(d - pl.radius);
+          if (band < 75) {
+            const w = Math.cos((band / 75) * Math.PI * 0.5) * pl.strength * this.calmFactor;
+            targetZ += w * 75;
+            targetEnergy = Math.max(targetEnergy, w * 0.62);
+          }
+        }
+
+        for (let r = 0; r < this.ripples.length; r++) {
+          const rp = this.ripples[r];
+          const d = Math.hypot(p.bx - rp.x, p.by - rp.y);
+          const band = Math.abs(d - rp.radius);
+          if (band < 90) {
+            const w = Math.cos((band / 90) * Math.PI * 0.5) * rp.strength;
+            targetZ += w * 145;
+            targetEnergy = Math.max(targetEnergy, w * 0.9);
+          }
+        }
+
+        p.x += (targetX - p.x) * posEase;
+        p.y += (targetY - p.y) * posEase;
+        p.z += (targetZ - p.z) * posEase;
+        p.tilt += (targetTilt - p.tilt) * rotEase;
+        p.pitch += (targetPitch - p.pitch) * rotEase;
+        p.energy += (targetEnergy - p.energy) * energyEase;
+
+        const x1 = p.x * cosY - p.z * sinY;
+        const z1 = p.z * cosY + p.x * sinY;
+        const y2 = p.y * cosX - z1 * sinX;
+        const z2 = z1 * cosX + p.y * sinX;
+        const scale = focal / Math.max(140, focal - z2);
+        const sx = halfW + x1 * scale;
+        const sy = halfH + y2 * scale;
+
+        if (sx < -40 || sx > width + 40 || sy < -40 || sy > height + 40) continue;
+
+        const soften = peripheralSoften(sx, sy);
+        const depthFactor = Math.max(0.28, Math.min(1.65, scale));
+        const baseAlpha = 0.14 * depthFactor * (0.65 + 0.35 * soften);
+        const litAlpha = Math.min(0.86, p.energy * 0.84 * soften);
+        if (baseAlpha < 0.015 && litAlpha < 0.015) continue;
+
+        const scY = scale * (0.88 + p.energy * 0.34) * dpr;
+        const scX = scY * (1 - p.pitch * 0.35);
+        const cosT = Math.cos(p.tilt);
+        const sinT = Math.sin(p.tilt);
+        ctx.setTransform(
+          cosT * scX,
+          sinT * scX,
+          -sinT * scY,
+          cosT * scY,
+          sx * dpr,
+          sy * dpr
+        );
+
+        const srcX = p.glyphIdx * cell;
+        if (baseAlpha >= 0.015 && litAlpha < 0.7) {
+          ctx.globalAlpha = baseAlpha * (1 - litAlpha * 0.7);
+          ctx.drawImage(this.atlas, srcX, 0, cell, cell, -halfDraw, -halfDraw, baseDraw, baseDraw);
+        }
+        if (litAlpha >= 0.015) {
+          ctx.globalAlpha = litAlpha;
+          ctx.drawImage(this.atlas, srcX, p.colorRow * cell, cell, cell, -halfDraw, -halfDraw, baseDraw, baseDraw);
+        }
+      }
+      ctx.globalAlpha = 1;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+    },
+  };
+
+  const loop = (now) => {
+    const dt = lastTime ? Math.min(0.05, (now - lastTime) / 1000) : 0.016;
+    lastTime = now;
+    letters3d.render(now, dt);
+    rafId = window.requestAnimationFrame(loop);
+  };
+
+  const start = () => {
+    if (reducedMotion) {
+      letters3d.render(performance.now(), 0.016);
+      return;
+    }
+    if (!rafId) {
+      lastTime = 0;
+      rafId = window.requestAnimationFrame(loop);
+    }
+  };
+
+  const stop = () => {
+    if (rafId) {
+      window.cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+  };
+
+  let resizeTimer = 0;
+  window.addEventListener('resize', () => {
+    window.clearTimeout(resizeTimer);
+    resizeTimer = window.setTimeout(() => {
+      letters3d.resize();
+      if (reducedMotion) letters3d.render(performance.now(), 0.016);
+    }, 120);
+  });
+
+  if (!reducedMotion) {
+    window.addEventListener('pointermove', (e) => {
+      const x = e.clientX;
+      const y = e.clientY;
+      const nx = (x / Math.max(1, width) - 0.5) * 2;
+      const ny = (y / Math.max(1, height) - 0.5) * 2;
+      letters3d.pointer.tx = x;
+      letters3d.pointer.ty = y;
+      letters3d.pointer.active = true;
+      letters3d.cam.tRotY = nx * 0.055;
+      letters3d.cam.tRotX = -ny * 0.045;
+    }, { passive: true });
+
+    window.addEventListener('pointerdown', (e) => {
+      if (e.target && e.target.closest('input, textarea, select')) return;
+      letters3d.ripples.push({
+        x: e.clientX - width * 0.5,
+        y: e.clientY - height * 0.5,
+        radius: 0,
+        strength: 0.9,
+      });
+    }, { passive: true });
+
+    window.addEventListener('pointerleave', () => {
+      letters3d.pointer.active = false;
+      letters3d.cam.tRotX = 0;
+      letters3d.cam.tRotY = 0;
+    });
+
+    document.addEventListener('focusin', (e) => {
+      if (e.target && e.target.matches('input, textarea, select')) inputFocused = true;
+    });
+    document.addEventListener('focusout', () => {
+      inputFocused = false;
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) stop();
+      else start();
+    });
+  }
+
+  letters3d.resize();
+  start();
+})();
+</script>"""
 
 INSPECTOR_JS = r"""<script>
 (() => {
@@ -1175,6 +1541,7 @@ def shell(
 <style>{CSS}</style>
 </head>
 <body>
+<canvas id="ops-bg-canvas" aria-hidden="true"></canvas>
 <a class="skip" href="#main">跳到主要内容</a>
 <div class="wrap">
 {nav_html}
@@ -1325,6 +1692,7 @@ document.addEventListener('click', (event) => {{
 }})();
 </script>
 {INSPECTOR_JS}
+{BG_LETTERS_JS}
 </body>
 </html>""",
         headers={
