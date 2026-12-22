@@ -9,6 +9,7 @@ import { type PromptInputMessage } from "@/components/ai-elements/prompt-input";
 import { ArtifactTrigger } from "@/components/workspace/artifacts";
 import { BrowserTrigger } from "@/components/workspace/browser-view";
 import { GoalStatus } from "@/components/workspace/goal-status";
+import { HomeMatrixBackground } from "@/components/workspace/home-matrix-background";
 import {
   InputBox,
   type InputBoxSubmitOptions,
@@ -240,7 +241,7 @@ export default function ChatPage() {
 
   const hasThreadMessages = thread.messages.length > 0;
   const { skills } = useSkills();
-  const rawTitle = threadMetadata.data?.values?.title || thread.values.title;
+  const rawTitle = threadMetadata.data?.values?.title ?? thread.values.title;
   const firstPrompt =
     rawTitle?.includes("@") && !hasMoreHistory
       ? thread.messages.find(
@@ -704,6 +705,7 @@ export default function ChatPage() {
               !showHome && "cecemate-chat-page",
             )}
           >
+            {showHome && <HomeMatrixBackground />}
             {showHome && (
               <WorkspaceSidebarTrigger
                 ceceMate
@@ -728,7 +730,12 @@ export default function ChatPage() {
                 </div>
               </header>
             )}
-            <main className="flex min-h-0 max-w-full grow flex-col">
+            <main
+              className={cn(
+                "flex min-h-0 max-w-full grow flex-col",
+                showHome && "relative z-10",
+              )}
+            >
               <div className="flex min-h-0 flex-1 justify-center">
                 {isWelcomeMode && !hasGoal && !hasTodos ? (
                   <Welcome skillMode={skillWelcome} />
@@ -794,9 +801,9 @@ export default function ChatPage() {
               </div>
               <div
                 className={cn(
-                  "relative right-0 bottom-0 left-0 z-30 flex shrink-0 justify-center bg-white px-4 pt-2 pb-5",
-                  !showHome && "cecemate-chat-composer-wrap",
-                  showHome && "home-input-wrap",
+                  "relative right-0 bottom-0 left-0 z-30 flex shrink-0 justify-center px-4 pt-2 pb-5",
+                  !showHome && "cecemate-chat-composer-wrap bg-white",
+                  showHome && "home-input-wrap bg-transparent",
                 )}
               >
                 <div className={cn("relative w-full", "max-w-[920px]")}>
