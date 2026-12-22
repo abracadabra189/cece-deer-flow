@@ -26,8 +26,10 @@ afterEach(() => {
 });
 
 describe("HomeMatrixBackground", () => {
-  it("uses the configured Chinese character set", () => {
-    expect(HOME_MATRIX_TEXT).toBe("新华社中经行业洞察产业链路企投研");
+  it("uses the configured character set", () => {
+    expect(HOME_MATRIX_TEXT).toBe(
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<>$#*+=-新华社中经行业洞察产业链路企投研",
+    );
   });
 
   it("starts the matrix animation loop and cleans up on unmount", () => {

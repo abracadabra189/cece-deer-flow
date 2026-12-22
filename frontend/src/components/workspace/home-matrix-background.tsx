@@ -4,7 +4,8 @@ import { useEffect, useRef } from "react";
 
 import { cn } from "@/lib/utils";
 
-export const HOME_MATRIX_TEXT = "新华社中经行业洞察产业链路企投研";
+export const HOME_MATRIX_TEXT =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<>$#*+=-新华社中经行业洞察产业链路企投研";
 
 const MATRIX_PARAMS = {
   text: HOME_MATRIX_TEXT,
