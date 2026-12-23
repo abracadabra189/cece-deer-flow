@@ -97,6 +97,7 @@ def test_features_reports_agents_api_enabled() -> None:
         "voice_input": {"enabled": False, "max_audio_bytes": 0, "max_duration_seconds": 0},
         "browser_control": {"enabled": False},
         "mcp_tasks": {"enabled": False},
+        "mcp_citations": False,
         "subagent_batches": {
             "enabled": False,
             "repository_available": False,
@@ -124,6 +125,7 @@ def test_features_reports_agents_api_disabled() -> None:
         "voice_input": {"enabled": False, "max_audio_bytes": 0, "max_duration_seconds": 0},
         "browser_control": {"enabled": False},
         "mcp_tasks": {"enabled": False},
+        "mcp_citations": False,
         "subagent_batches": {
             "enabled": False,
             "repository_available": False,

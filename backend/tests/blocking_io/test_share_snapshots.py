@@ -12,6 +12,25 @@ from deerflow.config.paths import Paths
 
 
 @pytest.mark.asyncio
+async def test_chat_evidence_file_operations_leave_the_loop(tmp_path, monkeypatch):
+    from app.gateway import citations
+    from deerflow.config.app_config import McpCitationConfig
+    from deerflow.utils.file_io import run_file_io
+
+    paths = await asyncio.to_thread(Paths, base_dir=tmp_path)
+    monkeypatch.setattr(citations, "get_paths", lambda: paths)
+    record = SimpleNamespace(user_id="alice", run_id="r")
+    config = SimpleNamespace(mcp_citations=McpCitationConfig(enabled=True))
+    assert await citations.interactive_session(config, record, "t", "inc", interactive=False) is None
+    active = await citations.interactive_session(config, record, "t", "inc", interactive=True)
+    assert active is not None
+    key = await run_file_io(active.store.save, "r", "c", "e", {"server": "s", "tool": "q", "result": 1}, "full")
+    await run_file_io(active.store.bind, "r", "llm", "m", {key})
+    assert await run_file_io(active.store.history, ["m"]) == {"m": {"M1"}}
+    await run_file_io(active.store.sweep)
+
+
+@pytest.mark.asyncio
 @pytest.mark.skipif(os.name != "posix", reason="Descriptor-confined snapshots require POSIX")
 async def test_share_capture_and_fork_file_publication(tmp_path, monkeypatch):
     paths = await asyncio.to_thread(Paths, base_dir=tmp_path)

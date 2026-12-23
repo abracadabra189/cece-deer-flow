@@ -447,6 +447,31 @@ export interface Translations {
 
   // Citations
   citations: {
+    mcp: {
+      unavailable: string;
+      fullText: string;
+      previousPage: string;
+      nextPage: string;
+      references: string;
+      data: string;
+      server: string;
+      tool: string;
+      time: string;
+      args: string;
+      result: string;
+      content: string;
+      truncated: string;
+      redacted: string;
+      partial: string;
+      jump: string;
+      previous: string;
+      next: string;
+      expand: string;
+      less: string;
+      loading: string;
+      retry: string;
+      open: string;
+    };
     viewKnowledgeSource: (title: string) => string;
     sourcePages: (pages: string) => string;
     retrievedExcerpt: string;

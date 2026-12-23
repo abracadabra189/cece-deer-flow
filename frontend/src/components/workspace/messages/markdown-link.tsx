@@ -19,6 +19,10 @@ import { cn } from "@/lib/utils";
 
 import { CitationLink, extractReactNodeText } from "../citations/citation-link";
 import { KnowledgeCitation } from "../citations/knowledge-citation";
+import {
+  McpMessageContext,
+  McpRendererContext,
+} from "../citations/mcp-context";
 
 /**
  * Schemes we are willing to render as a navigable ``<a href=...>``.
@@ -124,6 +128,26 @@ export function createMarkdownLinkComponent(
     ...props
   }: AnchorHTMLAttributes<HTMLAnchorElement>) {
     const artifactPaths = useContext(MessageArtifactPathsContext);
+    const messageId = useContext(McpMessageContext);
+    if (
+      messageId !== undefined &&
+      /^#(?:user-content-)?mcp-source-/.test(href ?? "")
+    ) {
+      const match = /^#(?:user-content-)?mcp-source-(M[1-9]\d*)-(\d+)$/.exec(
+        href ?? "",
+      );
+      if (
+        !messageId ||
+        !match ||
+        extractReactNodeText(props.children) !== "citation:" + match[1]
+      )
+        return null;
+      return (
+        <McpRendererContext.Consumer>
+          {(renderMcp) => renderMcp(messageId, Number(match[2]), match[1]!)}
+        </McpRendererContext.Consumer>
+      );
+    }
     if (/^#(?:user-content-)?knowledge-source-/.test(href ?? "")) {
       const id = retrievalSourceId(href);
       const source = knowledgeSources.find((item) => item.id === id);

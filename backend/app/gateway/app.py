@@ -31,6 +31,7 @@ from app.gateway.routers import (
     capabilities,
     channel_connections,
     channels,
+    citations,
     computer,
     console,
     coordination,
@@ -1040,11 +1041,16 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 app.state.subagent_batches_available = True
 
         workers = getattr(app.state, "coordination_workers", None)
+        from app.gateway.citations import sweep_loop
+
+        sweep_task = asyncio.create_task(sweep_loop(app))
         try:
             if workers is not None:
                 workers.start_recovery()
             yield
         finally:
+            sweep_task.cancel()
+            await asyncio.gather(sweep_task, return_exceptions=True)
             if workers is not None:
                 await workers.close()
 
@@ -1498,6 +1504,7 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     # Thread cleanup API is mounted at /api/threads/{thread_id}
     app.include_router(search.router)
     app.include_router(threads.router)
+    app.include_router(citations.router)
     app.include_router(shares.router)
 
     # Per-user activity feed (own prefix, so /api/threads/{thread_id} never captures it)

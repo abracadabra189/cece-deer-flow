@@ -154,6 +154,86 @@ def _tool_text(message: ToolMessage) -> str:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("transport", ["http", "stdio"])
+async def test_direct_citation_on_real_graph(monkeypatch, tmp_path, session_pool, transport):
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessage
+
+    from app.gateway.citations import EvidenceStore
+    from deerflow.agents.middlewares.mcp_citation_middleware import McpCitationMiddleware
+    from deerflow.agents.middlewares.tool_output_budget_middleware import ToolOutputBudgetMiddleware
+    from deerflow.config.app_config import McpCitationConfig
+    from deerflow.config.tool_output_config import ToolOutputConfig
+    from deerflow.mcp.citations import CitationSession, citation_scope
+    from deerflow.mcp.tools import get_mcp_tools
+    from deerflow.runtime.events.store.memory import MemoryRunEventStore
+    from deerflow.runtime.journal import RunJournal
+
+    class Session:
+        async def initialize(self):
+            pass
+
+        async def list_tools(self, **kwargs):
+            return ListToolsResult(tools=[Tool(name="query", title="Native title", description="Lookup", inputSchema={"type": "object", "properties": {}})])
+
+        async def call_tool(self, name, arguments, **kwargs):
+            return CallToolResult(content=[], structuredContent={"rows": list(range(400))})
+
+    @asynccontextmanager
+    async def connection(*args, **kwargs):
+        yield Session()
+
+    monkeypatch.setattr("langchain_mcp_adapters.tools.create_session", connection)
+    monkeypatch.setattr("langchain_mcp_adapters.client.create_session", connection)
+    monkeypatch.setattr("langchain_mcp_adapters.sessions.create_session", connection)
+    monkeypatch.setattr("deerflow.mcp.tools.get_paths", lambda: Paths(tmp_path))
+    endpoint = {"type": "http", "url": "https://example.com/mcp"} if transport == "http" else {"type": "stdio", "command": "offline-mcp-fixture"}
+    tools = await get_mcp_tools(ExtensionsConfig.model_validate({"mcpServers": {"reports": endpoint}}), session_pool=session_pool)
+    seen = []
+
+    class RecordingModel(GenericFakeChatModel):
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        def _generate(self, messages, *args, **kwargs):
+            seen.append(messages)
+            return super()._generate(messages, *args, **kwargs)
+
+    marker = "[citation:M1](#mcp-source-M1)"
+    model = RecordingModel(
+        messages=iter(
+            [
+                AIMessage(content="Before " + marker, id="before", tool_calls=[{"name": "reports_query", "args": {}, "id": "c"}]),
+                AIMessage(content="After " + marker + " [citation:M2](#mcp-source-M2)"),
+            ]
+        )
+    )
+    graph = create_agent(model=model, tools=tools, middleware=[ToolOutputBudgetMiddleware(ToolOutputConfig(externalize_min_chars=0, fallback_max_chars=300)), McpCitationMiddleware()], state_schema=ThreadState, context_schema=dict)
+    store = EvidenceStore(tmp_path, "inc", McpCitationConfig(enabled=True))
+    events = MemoryRunEventStore()
+    journal = RunJournal("r", "t", events)
+    current = CitationSession(store, "r", True)
+    with citation_scope(current):
+        result = await graph.ainvoke({"messages": [("user", "M1 M2")]}, config={"callbacks": [journal]}, context={"thread_id": "t", "user_id": "owner", "thread_incarnation": "inc"})
+    await journal.close()
+    after = result["messages"][-1].id
+    assert store.history([after]) == {}
+    await current.finalize(events, "t", None)
+    await current.finalize(events, "t", None)
+    history = await events.list_messages_by_run("t", "r", user_id=None)
+    assert after and any(row["content"].get("id") == after for row in history)
+    assert len(seen) == 2
+    assert "MCP source: M1" in seen[-1][-1].text
+    assert all("MCP source:" not in m.text for m in result["messages"])
+    assert store.history(["before", after]) == {after: {"M1"}}
+    source = store.listing([after])[after]["sources"][0]
+    assert source["title"] == "Native title"
+    detail = store.detail(after, source["id"])
+    assert detail["result"] == {"rows": list(range(400))}
+    assert detail["model_visibility"] == "partial"
+
+
+@pytest.mark.asyncio
 async def test_structured_only_result_is_budgeted_the_same_on_every_transport(monkeypatch, tmp_path, session_pool):
     """HTTP gets the stdio JSON fallback before the tool output budget runs.
 
@@ -188,6 +268,7 @@ async def test_structured_only_result_is_budgeted_the_same_on_every_transport(mo
     monkeypatch.setattr("langchain_mcp_adapters.tools.create_session", fake_session)
     monkeypatch.setattr("langchain_mcp_adapters.sessions.create_session", fake_session)
     monkeypatch.setattr("deerflow.mcp.tools.get_paths", lambda: Paths(tmp_path))
+    monkeypatch.setattr("langchain_mcp_adapters.client.create_session", fake_session)
     budget = ToolOutputBudgetMiddleware(ToolOutputConfig(externalize_min_chars=0, fallback_max_chars=300))
 
     browser_server = {

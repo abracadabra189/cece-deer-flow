@@ -491,6 +491,31 @@ export const zhCN: Translations = {
 
   // Citations
   citations: {
+    mcp: {
+      unavailable: "来源不可用",
+      fullText: "展开全文",
+      previousPage: "上一页",
+      nextPage: "下一页",
+      references: "参考资料",
+      data: "数据（MCP）",
+      server: "服务",
+      tool: "工具",
+      time: "查询时间",
+      args: "查询参数",
+      result: "查询结果",
+      content: "返回内容",
+      truncated: "内容已截断",
+      redacted: "敏感信息已脱敏",
+      partial: "模型仅看到部分结果",
+      jump: "返回引用处",
+      previous: "上一处引用",
+      next: "下一处引用",
+      expand: "展开全部",
+      less: "收起",
+      loading: "正在加载资料…",
+      retry: "重试",
+      open: "查看参考资料",
+    },
     viewKnowledgeSource: (title: string) => `查看来源：${title}`,
     sourcePages: (pages: string) => `第 ${pages} 页`,
     retrievedExcerpt:

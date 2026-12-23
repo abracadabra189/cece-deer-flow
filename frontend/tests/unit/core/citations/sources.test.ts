@@ -1,9 +1,115 @@
 import { describe, expect, it } from "@rstest/core";
 
 import {
+  collectMcpMessages,
+  prepareMcpMarkdown,
+  resolveMcpTurns,
+} from "@/core/citations/mcp";
+import {
   extractCitationSources,
   formatCitationMarkdownReference,
 } from "@/core/citations/sources";
+
+describe("MCP source references", () => {
+  const first = "[citation:M1](#mcp-source-M1)";
+  const second = "[citation:M2](#user-content-mcp-source-M2)";
+  const source = {
+    key: "M1",
+    id: "ev_one",
+    server: "a",
+    tool: "b",
+    queried_at: "now",
+  };
+  it("recognizes exact references outside code and images, hiding invalid and unfinished markers", () => {
+    const examples = [
+      "`" + first + "`",
+      "!" + second,
+      "[citation:M1](https://example.org)",
+    ].join(" ");
+    const invalid =
+      "[citation:M3](#mcp-source-M1)[citation:M0](#mcp-source-M0)";
+    const { markdown, keys } = prepareMcpMarkdown(
+      examples + invalid + second + first + "[citation:M2](#mcp-s",
+    );
+    expect(keys).toEqual(["M2", "M1"]);
+    expect(markdown.startsWith(examples)).toBe(true);
+    expect(markdown).not.toContain("M3");
+    expect(markdown).not.toContain("M0");
+    expect(markdown.endsWith("#mcp-s")).toBe(false);
+    expect(prepareMcpMarkdown("A [citation:M1] B").markdown).toBe("A  B");
+    expect(
+      prepareMcpMarkdown("A [citation:M1](#mcp-source-M1 B").markdown,
+    ).toBe("A  B");
+    for (let end = 1; end < first.length; end++) {
+      expect(
+        prepareMcpMarkdown("Answer " + first.slice(0, end), true).markdown,
+      ).toBe("Answer ");
+    }
+  });
+
+  it("uses message-specific bindings and first mention per visible human turn", () => {
+    const messages = collectMcpMessages([
+      {
+        type: "human",
+        id: "h",
+        messages: [{ type: "human", id: "h", content: first }],
+      },
+      {
+        type: "assistant:processing",
+        id: "p",
+        messages: [
+          { type: "ai", id: "a", content: second + first + second },
+          { type: "tool", id: "tool", content: second, tool_call_id: "t" },
+        ],
+      },
+      {
+        type: "assistant",
+        id: "b",
+        messages: [{ type: "ai", id: "b", content: first + second }],
+      },
+      { type: "human", id: "h2", messages: [] },
+      {
+        type: "assistant",
+        id: "c",
+        messages: [{ type: "ai", id: "c", content: first }],
+      },
+    ]);
+    expect(messages.map((m) => m.id)).toEqual(["a", "b", "c"]);
+    const turns = resolveMcpTurns(messages, [
+      { message_id: "c", status: "available", sources: [source] },
+      {
+        message_id: "b",
+        status: "available",
+        sources: [{ ...source, id: "ev_two" }],
+      },
+      {
+        message_id: "a",
+        status: "available",
+        sources: [
+          source,
+          { ...source, key: "M2", id: "ev_two" },
+          { ...source, key: "M5", id: "ev_unused" },
+        ],
+      },
+    ]);
+    expect(turns.get("a")).toBe(turns.get("b"));
+    expect(
+      turns
+        .get("a")
+        ?.map((s) => [
+          s.number,
+          s.source.id,
+          s.occurrences.map((o) => o.messageId),
+        ]),
+    ).toEqual([
+      [1, "ev_two", ["a", "a", "b"]],
+      [2, "ev_one", ["a"]],
+    ]);
+    expect(turns.get("c")?.map((s) => [s.number, s.source.id])).toEqual([
+      [1, "ev_one"],
+    ]);
+  });
+});
 
 describe("extractCitationSources", () => {
   it("extracts citation markdown links in first-seen order", () => {

@@ -27,6 +27,7 @@ import {
 } from "@/components/ai-elements/conversation";
 import { Button } from "@/components/ui/button";
 import { KnowledgeSourcesProvider } from "@/components/workspace/citations/knowledge-source";
+import { McpSourcesProvider } from "@/components/workspace/citations/mcp-source";
 import {
   areStringArraysEqual,
   collectThreadArtifactPaths,
@@ -358,6 +359,7 @@ function LoadMoreHistoryIndicator({
 }
 
 export function MessageList({
+  mcpCitationViewer,
   archiveDownloadsEnabled = true,
   className,
   testId,
@@ -392,6 +394,7 @@ export function MessageList({
   scheduledTaskEvents,
 }: {
   archiveDownloadsEnabled?: boolean;
+  mcpCitationViewer?: string;
   className?: string;
   testId?: string;
   threadId: string;
@@ -1289,7 +1292,7 @@ export function MessageList({
         ))}
       </div>
     ) : null;
-  return (
+  const conversation = (
     <KnowledgeSourcesProvider messages={thread.messages}>
       <Conversation
         className={cn("flex size-full flex-col justify-center", className)}
@@ -1868,5 +1871,23 @@ export function MessageList({
         </div>
       )}
     </KnowledgeSourcesProvider>
+  );
+  return mcpCitationViewer ? (
+    <McpSourcesProvider
+      viewerId={mcpCitationViewer}
+      threadId={threadId}
+      isLoading={thread.isLoading}
+      groups={groupedMessages}
+      onJump={(index) =>
+        virtualMessageListRef.current?.scrollToGroup(index, {
+          align: "center",
+          behavior: "auto",
+        })
+      }
+    >
+      {conversation}
+    </McpSourcesProvider>
+  ) : (
+    conversation
   );
 }

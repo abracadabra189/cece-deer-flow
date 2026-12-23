@@ -21,6 +21,7 @@ from app.gateway.services import build_checkpoint_state_mutation_accessor
 from app.gateway.share_snapshot import MAX_SHARE_FILE_BYTES, OUTPUT_PREFIX, artifact_path
 from app.gateway.utils import sanitize_log_param
 from deerflow.config.paths import get_paths
+from deerflow.mcp.citations import strip_citations
 from deerflow.persistence.thread_meta import ThreadMetaStore
 from deerflow.persistence.thread_shares.sql import ThreadShareRepository
 from deerflow.runtime import ConflictError, ThreadOperationKind
@@ -122,6 +123,8 @@ async def fork_share(request: Request, repo: ThreadShareRepository, token: str, 
         messages = []
         for item in share["snapshot"]["messages"]:
             content = item["content"]
+            if item["type"] == "ai":
+                content = strip_citations(content)
             if item["type"] == "tool":
                 content = f"{item['name']}:\n{content}"
             cls = HumanMessage if item["type"] == "human" else AIMessage

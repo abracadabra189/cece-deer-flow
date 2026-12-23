@@ -11,6 +11,7 @@ export interface FeaturesResponse {
   agents_api: { enabled: boolean };
   browser_control?: { enabled: boolean };
   mcp_tasks?: { enabled: boolean };
+  mcp_citations?: boolean;
   subagent_batches?: {
     enabled?: boolean;
     repository_available?: boolean;

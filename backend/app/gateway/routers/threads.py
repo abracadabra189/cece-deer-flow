@@ -67,6 +67,7 @@ from deerflow.agents.thread_state import THREAD_STATE_REDUCER_FIELDS
 from deerflow.config.app_config import AppConfig
 from deerflow.config.paths import Paths, get_paths
 from deerflow.config.summarization_config import ContextSize
+from deerflow.mcp.citations import clean_branch_messages, strip_citations
 from deerflow.persistence.thread_meta import PROJECT_FILTER_UNSET, THREAD_ARCHIVED_METADATA_KEY, THREAD_PINNED_METADATA_KEY, THREAD_PROJECT_METADATA_KEY, ThreadMetaStore, ThreadOwnershipConflictError
 from deerflow.runtime import ThreadOperationKind, serialize_channel_values_for_api
 from deerflow.runtime.checkpoint_state import graph_reducer_channels, graph_state_schema, graph_writable_channels, validate_state_mutation_node
@@ -156,7 +157,7 @@ _BRANCH_TITLE_SEQUENCE_METADATA_KEY = "branch_title_sequence"
 # from the branch's thread_id by ThreadDataMiddleware on every run.
 # task_history binds source batches to the parent's archive scope. Notes may
 # carry over, but the branch must not advertise that archive as available.
-_BRANCH_EXCLUDED_CHANNELS = frozenset({"sandbox", "thread_data", "task_history"})
+_BRANCH_EXCLUDED_CHANNELS = frozenset({"sandbox", "thread_data", "task_history", "durable_context_snapshot"})
 _BRANCH_GOAL_CHANNELS = frozenset({"goal", GOAL_OUTCOME_CHANNEL})
 _BRANCH_HISTORY_SCAN_LIMIT = 200
 _BRANCH_HISTORY_RAW_SCAN_LIMIT = _BRANCH_HISTORY_SCAN_LIMIT * 2
@@ -1310,6 +1311,10 @@ async def _branch_thread_with_reservation(
         for key, value in source_values.items():
             if key in _BRANCH_EXCLUDED_CHANNELS:
                 continue
+            if key == "messages" and isinstance(value, list):
+                value = clean_branch_messages(value)
+            if key == "summary_text" and isinstance(value, str):
+                value = strip_citations(value)
             if key == "messages" and isinstance(value, list) and branch_provenance is not None:
                 value = mark_imported(value, branch_provenance[1])
             if key in branch_reducer_fields:
@@ -1445,7 +1450,7 @@ async def _branch_thread_with_reservation(
     try:
         async with reserve_history_seed(request, new_thread_id) as reservation:
             seed_events = build_branch_history_seed_events(
-                _checkpoint_messages(snapshot),
+                clean_branch_messages(_checkpoint_messages(snapshot)),
                 thread_id=new_thread_id,
                 run_id_prefix=f"branch-seed-{new_thread_id}",
                 parent_thread_id=thread_id,

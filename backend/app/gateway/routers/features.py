@@ -102,6 +102,7 @@ class FeaturesResponse(BaseModel):
     agents_api: AgentsApiFeature
     browser_control: BrowserControlFeature
     mcp_tasks: McpTasksFeature
+    mcp_citations: bool = False
     subagent_batches: SubagentBatchesFeature
     conversation_references: ConversationReferencesFeature
     knowledge_base: KnowledgeBaseFeature
@@ -122,10 +123,12 @@ class FeaturesResponse(BaseModel):
 async def list_features(request: Request, config: AppConfig = Depends(get_config)) -> FeaturesResponse:
     """Return availability of optional frontend features."""
     browser = browser_capability(config)
+    citations = getattr(config, "mcp_citations", None)
     approval = getattr(config, "hitl_approval", None)
     voice = getattr(config, "voice_input", None)
     subagent_batch_worker_running = bool(getattr(request.app.state, "subagent_batches_available", False))
     return FeaturesResponse(
+        mcp_citations=bool(citations and citations.enabled and citations.display),
         voice_input=VoiceInputFeature(enabled=True, max_audio_bytes=voice.max_audio_bytes, max_duration_seconds=voice.max_duration_seconds) if voice is not None else VoiceInputFeature(),
         tool_approval=ToolApprovalFeature(enabled=approval.enabled, default_mode=approval.default_mode, allowed_modes=approval.allowed_modes) if approval is not None else ToolApprovalFeature(),
         run_inputs=getattr(getattr(request.app.state, "run_manager", None), "input_store", None) is not None,

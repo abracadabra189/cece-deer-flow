@@ -518,6 +518,31 @@ export const enUS: Translations = {
 
   // Citations
   citations: {
+    mcp: {
+      unavailable: "Source unavailable",
+      fullText: "Show full text",
+      previousPage: "Previous page",
+      nextPage: "Next page",
+      references: "References",
+      data: "Data (MCP)",
+      server: "Server",
+      tool: "Tool",
+      time: "Query time",
+      args: "Arguments",
+      result: "Result",
+      content: "Content",
+      truncated: "Content truncated",
+      redacted: "Sensitive data redacted",
+      partial: "Model received a partial result",
+      jump: "Back to citation",
+      previous: "Previous citation",
+      next: "Next citation",
+      expand: "Show all",
+      less: "Show less",
+      loading: "Loading source…",
+      retry: "Retry",
+      open: "View references",
+    },
     viewKnowledgeSource: (title: string) => `View source: ${title}`,
     sourcePages: (pages: string) => `Pages ${pages}`,
     retrievedExcerpt:

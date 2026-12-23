@@ -227,6 +227,18 @@ def apply_logging_level(name: str | None) -> None:
             handler.setLevel(level)
 
 
+class McpCitationConfig(BaseModel):
+    """Opt-in private evidence for interactive, direct MCP calls."""
+
+    enabled: bool = False
+    collect: bool = True
+    generate: bool = True
+    display: bool = True
+    max_snapshot_bytes: int = Field(default=2_000_000, ge=4096, le=10_000_000)
+    max_thread_bytes: int = Field(default=104_857_600, ge=4096)
+    unreferenced_hours: int = Field(default=24, ge=1)
+
+
 class AppConfig(BaseModel):
     """Config for the DeerFlow application"""
 
@@ -308,6 +320,7 @@ class AppConfig(BaseModel):
         return bindings
 
     tool_output: ToolOutputConfig = Field(default_factory=ToolOutputConfig, description="Tool output budget protection configuration")
+    mcp_citations: McpCitationConfig = Field(default_factory=McpCitationConfig)
     tool_artifacts: ToolArtifactConfig = Field(default_factory=ToolArtifactConfig, description="Tool-artifact handle registry configuration (issue #4676)")
     tool_search: ToolSearchConfig = Field(default_factory=ToolSearchConfig, description="Tool search / deferred loading configuration")
     title: TitleConfig = Field(default_factory=TitleConfig, description="Automatic title generation configuration")

@@ -1498,6 +1498,16 @@ tool_search:
   # deferred schemas are exposed by explicit tool_search selection.
   auto_promote_top_k: 3
 
+# Optional chat evidence. Disable collect/generate to keep historical access only.
+mcp_citations:
+  enabled: false
+  collect: true
+  generate: true
+  display: true
+  unreferenced_hours: 24
+  max_snapshot_bytes: 2000000
+  max_thread_bytes: 104857600
+
 # ============================================================================
 # Tool Output Budget Protection
 # ============================================================================

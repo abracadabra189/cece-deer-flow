@@ -741,6 +741,11 @@ export default function ChatPage() {
                   <Welcome skillMode={skillWelcome} />
                 ) : (
                   <MessageList
+                    mcpCitationViewer={
+                      !isMock && env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true"
+                        ? user?.id
+                        : undefined
+                    }
                     activeRunId={activeRunId}
                     activeRunStartedAt={activeRunStartedAt}
                     archiveDownloadsEnabled={

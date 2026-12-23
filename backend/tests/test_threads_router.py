@@ -109,6 +109,55 @@ def _build_thread_app() -> tuple[FastAPI, InMemoryStore, InMemorySaver]:
     return app, store, checkpointer
 
 
+def test_message_citations_follow_visible_history(monkeypatch, tmp_path):
+    from app.gateway import citations as storage
+    from app.gateway.deps import get_config
+    from app.gateway.routers import citations
+    from deerflow.config.app_config import McpCitationConfig
+
+    monkeypatch.setattr(storage, "get_paths", lambda: Paths(tmp_path))
+    app = make_authed_test_app()
+    app.include_router(citations.router)
+    settings = McpCitationConfig(enabled=True)
+    app.dependency_overrides[get_config] = lambda: SimpleNamespace(mcp_citations=settings)
+    monkeypatch.setattr(citations, "get_current_user", AsyncMock(return_value="owner"))
+    app.state.thread_store.get = AsyncMock(return_value={"user_id": "owner", "incarnation": "inc"})
+    runs = app.state.run_manager = AsyncMock()
+    runs.list_successful_regenerate_sources.return_value = []
+    runs.list_edit_replay_visibility.return_value = SimpleNamespace(hidden_source_run_ids=[], hidden_attempt_run_ids=[])
+    runs.has_inflight.return_value = False
+    events = app.state.run_event_store = AsyncMock()
+    events.list_messages_by_run.return_value = [{"content": {"id": "m", "type": "ai", "content": "Evidence [citation:M1](#mcp-source-M1)"}}]
+    store = storage.owner_store("t", "owner", "inc", settings)
+    key = store.save("r", "c", "e", {"server": "s", "tool": "q", "result": {"amount": 9007199254740993}}, "full")
+    store.bind("r", "llm", "m", {key})
+    with TestClient(app) as client:
+        base = "/api/threads/t"
+        batch = client.get(base + "/citations?message_id=m&message_id=m2")
+        assert batch.status_code == 200, batch.text
+        first, second = batch.json()["messages"]
+        assert second["sources"] == []
+        eid = first["sources"][0]["id"]
+        detail = base + "/messages/m/citations/" + eid
+        assert client.get(detail).json()["result"] == {"amount": 9007199254740993}
+        events.list_messages_by_run.return_value[0]["metadata"] = {"partial": True}
+        assert client.get(detail).status_code == 404
+        events.list_messages_by_run.return_value[0]["metadata"] = {}
+        assert client.get(detail.replace("/m/", "/m2/")).status_code == 404
+        runs.list_successful_regenerate_sources.return_value = ["r"]
+        assert client.get(detail).status_code == 404
+        runs.list_successful_regenerate_sources.return_value = []
+        store._snapshot_path(eid).unlink()
+        missing = client.get(base + "/citations?message_id=m").json()["messages"][0]
+        assert missing["unavailable_keys"] == ["M1"] and not missing["sources"]
+        store.index.write_bytes(b"{")
+        assert client.get(base + "/citations?message_id=m").status_code == 404
+        store.index.unlink()
+        assert client.get(base + "/citations?message_id=m").status_code == 404
+        app.state.thread_store.get.return_value["incarnation"] = "new"
+        assert client.get(detail).status_code == 404
+
+
 def test_thread_response_excludes_internal_incarnation() -> None:
     response = threads.ThreadResponse.model_validate(
         {

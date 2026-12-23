@@ -2393,6 +2393,15 @@ async def run_agent(
                         await journal.flush()
                     except Exception:
                         logger.warning("Failed to flush journal for run %s", run_id, exc_info=True)
+                    else:
+                        from deerflow.mcp.citations import session as citation_session
+
+                        citations = citation_session.get()
+                        if citations is not None and citations.run_id == run_id and not record.ownership_lost:
+                            try:
+                                await citations.finalize(event_store, thread_id, record.user_id)
+                            except Exception:
+                                logger.warning("MCP citation finalization unavailable for run %s", run_id)
 
                     if delivery_content is None:
                         if produced_output_paths is None:

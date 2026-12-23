@@ -878,6 +878,10 @@ def build_middlewares(
         )
 
     stack = compose_with_extensions(middlewares, AgentScope.LEAD, extension_context, resolved_extensions)
+    if getattr(getattr(resolved_app_config, "mcp_citations", None), "enabled", False) is True:
+        from deerflow.agents.middlewares.mcp_citation_middleware import McpCitationMiddleware
+
+        stack.append(McpCitationMiddleware())
     if has_run_input_control:
         # Keep admission outside extensions too. Direct input goes through the
         # normal sanitization chain, and the reverse after_model pass rechecks

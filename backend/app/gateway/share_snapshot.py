@@ -11,6 +11,7 @@ from app.gateway.conversation_reader import read_visible_message_page
 from app.gateway.deps import get_run_event_store, get_run_manager, get_thread_store
 from app.gateway.extension_artifacts import read_snapshot
 from app.gateway.services import build_thread_checkpoint_state_accessor
+from deerflow.mcp.citations import strip_citations
 from deerflow.runtime import serialize_channel_values_for_api
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.utils.file_io import run_file_io
@@ -40,6 +41,8 @@ def project_message(message: dict, index: int) -> dict | None:
     identity = str(message.get("id") or f"message-{index}")
     if visible:
         role, content = visible
+        if role != "user":
+            content = strip_citations(content)
         return {"id": identity, "type": "human" if role == "user" else "ai", "content": content}
     if message.get("type") == "tool":
         content = message.get("content")

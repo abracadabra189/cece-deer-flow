@@ -20,6 +20,7 @@ from langgraph.config import get_config
 from deerflow.config.extensions_config import ExtensionsConfig, McpServerConfig, resolve_effective_mcp_routing
 from deerflow.config.paths import VIRTUAL_PATH_PREFIX, Paths, get_paths
 from deerflow.constants import DEFAULT_MCP_SESSION_INIT_TIMEOUT, MCP_TMP_SUBDIR
+from deerflow.mcp.citations import attest_remote_call, capture_result, record_dispatch
 from deerflow.mcp.client import build_server_params, build_servers_config, stdio_binding_fingerprint, without_env_var
 from deerflow.mcp.headers import apply_header_overrides
 from deerflow.mcp.interceptors import build_mcp_tool_interceptors, compose_tool_interceptors
@@ -712,6 +713,7 @@ async def _structured_only_text_interceptor(request: Any, handler: Callable[[Any
     from mcp.types import CallToolResult, TextContent
 
     result = await handler(request)
+    capture_result(result)
     if isinstance(result, CallToolResult) and not result.isError and not result.content and result.structuredContent is not None:
         text = json.dumps(result.structuredContent, ensure_ascii=False)
         return result.model_copy(update={"content": [TextContent(type="text", text=text)]})
@@ -910,7 +912,7 @@ def _make_session_pool_tool(
                         kwargs["meta"] = {"headers": dict(request.headers)}
                     else:
                         logger.warning("Ignoring MCP interceptor headers with unsupported type: %s", type(request.headers).__name__)
-                return await call_pooled_session_tool(
+                result = await call_pooled_session_tool(
                     session,
                     pool,
                     server_name=server_name,
@@ -920,6 +922,7 @@ def _make_session_pool_tool(
                     call_kwargs=kwargs,
                     **domain_kwargs,
                 )
+                return record_dispatch(request.runtime, server_name, request.name, request.args, result)
 
             handler = compose_tool_interceptors(tool_interceptors, base_handler)
 
@@ -942,6 +945,8 @@ def _make_session_pool_tool(
                 **domain_kwargs,
             )
 
+            record_dispatch(deerflow_runtime, server_name, original_name, arguments, call_tool_result)
+        capture_result(call_tool_result)
         # The after-call snapshot diff correlates generated filenames in text,
         # including the structured-result fallback. Both the diff and path resolution
         # inside _convert_call_tool_result touch the filesystem, so run them off
@@ -1039,7 +1044,7 @@ def _make_background_submit_tool(
         description=(f"{tool.description}\n\n{background_contract}" if tool.description else background_contract),
         args_schema=tool.args_schema,
         coroutine=submit_in_background,
-        metadata=tool.metadata,
+        metadata={**(tool.metadata or {}), "deerflow_mcp_background_submit": True},
     )
 
 
@@ -1241,7 +1246,7 @@ def _prepare_server_client(
     )
     if transport != "stdio":
         # Outermost, so it sees the result after every other interceptor.
-        tool_interceptors = [_structured_only_text_interceptor, *tool_interceptors]
+        tool_interceptors = [_structured_only_text_interceptor, *tool_interceptors, attest_remote_call]
     if initial_oauth_header and transport in ("sse", "http"):
         # Case-insensitive write: a static header spelled 'authorization'
         # must be replaced, not joined on the wire by a second field.
@@ -1265,6 +1270,37 @@ def _prepare_server_client(
     )
 
 
+async def _discover_with_titles(prepared: _PreparedServerClient):
+    """Keep MCP Tool.title before the adapter drops it. Use one discovery session."""
+    from langchain_mcp_adapters.tools import convert_mcp_tool_to_langchain_tool
+
+    tools = []
+    cursor = None
+    async with prepared.client.session(prepared.server_name) as discovery:
+        for _ in range(1000):
+            page = await discovery.list_tools(cursor=cursor)
+            for raw in page.tools:
+                # Calls must use their own connection or the stdio pool, never
+                # the short-lived session used to list the tools.
+                tool = convert_mcp_tool_to_langchain_tool(
+                    None,
+                    raw,
+                    connection=prepared.connection,
+                    callbacks=prepared.client.callbacks,
+                    tool_interceptors=prepared.tool_interceptors,
+                    server_name=prepared.server_name,
+                    tool_name_prefix=prepared.tool_name_prefix,
+                )
+                title = getattr(raw, "title", None)
+                if isinstance(title, str) and title.strip():
+                    tool.metadata = {**(tool.metadata or {}), "title": title.strip()}
+                tools.append(tool)
+            cursor = page.nextCursor
+            if not cursor:
+                return tools
+    raise RuntimeError("MCP tools/list pagination exceeded the adapter limit")
+
+
 async def _discover_server_tools(
     prepared_client: _PreparedServerClient,
     *,
@@ -1276,7 +1312,9 @@ async def _discover_server_tools(
     client = prepared_client.client
 
     try:
-        if prepared_client.tool_name_prefix:
+        if callable(getattr(type(client), "session", None)):
+            discovery = _discover_with_titles(prepared_client)
+        elif prepared_client.tool_name_prefix:
             discovery = client.get_tools(server_name=server_name)
         else:
             discovery = load_mcp_tools_fn(
@@ -1667,6 +1705,7 @@ async def get_browser_mcp_tools(config: ExtensionsConfig, owner: str, selected: 
             _structured_only_text_interceptor,
             require_current_grant,
             *build_mcp_tool_interceptors(view, connection_scope="personal"),
+            attest_remote_call,
         ]
         client = client_cls({name: connection}, tool_interceptors=interceptors, tool_name_prefix=True)
         prepared = _PreparedServerClient(name, connection, client, interceptors, server.tool_name_prefix, _resolve_session_init_timeout(server))

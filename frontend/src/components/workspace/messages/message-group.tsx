@@ -343,6 +343,7 @@ function MessageGroupComponent({
       icon={MessageSquareTextIcon}
       label={
         <MarkdownContent
+          assistantMessageId={step.messageId ?? null}
           content={step.content}
           isLoading={isLoading}
           components={markdownComponents}
@@ -558,6 +559,7 @@ function MessageGroupComponent({
       {clarificationTextSteps.map((step) => (
         <div key={step.id} className="w-full">
           <MarkdownContent
+            assistantMessageId={step.messageId ?? null}
             content={step.content}
             isLoading={isLoading}
             components={markdownComponents}

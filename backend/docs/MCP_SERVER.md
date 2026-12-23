@@ -14,6 +14,69 @@ DeerFlow supports configurable MCP servers and skills to extend its capabilities
 3. Configure each server’s command, arguments, and environment variables as needed.
 4. Restart the application to load and register MCP tools.
 
+## Private citations for direct MCP calls
+
+The Gateway can attach per-answer references to successful, model-visible
+MCP results in signed-in interactive chats. This includes ordinary MCP calls
+made while following a skill. Notifications, scheduled runs, background task
+operations, subagents and generated files do not receive citations. A reference
+links a statement to one call. Users still need to check the underlying data.
+
+Set these options in the operator-managed `config.yaml` on a deployment with a
+persistent `DEER_FLOW_HOME`. Build and ship both Gateway and frontend images.
+
+```yaml
+mcp_citations:
+  enabled: true
+  collect: true
+  generate: true
+  display: true
+  unreferenced_hours: 24
+  max_snapshot_bytes: 2000000
+  max_thread_bytes: 104857600
+```
+
+The master switch defaults to off. For a collection-only trial, disable
+`generate` and `display`. For a read-only rollback, leave `enabled` and
+`display` on and disable `collect` and `generate`. No MCP server registration,
+external database migration or additional model request is needed.
+
+Only bound references appear in chat. Hover or focus a number for a preview.
+Select it to open the sources drawer. The drawer shows the registered server,
+tool, query time, permitted parameters and returned data. Truncation,
+redaction and a partial model view have separate indicators. An absent
+reference never causes an automatic rewrite. A file path, attachment or
+download link alone does not qualify as evidence. Discovery preserves the
+native MCP tool title when available. Large JSON integers retain their digits
+and numeric type in new snapshots and in the browser.
+
+The worker checks proposed bindings against completed lead messages after
+the run journal flushes. An interrupted response fragment cannot create a
+binding. Numbers may appear only as the run finishes. If the batch lookup
+fails, the UI keeps the reply and shows one unavailable notice per affected
+message. The hourly sweep uses the atomic message files as its retention
+authority, including for snapshots written by older versions.
+
+The browser checks `GET /api/features` for `mcp_citations`. Query
+`GET /api/threads/{thread_id}/citations` with up to 50 repeated `message_id`
+parameters. Fetch detail via
+`GET /api/threads/{thread_id}/messages/{message_id}/citations/{evidence_id}`.
+Both access checks use the thread owner, thread incarnation, visible message
+history and saved binding. Shared and branched chats do not copy evidence.
+
+Keep the private `evidence` directory beside the thread's `user-data` out of all
+sandbox mounts. Back up the thread directory together with run history. Workers
+need the same storage with advisory locks and atomic rename support. Referenced
+snapshots follow thread deletion. The hourly janitor skips active runs and retires
+unbound snapshots after the configured interval. The thread byte limit counts
+snapshot payloads. Budget additional space for indexes and message bindings.
+At 10,000 issued keys or on storage failure, chat can continue without new
+evidence. Never reset the index separately from its thread.
+
+Review the data allowed by upstream services before enabling collection.
+Generic filtering and the configured PII policy cannot recognize every
+business-specific confidential value.
+
 ## Image results and model capabilities
 
 For a model configured with `supports_vision: false`, image blocks returned by

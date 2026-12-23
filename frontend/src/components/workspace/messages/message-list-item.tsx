@@ -833,6 +833,9 @@ function MessageContent_({
           />
         ) : (
           <MarkdownContent
+            assistantMessageId={
+              message.type === "ai" ? (message.id ?? null) : undefined
+            }
             content={contentToDisplay}
             isLoading={isLoading}
             className="my-3"

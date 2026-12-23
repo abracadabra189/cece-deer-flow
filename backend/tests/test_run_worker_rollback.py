@@ -1294,6 +1294,44 @@ async def test_run_agent_closes_stream_when_abort_breaks_iteration():
 
 
 @pytest.mark.anyio
+async def test_interruption_only_commits_journaled_complete_mcp_citations(tmp_path):
+    from app.gateway.citations import EvidenceStore
+    from deerflow.config.app_config import McpCitationConfig
+    from deerflow.mcp.citations import CitationSession, citation_scope
+
+    manager = RunManager()
+    record = await manager.create("thread-citation-interrupt")
+    events = MemoryRunEventStore()
+    store = EvidenceStore(tmp_path, "inc", McpCitationConfig(enabled=True))
+    key = await asyncio.to_thread(store.save, record.run_id, "call", "event", {"server": "s", "tool": "q", "result": {"value": 1}}, "full")
+    marker = "[citation:M1](#mcp-source-M1)"
+    current = CitationSession(store, record.run_id, True)
+    for mid in ("complete", "partial", "missing"):
+        current.candidates[mid] = (mid, frozenset({key}))
+
+    class InterruptedAgent:
+        async def astream(self, *args, **kwargs):
+            await events.put(thread_id=record.thread_id, run_id=record.run_id, event_type="llm.ai.response", category="message", content=AIMessage(id="complete", content=marker).model_dump(), metadata={"caller": "lead_agent"})
+            yield ("messages", (AIMessageChunk(id="partial", content=marker), {"langgraph_node": "agent"}))
+            record.abort_event.set()
+            yield ("messages", (AIMessageChunk(id="partial", content="unseen"), {"langgraph_node": "agent"}))
+
+    with citation_scope(current):
+        await run_agent(
+            SimpleNamespace(publish=AsyncMock(), publish_end=AsyncMock(), cleanup=AsyncMock()),
+            manager,
+            record,
+            ctx=RunContext(checkpointer=None, event_store=events),
+            agent_factory=lambda **kwargs: InterruptedAgent(),
+            graph_input={},
+            config={},
+            stream_modes=["messages-tuple", "values"],
+        )
+    assert record.status == RunStatus.interrupted
+    assert await asyncio.to_thread(store.history, ["complete", "partial", "missing"]) == {"complete": {"M1"}}
+
+
+@pytest.mark.anyio
 async def test_run_agent_persists_visible_partial_response_when_interrupted():
     run_manager = RunManager()
     record = await run_manager.create("thread-partial-response")

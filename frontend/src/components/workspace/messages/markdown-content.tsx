@@ -15,6 +15,11 @@ import {
 
 import { type ClipboardSafeStreamdownProps } from "@/components/ai-elements/streamdown";
 import {
+  McpChatContext,
+  McpMessageContext,
+} from "@/components/workspace/citations/mcp-context";
+import { prepareMcpMarkdown } from "@/core/citations/mcp";
+import {
   preprocessStreamdownMarkdown,
   rehypeStreamingListItems,
   streamdownPluginsWithoutRawHtml,
@@ -30,6 +35,7 @@ import { cn } from "@/lib/utils";
 import { createMarkdownLinkComponent } from "./markdown-link";
 
 export type MarkdownContentProps = {
+  assistantMessageId?: string | null;
   content: string;
   isLoading: boolean;
   rehypePlugins?: ClipboardSafeStreamdownProps["rehypePlugins"];
@@ -206,6 +212,7 @@ function StreamingCode({
 
 /** Renders markdown content. */
 export function MarkdownContent({
+  assistantMessageId,
   content,
   isLoading,
   rehypePlugins,
@@ -220,9 +227,16 @@ export function MarkdownContent({
     isLoading,
   );
   const isStreamingRender = isLoading || isRevealing;
+  const mcpChat = useContext(McpChatContext);
+  const mcpReply = mcpChat && assistantMessageId !== undefined;
   const normalizedContent = useMemo(
-    () => preprocessStreamdownMarkdown(displayContent),
-    [displayContent],
+    () =>
+      preprocessStreamdownMarkdown(
+        mcpReply
+          ? prepareMcpMarkdown(displayContent, isStreamingRender).markdown
+          : displayContent,
+      ),
+    [displayContent, mcpReply, isStreamingRender],
   );
   const effectiveRehypePlugins = useMemo(() => {
     const base = streamdownPluginsWithoutRawHtml.rehypePlugins ?? [];
@@ -251,7 +265,7 @@ export function MarkdownContent({
 
   if (!displayContent) return null;
 
-  return (
+  const response = (
     <SafeMessageResponse
       className={className}
       remarkPlugins={remarkPlugins}
@@ -263,5 +277,12 @@ export function MarkdownContent({
     >
       {normalizedContent}
     </SafeMessageResponse>
+  );
+  return mcpReply ? (
+    <McpMessageContext.Provider value={assistantMessageId}>
+      {response}
+    </McpMessageContext.Provider>
+  ) : (
+    response
   );
 }

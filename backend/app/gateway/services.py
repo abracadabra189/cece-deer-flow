@@ -3304,6 +3304,18 @@ async def start_run_reporting_reuse(
                     await run_mgr.persist_metadata(record.run_id)
 
                 execution_context = replace(execution_context, verify_artifacts=publish_queued_attachments)
+            from app.gateway.citations import interactive_session
+            from deerflow.mcp.citations import session as citation_session
+
+            citation_token = citation_session.set(
+                await interactive_session(
+                    app_config,
+                    record,
+                    thread_id,
+                    incarnation_kwargs.get("thread_incarnation"),
+                    interactive=admitted_origin == "interactive" and origin is None and not is_internal_caller,
+                )
+            )
             try:
                 await run_agent(
                     bridge,
@@ -3321,6 +3333,7 @@ async def start_run_reporting_reuse(
                     **incarnation_kwargs,
                 )
             finally:
+                citation_session.reset(citation_token)
                 if artifact_lifetime is not None:
                     await await_drained(artifact_lifetime.aclose())
             if execution_context.agent_runs is not None and run_mgr.input_store is not None:

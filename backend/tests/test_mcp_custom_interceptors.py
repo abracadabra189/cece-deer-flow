@@ -7,6 +7,227 @@ from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.mcp.tools import get_mcp_tools
 
 
+def test_mcp_citation_scope_and_markdown():
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from deerflow.mcp.citations import citation_keys, clean_branch_messages, strip_citations
+
+    link = "[citation:M1](#mcp-source-M1)"
+    example = f"{link} !{link} `{link}` [citation:M2](#mcp-source-M3)\n\n```\n{link}\n```"
+    assert citation_keys(example) == {"M1"}
+    assert not citation_keys("<think>" + link + "</think>Visible prose")
+    original = [AIMessage(content="A" + link), HumanMessage(content=link), HumanMessage(content="B" + link, additional_kwargs={"durable_context_data": True})]
+    assert [m.content for m in clean_branch_messages(original)] == ["A", link, "B"]
+    assert original[0].content == "A" + link
+    assert strip_citations(example) == example[len(link) :]
+    assert not citation_keys(f"![citation:M2](#mcp-source-M2) `{link}`")
+
+
+def test_mcp_citation_capture_requires_transport_and_data():
+    from types import SimpleNamespace
+
+    from mcp.types import CallToolResult, ResourceLink, TextContent
+
+    from deerflow.mcp.citations import DirectCall, capture_result, direct_call, record_dispatch
+
+    call = DirectCall("server", "c")
+    token = direct_call.set(call)
+    try:
+        text = CallToolResult(content=[TextContent(type="text", text="data")])
+        capture_result(text)
+        assert call.raw is None
+        for result in [CallToolResult(content=[]), CallToolResult(content=[ResourceLink(type="resource_link", name="f", uri="https://example.org/data")]), CallToolResult(content=text.content, isError=True), text]:
+            record_dispatch(SimpleNamespace(tool_call_id="c"), "server", "actual", {"k": 1}, result)
+            capture_result(result)
+            if result is not text:
+                assert call.raw is None
+        assert call.raw["tool"] == "actual" and call.raw["arguments"] == {"k": 1}
+    finally:
+        direct_call.reset(token)
+
+
+def test_mcp_citation_snapshot_preserves_decimal_and_masks_internal_values():
+    from app.gateway.citations import _snapshot
+
+    data = _snapshot({"result": ["10.25% and 127.50", "http://10.2.3.4", "http://svc.namespace.svc.cluster.local/p", "/home/private/user", '{"access_token":"abc"}', 9007199254740993]}, 4096)
+    assert data["result"] == ["10.25% and 127.50", *(["[redacted]"] * 4), 9007199254740993]
+
+
+def test_mcp_citation_requires_visible_data_not_just_file_receipts(tmp_path):
+    from types import SimpleNamespace
+
+    from langchain_core.messages import ToolMessage
+
+    from app.gateway.citations import EvidenceStore
+    from deerflow.agents.middlewares.mcp_citation_middleware import _prepare
+    from deerflow.config.app_config import McpCitationConfig
+    from deerflow.mcp.citations import CitationSession
+
+    store = EvidenceStore(tmp_path, "inc", McpCitationConfig(enabled=True))
+    current = CitationSession(store, "r", True)
+    for index, text in enumerate(
+        ["/mnt/user-data/outputs/a.pdf", "[report](sandbox:/mnt/user-data/outputs/file.html)", "file:///tmp/a.pdf", '{"path":"/mnt/user-data/outputs/report.xlsx"}', "https://example.com/report.pdf", "C:\\temp\\a.pdf"]
+    ):
+        mid = f"msg-{index}"
+        current.pending[mid] = ("call", {"result": {"score": 2}})
+        request = SimpleNamespace(messages=[ToolMessage(id=mid, tool_call_id="call", content=text)], system_message=None, override=lambda **kw: kw)
+        assert not _prepare(request, current)[1], text
+    current.pending["file"] = ("call", {"content": [{"type": "text", "text": "outputs/report.pdf"}]})
+    request.messages = [ToolMessage(id="file", tool_call_id="call", content="Budgeted preview")]
+    assert not _prepare(request, current)[1]
+    assert not store.index.exists()
+    current.pending["ok"] = ("call", {"server": "server", "tool": "q", "result": {"score": 2}})
+    request.messages = [ToolMessage(id="ok", tool_call_id="call", content="Score 2\n[details](sandbox:/mnt/user-data/outputs/a.pdf)")]
+    assert _prepare(request, current)[1] == {"M1"}
+
+
+def test_mcp_citation_failed_binding_expires_but_referenced_snapshot_survives(tmp_path):
+    import json
+
+    import pytest
+
+    from app.gateway import citations
+    from deerflow.config.app_config import McpCitationConfig
+
+    store = citations.EvidenceStore(tmp_path, "inc", McpCitationConfig(enabled=True))
+    data = {"server": "s", "tool": "q", "result": {"score": 1}}
+    for mid in ("a", "b"):
+        store.save("run", mid, mid, data, "full")
+    store.bind("run", "model", "good", {"M1"})
+    publish = citations.publish_bytes_atomically
+
+    def faulty(path, *args, **kwargs):
+        if path.parent.name == "messages":
+            raise OSError("simulated publication failure")
+        return publish(path, *args, **kwargs)
+
+    with patch.object(citations, "publish_bytes_atomically", faulty), pytest.raises(OSError):
+        store.bind("run", "model", "missing", {"M2"})
+    index = store._keys()
+    index["keys"]["M2"]["bound"] = True  # stale marker from a legacy interrupted write
+    store.index.write_text(json.dumps(index), encoding="utf8")
+    store.sweep(now=10**11)
+    assert store.history(["good", "missing"]) == {"good": {"M1"}}
+    assert "id" not in store._keys()["keys"]["M2"]
+    assert store._keys()["bytes"] == store._keys()["keys"]["M1"]["size"]
+
+
+def test_mcp_citation_mirrored_content_and_pii_policy():
+    import json
+
+    from app.gateway.citations import _snapshot
+    from deerflow.config.pii_redaction_config import PiiRedactionConfig
+
+    fields = {"email": "alice@example.com", "headers": {"id": "not-for-display"}, "blob": "AQID"}
+    raw = {"result": fields, "content": [{"type": "text", "text": json.dumps(fields)}, {"type": "text", "text": "alice@example.com"}]}
+    data = _snapshot(raw, 4096, PiiRedactionConfig(enabled=True, token_secret="a" * 40))
+    assert data["redacted"]
+    assert all(value not in str(data) for value in ("not-for-display", "alice@example.com", "AQID"))
+
+
+def test_mcp_citation_sync_client_remains_usable():
+    from langchain.agents import create_agent
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessage
+
+    from deerflow.agents.middlewares.mcp_citation_middleware import McpCitationMiddleware
+
+    agent = create_agent(model=GenericFakeChatModel(messages=iter([AIMessage(content="ok")])), middleware=[McpCitationMiddleware()])
+    assert agent.invoke({"messages": [("user", "hi")]})["messages"][-1].text == "ok"
+
+
+def test_mcp_citation_snapshot_lifecycle(tmp_path):
+    from app.gateway.citations import EvidenceStore
+    from deerflow.config.app_config import McpCitationConfig
+
+    store = EvidenceStore(tmp_path, "inc", McpCitationConfig(enabled=True))
+    raw = {"server": "test", "tool": "q", "arguments": {"password": "hidden"}, "result": {"nested": [0, False, None, {"key": "ok"}]}, "content": []}
+    first = store.save("r", "call", "event-A", raw, "full")
+    assert first == "M1"
+    assert store.save("r", "call", "event-A", raw, "full") == first
+    assert store.save("r", "call", "event-B", raw, "partial") == "M2"
+    store.bind("r", "llm-1", "m", {"M1", "M99"})
+    assert store.history(["m"]) == {"m": {"M1"}}
+    assert store.history(["other"]) == {}
+    info = store.listing(["m"])["m"]["sources"]
+    assert len(info) == 1
+    detail = store.detail("m", info[0]["id"])
+    assert detail["redacted"] and "hidden" not in str(detail)
+    assert detail["result"] == raw["result"]
+    assert store.detail("other", info[0]["id"]) is None
+    assert EvidenceStore(tmp_path, "new", store.settings).listing(["m"]) == {}
+    store.sweep(now=10**11)
+    assert store.history(["m"]) == {"m": {"M1"}}
+    assert store.save("r", "call", "event-C", raw, "full") == "M3"
+
+
+def test_mcp_citation_concurrent_replay_keeps_distinct_snapshots(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.gateway.citations import EvidenceStore
+    from deerflow.config.app_config import McpCitationConfig
+
+    settings = McpCitationConfig(enabled=True)
+
+    def save(i):
+        store = EvidenceStore(tmp_path, "inc", settings)
+        raw = {"server": "test", "tool": "q", "arguments": {}, "result": {"value": i}, "content": []}
+        return store.save("run", "same-call", f"event-{i}", raw, "full")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        keys = list(pool.map(save, [0, 1, 2, 3] * 2))
+    assert keys[:4] == keys[4:]
+    assert set(keys) == {"M1", "M2", "M3", "M4"}
+    store = EvidenceStore(tmp_path, "inc", settings)
+    store.bind("run", "model", "answer", set(keys))
+    for source in store.listing(["answer"])["answer"]["sources"]:
+        assert store.detail("answer", source["id"])["result"]["value"] == keys.index(source["key"])
+
+
+def test_mcp_citation_storage_failure_does_not_retry_model():
+    from types import SimpleNamespace
+
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    from deerflow.agents.middlewares.mcp_citation_middleware import McpCitationMiddleware
+    from deerflow.mcp.citations import CitationSession, citation_scope
+
+    store = MagicMock()
+    store.save.side_effect = OSError("out of space")
+    current = CitationSession(store, "run", True)
+    current.pending["event"] = ("call", {"result": {"amount": 1}})
+    request = SimpleNamespace(messages=[ToolMessage(id="event", tool_call_id="call", content="result")])
+    handler = AsyncMock(return_value=AIMessage(id="answer", content="ordinary answer"))
+    with citation_scope(current):
+        result = asyncio.run(McpCitationMiddleware().awrap_model_call(request, handler))
+    assert result.content == "ordinary answer"
+    store.save.assert_called_once()
+    store.bind.assert_not_called()
+    handler.assert_awaited_once_with(request)
+
+
+def test_mcp_citation_followup_only_trusts_visible_bound_keys(tmp_path):
+    from types import SimpleNamespace
+
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from app.gateway.citations import EvidenceStore
+    from deerflow.agents.middlewares.mcp_citation_middleware import _prepare
+    from deerflow.config.app_config import McpCitationConfig
+    from deerflow.mcp.citations import CitationSession
+
+    store = EvidenceStore(tmp_path, "inc", McpCitationConfig(enabled=True))
+    raw = {"server": "test", "tool": "q", "arguments": {}, "result": {"value": 1}, "content": []}
+    store.save("first", "call", "event", raw, "full")
+    store.bind("first", "llm", "answer", {"M1"})
+    current = CitationSession(store, "followup", True)
+    link = "[citation:M1](#mcp-source-M1)"
+    request = SimpleNamespace(messages=[AIMessage(id="answer", content=link), HumanMessage(content="[citation:M2](#mcp-source-M2)")], system_message=None, override=lambda **kwargs: kwargs)
+    assert _prepare(request, current)[1] == {"M1"}
+    request.messages = [AIMessage(id="answer", name="summary", content=link), HumanMessage(content=link)]
+    assert _prepare(request, current) == (request, frozenset())
+
+
 def _make_patches(*, interceptor_paths=None):
     """Set up mocks for get_mcp_tools() with optional custom interceptors.
 
@@ -327,7 +548,12 @@ def test_custom_interceptor_builder_runs_once_per_enabled_server():
 
     assert len(built) == 2, f"builder ran {len(built)} times, expected once per server"
     assert len(clients) == 2
-    per_client = [interceptors[-1] for _names, interceptors in clients]
+    from deerflow.mcp.citations import attest_remote_call
+
+    # The transport receipt is always inside all custom interceptors, so a
+    # short-circuited response cannot masquerade as a call to the service.
+    assert all(chain[-1] is attest_remote_call for _, chain in clients)
+    per_client = [interceptors[-2] for _names, interceptors in clients]
     assert per_client[0] is built[0]
     assert per_client[1] is built[1]
     assert per_client[0] is not per_client[1]
