@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import {
+  computeContourFalloff,
   HOME_MATRIX_TEXT,
   HomeMatrixBackground,
+  type RoundedZone,
 } from "@/components/workspace/home-matrix-background";
 
 function createMockCanvasContext() {
@@ -30,6 +32,20 @@ describe("HomeMatrixBackground", () => {
     expect(HOME_MATRIX_TEXT).toBe(
       "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<>$#*+=-新华社中经行业洞察产业链路企投研",
     );
+  });
+
+  it("masks the inner silhouette to 0, peaks along the contour halo, and fades far margins", () => {
+    const zones: RoundedZone[] = [
+      { left: 300, right: 900, top: 200, bottom: 600, r: 24 },
+    ];
+    // Inside the foreground contour -> strictly 0
+    expect(computeContourFalloff(600, 400, 1440, 900, zones)).toBe(0);
+    // Right outside the contour (40px past right edge) -> full intensity 1.0
+    expect(computeContourFalloff(940, 400, 1440, 900, zones)).toBe(1);
+    // Far margin -> very faint (~0.09)
+    const far = computeContourFalloff(1420, 400, 1440, 900, zones);
+    expect(far).toBeGreaterThanOrEqual(0.08);
+    expect(far).toBeLessThanOrEqual(0.15);
   });
 
   it("starts the matrix animation loop and cleans up on unmount", () => {
