@@ -649,6 +649,9 @@ body:has(.cecemate-theme) {
   background: white;
 }
 .home-nav {
+  /* Center the 12px ring under the 15px search icon with its 8px inset. */
+  --task-ring-inset: calc(8px + (15px - 12px) / 2);
+  --task-action-space: 20px;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -1639,6 +1642,21 @@ html.cecemate-sidebar-resizing * {
   [data-sidebar="menu-item"]:is(:hover, :focus-within)
   [data-sidebar="menu-button"] {
   padding-right: 25px;
+}
+.home-nav
+  [data-sidebar="menu-item"]:has(.home-task-running)
+  [data-sidebar="menu-button"] {
+  padding-right: var(--task-ring-inset);
+}
+.home-nav
+  [data-sidebar="menu-item"]:has(.home-task-running)
+  .home-task-more-action {
+  right: calc(var(--task-ring-inset) + var(--task-action-space));
+}
+.home-nav
+  [data-sidebar="menu-item"]:is(:hover, :focus-within)
+  .home-task-running {
+  margin-left: var(--task-action-space);
 }
 .home-nav
   [data-sidebar="menu-item"]:is(:hover, :focus-within)
