@@ -370,7 +370,7 @@ def test_pricing_peak_idle_cache_and_unpriced() -> None:
     assert round(cached.total, 6) == 0.04
 
     unpriced = estimate_run_cost(
-        row(10, {"qwen4-max": {"input_tokens": 1_000_000, "output_tokens": 0}}),
+        row(10, {"unpriced-custom-model": {"input_tokens": 1_000_000, "output_tokens": 0}}),
         tz,
     )
     assert unpriced.complete is False
@@ -771,3 +771,62 @@ def test_shell_includes_cecemate_letter_background_on_all_pages() -> None:
         assert '<canvas id="ops-bg-canvas" aria-hidden="true"></canvas>' in page
         assert "const UNIQUE_GLYPHS = ['C', 'e', 'M', 'a', 't'];" in page
         assert "backdrop-filter: blur(10px);" in page
+        assert "--home-qwen: #615ced;" in page
+        if show_nav:
+            assert 'class="nav-btn nav-refresh"' in page
+            assert 'class="nav-btn nav-exit"' in page
+            assert '<span class="nav-sep"' in page
+
+
+def test_pricing_qwen4_max_flat_and_cache_creation_tiers() -> None:
+    shanghai = ZoneInfo("Asia/Shanghai")
+    # Standard input + cache hit + output (flat rate regardless of hour)
+    base_row = {
+        "created_at": datetime(2026, 12, 23, 3, 0, tzinfo=shanghai),
+        "token_usage_by_model": {
+            "qwen4-max-2026-01": {
+                "input_tokens": 1_000_000,
+                "cache_read_tokens": 400_000,
+                "output_tokens": 200_000,
+            }
+        },
+    }
+    est = estimate_run_cost(base_row, shanghai)
+    # miss = 0.6M * 10 = 6.0; cache_read = 0.4M * 0.5 = 0.2; output = 0.2M * 30 = 6.0 -> 12.2
+    assert est.complete is True
+    assert est.total == 12.2
+    assert est.detail.startswith("统一价")
+
+    # Explicit 5m and 1h cache creation tiers
+    tiered_row = {
+        "created_at": datetime(2026, 12, 23, 14, 0, tzinfo=shanghai),
+        "token_usage_by_model": {
+            "qwen4-max": {
+                "input_tokens": 1_000_000,
+                "cache_read_tokens": 200_000,
+                "cache_creation_5m_tokens": 300_000,
+                "cache_creation_1h_tokens": 100_000,
+                "output_tokens": 100_000,
+            }
+        },
+    }
+    est_tiered = estimate_run_cost(tiered_row, shanghai)
+    # miss = 0.4M * 10 = 4.0; read = 0.2M * 0.5 = 0.1; 5m = 0.3M * 12.5 = 3.75; 1h = 0.1M * 20 = 2.0; out = 0.1M * 30 = 3.0 -> 12.85
+    assert est_tiered.complete is True
+    assert est_tiered.total == 12.85
+    assert "缓存创建 0.400M" in est_tiered.detail
+
+    # Generic cache_creation_tokens falls back to 5m rate (12.5)
+    fallback_row = {
+        "created_at": datetime(2026, 12, 23, 14, 0, tzinfo=shanghai),
+        "token_usage_by_model": {
+            "qwen4-max": {
+                "input_tokens": 1_000_000,
+                "cache_creation_tokens": 200_000,
+                "output_tokens": 0,
+            }
+        },
+    }
+    est_fb = estimate_run_cost(fallback_row, shanghai)
+    # miss = 0.8M * 10 = 8.0; 5m = 0.2M * 12.5 = 2.5 -> 10.5
+    assert est_fb.total == 10.5

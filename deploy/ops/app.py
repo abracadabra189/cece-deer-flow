@@ -59,6 +59,7 @@ from ui import (
     ENV,
     MAX_DAYS,
     TZ,
+    breadcrumb_bar,
     cards_row,
     clamp_days,
     clip,
@@ -1651,8 +1652,9 @@ async def skill_detail(request: Request, name: str, days: int = Query(30), org: 
             kpi("最近使用", fmt_dt(rows[0]["created_at"])),
         ]
     )
+    back_href = f"/skills{'?org=1' if org else ''}"
     body = f"""
-<div class="back"><a href="/skills{"?org=1" if org else ""}">← 返回技能</a></div>
+{breadcrumb_bar(back_href, "返回", [("技能使用", back_href), (display, None)])}
 <div class="top"><h1>{esc(display)}</h1><div class="muted">{esc(subtitle)}</div></div>
 {cards}
 <div class="grid">
@@ -1777,8 +1779,11 @@ async def run_detail(request: Request, run_id: str, org: int = 0) -> HTMLRespons
     )
 
     title = f"Run {run_id[:12]}"
+    runs_href = f"/runs{'?org=1' if org else ''}"
+    thread_href = f"/threads/{quote(thread_id, safe='')}{'?org=1' if org else ''}"
+    thread_label = clip(run.get("display_name"), 40) or "完整会话"
     body = f"""
-<div class="back"><a href="/runs{"?org=1" if org else ""}">← 返回运营台</a> · <a href="/threads/{esc(thread_id)}{"?org=1" if org else ""}">完整会话</a></div>
+{breadcrumb_bar(runs_href, "返回", [("运行记录", runs_href), (thread_label, thread_href), (title, None)])}
 <div class="top">
   <div><h1>{esc(title)}</h1>
     <div class="muted">用户 {esc(owner_note)} · 会话 {esc(thread_id)} · {fmt_dt(run["created_at"])}</div>
@@ -1919,8 +1924,9 @@ async def thread(request: Request, thread_id: str, page: int = Query(1), org: in
         pager_html=pager,
     )
     tid_cell = f'<code class="trace" data-copy="{esc(thread_id)}" title="{esc(thread_id)}">{esc(thread_id)}</code>'
+    runs_href = f"/runs{'?org=1' if org else ''}"
     body = f"""
-<div class="back"><a href="/runs{"?org=1" if org else ""}">← 返回运营台</a></div>
+{breadcrumb_bar(runs_href, "返回", [("运行记录", runs_href), (clip(title, 60), None)])}
 <div class="top">
   <div><h1>{esc(clip(title, 80))}</h1>
   <div class="muted">用户 {esc(owner_note)} {watch_badge(watched)} · 会话 {tid_cell} · 创建于 {fmt_dt(meta["created_at"]) if meta else "—"}</div></div>

@@ -7,6 +7,9 @@ Prices are CNY per million tokens. Rules are keyed by a model-name prefix:
   08:00-22:00 (2 / 8 / 0.04) for input / output / cache-hit input.
 - Qwen3.8-Flash has one flat rate: input 0.8, output 2.7, cache-hit input 0.1,
   and explicit 5-minute cache creation 1.25.
+- Qwen4-Max has one flat rate: input 10, output 30, cache-hit input (implicit
+  or explicit) 0.5, explicit 5-minute cache creation 12.5, and explicit 1-hour
+  cache creation 20.
 
 The run's start time decides the DeepSeek window; a run crossing the boundary is
 not split. ``cache_read_tokens`` is part of ``input_tokens`` in LangChain's usage
@@ -29,6 +32,7 @@ class Rate:
     output: float
     cache_read: float
     cache_creation: float = 0.0
+    cache_creation_1h: float = 0.0
 
 
 PRICE_RULES: dict[str, dict[str, Rate]] = {
@@ -38,6 +42,9 @@ PRICE_RULES: dict[str, dict[str, Rate]] = {
     },
     "qwen3.8-flash": {
         "flat": Rate(0.8, 2.7, 0.1, 1.25),
+    },
+    "qwen4-max": {
+        "flat": Rate(10.0, 30.0, 0.5, 12.5, 20.0),
     },
 }
 
@@ -117,6 +124,19 @@ def _count(usage: dict[str, Any], key: str) -> int:
         return 0
 
 
+def _cache_creation_split(usage: dict[str, Any], remaining_input: int) -> tuple[int, int]:
+    """Return ``(creation_5m, creation_1h)`` clamped to ``remaining_input``."""
+    nested = usage.get("cache_creation") if isinstance(usage.get("cache_creation"), dict) else {}
+    raw_1h = _count(usage, "cache_creation_1h_tokens") or _count(nested, "ephemeral_1h_input_tokens")
+    raw_5m = _count(usage, "cache_creation_5m_tokens") or _count(nested, "ephemeral_5m_input_tokens")
+    raw_total = _count(usage, "cache_creation_tokens") or _count(usage, "cache_creation_input_tokens")
+    if raw_5m == 0 and raw_total > raw_1h:
+        raw_5m = raw_total - raw_1h
+    creation_1h = min(raw_1h, max(remaining_input, 0))
+    creation_5m = min(raw_5m, max(remaining_input - creation_1h, 0))
+    return creation_5m, creation_1h
+
+
 def _price_usage(
     model: str,
     usage: Any,
@@ -133,12 +153,17 @@ def _price_usage(
     input_tokens = _count(usage, "input_tokens")
     output_tokens = _count(usage, "output_tokens")
     cache_read = min(_count(usage, "cache_read_tokens"), input_tokens)
-    cache_creation = min(
-        _count(usage, "cache_creation_tokens") or _count(usage, "cache_creation_input_tokens"),
-        max(input_tokens - cache_read, 0),
-    )
+    creation_5m, creation_1h = _cache_creation_split(usage, input_tokens - cache_read)
+    cache_creation = creation_5m + creation_1h
     miss = input_tokens - cache_read - cache_creation
-    total = miss / 1_000_000 * rate.input + cache_read / 1_000_000 * rate.cache_read + cache_creation / 1_000_000 * rate.cache_creation + output_tokens / 1_000_000 * rate.output
+    rate_1h = rate.cache_creation_1h or rate.cache_creation
+    total = (
+        miss / 1_000_000 * rate.input
+        + cache_read / 1_000_000 * rate.cache_read
+        + creation_5m / 1_000_000 * rate.cache_creation
+        + creation_1h / 1_000_000 * rate_1h
+        + output_tokens / 1_000_000 * rate.output
+    )
     return total, True, miss, cache_read, cache_creation, output_tokens
 
 

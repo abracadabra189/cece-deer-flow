@@ -119,10 +119,22 @@ h2 { font-size: 18px; margin: 26px 0 12px; }
   font-size: 12px; color: var(--ink-2); }
 .pager a { font-family: var(--mono); font-size: 11px; }
 .pager .current { color: var(--muted); }
-.nav .tag { font-family: var(--mono); font-size: 9px; letter-spacing: .12em; color: var(--blue);
-  background: var(--blue-soft); border: 1px solid rgba(1, 106, 222, .16); border-radius: 999px; padding: 4px 9px; }
-.nav-exit { font-family: var(--mono); font-size: 9px; letter-spacing: .08em; color: var(--muted); }
-.nav-exit:hover { color: var(--bad); text-decoration: none; }
+.nav .tag { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 500;
+  color: var(--ink-2); background: var(--surface-2); border: 1px solid var(--line-strong);
+  border-radius: 999px; padding: 4px 10px; height: 30px; white-space: nowrap; }
+.nav .tag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+.nav-sep { width: 1px; height: 18px; background: var(--line-strong); margin: 0 2px; }
+.nav-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px;
+  border-radius: 999px; font-family: var(--sans); font-size: 12px; font-weight: 500;
+  line-height: 1; white-space: nowrap; cursor: pointer; text-decoration: none;
+  transition: background .15s ease, color .15s ease, border-color .15s ease; }
+.nav-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
+.nav .nav-refresh { background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong); box-shadow: none; }
+.nav .nav-refresh:hover { background: var(--blue-soft); color: var(--blue); border-color: rgba(1, 106, 222, .35); }
+.nav .nav-refresh.is-spinning svg { animation: nav-spin .7s linear infinite; }
+@keyframes nav-spin { to { transform: rotate(360deg); } }
+.nav .nav-exit { background: transparent; color: var(--ink-2); border: 1px solid transparent; }
+.nav .nav-exit:hover { background: var(--bad-soft); color: var(--bad); border-color: rgba(209, 67, 67, .22); text-decoration: none; }
 .login-wrap { min-height: calc(100vh - 160px); display: flex; align-items: center; justify-content: center; padding: 24px 0; }
 .login-card { width: min(430px, 100%); background: var(--surface); border: 1px solid var(--line-strong);
   border-radius: 18px; padding: 34px 32px; box-shadow: var(--shadow-lg); }
@@ -192,8 +204,8 @@ form.home-filter-form { display: grid; grid-template-columns: minmax(0, 2fr) min
 .home-panel-links { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 12px; }
 .home-attention { margin: 0 0 10px; padding: 7px 10px; border-left: 2px solid var(--warn); background: var(--surface-3); }
 .home-panel table { min-width: 450px; border-radius: 8px; box-shadow: none; }
-.home-activity, .usage-charts { --home-users: #087569; --home-cost: #a83256; --home-open: #93a5bb;
-  --home-deepseek: #1973cb; --home-qwen: #7545ae; --home-glm: #1c9379; --home-other-model: #58708f; }
+.home-activity, .usage-charts { --home-users: #087569; --home-cost: #a83256; --home-open: #dadce0;
+  --home-deepseek: #4d6bfe; --home-qwen: #615ced; --home-glm: #16a394; --home-other-model: #f29900; }
 .charts.home-charts { grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 1120px) {
   .charts.home-charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -206,7 +218,7 @@ form.home-filter-form { display: grid; grid-template-columns: minmax(0, 2fr) min
 .home-charts .chart-legend { gap: 6px 10px; margin: 7px 0 9px; }
 .home-charts .home-line-key { height: 2px; width: 13px; vertical-align: middle; background: var(--home-users); }
 .home-charts .home-cost-key { background: var(--home-cost); }
-.usage-charts .cache-chart { --line-color: #7545ae; }
+.usage-charts .cache-chart { --line-color: #615ced; }
 .usage-charts .cache-chart .home-line-key { background: var(--line-color); }
 .home-charts .chart-scroll .chart-svg { min-width: 0; }
 .home-charts .chart-svg text { font-size: 13px; }
@@ -362,7 +374,18 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 12px; }
 pre { white-space: pre-wrap; word-break: break-word; background: var(--surface-2); padding: 10px; border-radius: 8px;
   font: 11px/1.5 var(--mono); color: var(--ink-2); }
 .err { background: var(--bad-soft); border: 1px solid rgba(209, 67, 67, .22); color: var(--bad); padding: 12px 14px; border-radius: 10px; margin-bottom: 16px; }
-.back { margin-bottom: 16px; font-family: var(--mono); font-size: 10px; letter-spacing: .04em; }
+.back { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; font-size: 12px; color: var(--ink-2); }
+.back-btn { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 11px;
+  border-radius: 999px; background: rgba(255, 255, 255, .9); color: var(--ink); font-size: 12px; font-weight: 500;
+  border: 1px solid var(--line-strong); box-shadow: 0 1px 2px rgba(15, 42, 86, .04);
+  transition: background .15s ease, color .15s ease, border-color .15s ease; }
+.back-btn:hover { background: var(--blue-soft); color: var(--blue); border-color: rgba(1, 106, 222, .35); text-decoration: none; }
+.back-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
+.crumb-trail { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.crumb-sep { color: var(--muted); opacity: .65; user-select: none; }
+.crumb-link { color: var(--ink-2); font-weight: 500; }
+.crumb-link:hover { color: var(--blue); text-decoration: none; }
+.crumb-current { color: var(--ink); font-weight: 600; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trace { cursor: pointer; font: 10px var(--mono); color: var(--blue); border-bottom: 1px dashed rgba(1, 106, 222, .35); }
 .hbar-wrap { background: #e6eef8; border-radius: 999px; height: 8px; overflow: hidden; min-width: 80px; }
 .hbar { height: 8px; border-radius: 999px; }
@@ -370,10 +393,7 @@ label.inline { flex-direction: row; align-items: center; gap: 6px; }
 .footer { margin-top: 48px; padding-top: 14px; border-top: 1px solid var(--line-strong);
   display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; font-family: var(--mono); font-size: 9px;
   letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
-.nav-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
-.nav-refresh { padding: 5px 10px; border-radius: 999px; background: var(--surface); color: var(--blue);
-  border: 1px solid var(--line-strong); box-shadow: none; font-size: 11px; font-weight: 600; }
-.nav-refresh:hover { background: var(--blue-soft); border-color: var(--blue); }
+.nav-right { margin-left: auto; display: flex; align-items: center; gap: 6px; }
 .presets { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; font-size: 11px; color: var(--muted); }
 .presets a { color: var(--blue); }
 .presets a.active { font-weight: 700; text-decoration: underline; }
@@ -1480,6 +1500,43 @@ NAV_ITEMS = [
 ]
 
 
+_ICON_REFRESH = (
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>'
+)
+_ICON_LOGOUT = (
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>'
+    '<polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>'
+)
+_ICON_BACK = (
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>'
+)
+
+
+def breadcrumb_bar(back_href: str, back_label: str, trail: list[tuple[str, str | None]]) -> str:
+    """Render a pill back button paired with a structured breadcrumb trail."""
+    parts: list[str] = []
+    for idx, (label, href) in enumerate(trail):
+        if idx > 0:
+            parts.append('<span class="crumb-sep" aria-hidden="true">/</span>')
+        if href:
+            parts.append(f'<a class="crumb-link" href="{esc(href)}">{esc(label)}</a>')
+        else:
+            parts.append(f'<span class="crumb-current" title="{esc(label)}">{esc(label)}</span>')
+    trail_html = f'<span class="crumb-trail">{"".join(parts)}</span>' if parts else ""
+    return (
+        '<nav class="back" aria-label="返回与位置">'
+        f'<a class="back-btn" href="{esc(back_href)}">{_ICON_BACK}<span>{esc(back_label)}</span></a>'
+        f"{trail_html}"
+        "</nav>"
+    )
+
+
 def nav(
     active: str = "",
     org: bool = False,
@@ -1502,9 +1559,10 @@ def nav(
         f'<a href="{esc(org_href)}"{org_class}>{esc(ORG_LABEL)}</a>'
         "</span>"
         f'<span class="tabs">{"".join(links)}</span>'
-        f'<span class="nav-right"><span class="tag">READ ONLY{esc(env)}</span>'
-        '<a class="nav-exit" href="/logout">退出</a>'
-        '<button type="button" class="nav-refresh" onclick="location.reload()" aria-label="刷新数据">刷新</button></span>'
+        f'<span class="nav-right"><span class="tag" title="当前为只读数据库视图">只读{esc(env)}</span>'
+        f'<button type="button" class="nav-btn nav-refresh" onclick="this.classList.add(\'is-spinning\');location.reload()" aria-label="刷新数据" title="重新加载当前页数据">{_ICON_REFRESH}<span>刷新</span></button>'
+        '<span class="nav-sep" aria-hidden="true"></span>'
+        f'<a class="nav-btn nav-exit" href="/logout" title="退出运营台登录">{_ICON_LOGOUT}<span>退出</span></a></span>'
         "</nav>"
     )
 
