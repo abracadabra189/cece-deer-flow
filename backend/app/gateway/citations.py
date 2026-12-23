@@ -43,7 +43,7 @@ async def interactive_session(config, record, thread_id, incarnation, *, interac
         store = await run_file_io(owner_store, thread_id, record.user_id, incarnation, settings, getattr(config, "pii_redaction", None))
         return CitationSession(store, record.run_id, settings.generate and settings.display)
     except Exception:
-        logger.warning("MCP citations disabled for this run")
+        logger.warning("MCP citations disabled for this run", exc_info=True)
         return None
 
 

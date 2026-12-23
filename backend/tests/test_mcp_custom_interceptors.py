@@ -13,14 +13,22 @@ def test_mcp_citation_scope_and_markdown():
     from deerflow.mcp.citations import citation_keys, clean_branch_messages, strip_citations
 
     link = "[citation:M1](#mcp-source-M1)"
-    example = f"{link} !{link} `{link}` [citation:M2](#mcp-source-M3)\n\n```\n{link}\n```"
+    bare = "[citation:M10]"
+    example = f"{link} !{link} `{link}` [citation:M2](#mcp-source-M3)\n\n```\n{link}\n{bare}\n```"
     assert citation_keys(example) == {"M1"}
-    assert not citation_keys("<think>" + link + "</think>Visible prose")
-    original = [AIMessage(content="A" + link), HumanMessage(content=link), HumanMessage(content="B" + link, additional_kwargs={"durable_context_data": True})]
-    assert [m.content for m in clean_branch_messages(original)] == ["A", link, "B"]
-    assert original[0].content == "A" + link
+    assert not citation_keys("<think>" + link + bare + "</think>Visible prose")
+    table_and_bare = f"| 指标 | 数值 |\n|---|---|\n| 营业收入 | 63.31 亿元{bare} |\n参考[citation:M1](https://example.org) `{bare}` !{bare} \\{bare} [citation:M0] {link}"
+    assert citation_keys(table_and_bare) == {"M10", "M1"}
+    original = [
+        AIMessage(content="A" + link + bare),
+        HumanMessage(content=link + bare),
+        HumanMessage(content="B" + bare, additional_kwargs={"durable_context_data": True}),
+    ]
+    assert [m.content for m in clean_branch_messages(original)] == ["A", link + bare, "B"]
+    assert original[0].content == "A" + link + bare
     assert strip_citations(example) == example[len(link) :]
-    assert not citation_keys(f"![citation:M2](#mcp-source-M2) `{link}`")
+    assert strip_citations(f"数值{bare}和`{bare}`") == f"数值和`{bare}`"
+    assert not citation_keys(f"![citation:M2](#mcp-source-M2) `{link}` `{bare}` ![citation:M8]")
 
 
 def test_mcp_citation_capture_requires_transport_and_data():
@@ -224,8 +232,38 @@ def test_mcp_citation_followup_only_trusts_visible_bound_keys(tmp_path):
     link = "[citation:M1](#mcp-source-M1)"
     request = SimpleNamespace(messages=[AIMessage(id="answer", content=link), HumanMessage(content="[citation:M2](#mcp-source-M2)")], system_message=None, override=lambda **kwargs: kwargs)
     assert _prepare(request, current)[1] == {"M1"}
+    request.messages = [AIMessage(id="answer", content="收入 63.31 亿元[citation:M1]"), HumanMessage(content="[citation:M2]")]
+    assert _prepare(request, current)[1] == {"M1"}
     request.messages = [AIMessage(id="answer", name="summary", content=link), HumanMessage(content=link)]
     assert _prepare(request, current) == (request, frozenset())
+
+
+def test_mcp_citation_tool_projection_provides_copyable_marker(tmp_path):
+    from types import SimpleNamespace
+
+    from langchain_core.messages import SystemMessage, ToolMessage
+
+    from app.gateway.citations import EvidenceStore
+    from deerflow.agents.middlewares.mcp_citation_middleware import _prepare
+    from deerflow.config.app_config import McpCitationConfig
+    from deerflow.mcp.citations import CitationSession
+
+    store = EvidenceStore(tmp_path, "inc", McpCitationConfig(enabled=True))
+    current = CitationSession(store, "run-1", True)
+    current.pending["tool-1"] = ("call-1", {"server": "enterprise", "tool": "finance", "result": {"revenue": 63.31}})
+    original_blocks = [{"type": "text", "text": '{"revenue": 63.31}'}]
+    request = SimpleNamespace(
+        messages=[ToolMessage(id="tool-1", tool_call_id="call-1", content=original_blocks)],
+        system_message=SystemMessage(content="base"),
+        override=lambda **kwargs: kwargs,
+    )
+    projected, allowed = _prepare(request, current)
+    assert allowed == {"M1"}
+    assert len(projected["messages"][0].content) == 1
+    assert "[MCP source: [citation:M1]]" in projected["messages"][0].content[0]["text"]
+    assert original_blocks[0]["text"] == '{"revenue": 63.31}'
+    assert "<mcp_citations>" in projected["system_message"].content
+    assert "财务指标" in projected["system_message"].content
 
 
 def _make_patches(*, interceptor_paths=None):

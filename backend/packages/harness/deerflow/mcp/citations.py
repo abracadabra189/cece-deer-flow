@@ -59,13 +59,13 @@ def has_source_data(raw: dict) -> bool:
     return has_visible_data(raw.get("result"))
 
 
-_LINK = re.compile(r"(?<!!)\[citation:(M[1-9]\d{0,8})\]\(#mcp-source-\1\)")
+_LINK = re.compile(r"(?<![!\\])\[citation:(M[1-9]\d{0,8})\](?:\(#mcp-source-\1\)|(?!\())")
 
 
 def _links(text: str) -> list[re.Match]:
     # Tag each candidate independently so an example inside code cannot borrow
     # the validity of an identical reference in prose.
-    if "](#mcp-source-" not in text:
+    if "[citation:M" not in text:
         return []
     matches = list(_LINK.finditer(text))
     if not matches:
@@ -88,7 +88,7 @@ def _links(text: str) -> list[re.Match]:
 
 
 def citation_keys(text: str) -> set[str]:
-    if "](#mcp-source-" not in text:
+    if "[citation:M" not in text:
         return set()
     return {m[1] for m in _links(strip_think_blocks(text))}
 
@@ -243,4 +243,4 @@ def capture_result(result: Any) -> None:
             return
         call.raw = {"server": call.server, "tool": name, "arguments": args, "result": result.structuredContent, "content": blocks, "queried_at": datetime.now(UTC).isoformat()}
     except Exception:
-        logger.warning("MCP evidence capture skipped")
+        logger.warning("MCP evidence capture skipped", exc_info=True)

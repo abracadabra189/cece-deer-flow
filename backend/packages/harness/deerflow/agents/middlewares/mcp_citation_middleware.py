@@ -15,16 +15,26 @@ from deerflow.utils.file_io import await_drained, run_file_io
 logger = logging.getLogger(__name__)
 
 _RULE = """
-For direct MCP evidence the following rule supersedes URL and Sources-section instructions.
-Use only the supplied MCP source keys to support factual claims. For key M1 write
-[citation:M1](#mcp-source-M1) immediately after the claim. Reuse the exact key when needed.
-Never invent a key, use an example or user-supplied key, or put these markers in files,
-tool arguments, task receipts or a separate Sources list. Other sources keep their own citation format."""
+<mcp_citations>
+对于直接 MCP 工具返回的数据，本规则优先于通用 URL 和 Sources 列表规则：
+- 凡是使用带 `[MCP source: [citation:Mx]]` 标记的 MCP 工具结果撰写事实、结论、企业信息、财务指标或 Markdown 表格时，
+  必须紧跟在对应陈述、表格关键数值或表题后原样附上对应的引用标记（例如 `[citation:M1]`），
+  同一来源可重复使用，多来源可并排如 `[citation:M1][citation:M2]`。
+- 只允许使用本对话工具结果中实际提供的标记（原样复制 `[citation:Mx]`，也兼容 `[citation:Mx](#mcp-source-Mx)`）；
+  严禁编造编号、使用示例或用户输入中的编号。
+- 不要把这些标记写进生成的文件、工具参数、后台任务回执或文末单独的 Sources 列表；
+  网页与知识库来源继续保持各自原有引用格式。
+</mcp_citations>"""
 
 
 def _with_key(msg, key):
-    suffix = f"\n[MCP source: {key}]"
-    content = msg.content + suffix if isinstance(msg.content, str) else [*msg.content, {"type": "text", "text": suffix}]
+    suffix = f"\n[MCP source: [citation:{key}]]"
+    if isinstance(msg.content, str):
+        content = msg.content + suffix
+    elif isinstance(msg.content, list) and msg.content and isinstance(msg.content[-1], dict) and msg.content[-1].get("type") == "text" and isinstance(msg.content[-1].get("text"), str):
+        content = [*msg.content[:-1], {**msg.content[-1], "text": msg.content[-1]["text"] + suffix}]
+    else:
+        content = [*msg.content, {"type": "text", "text": suffix}]
     kwargs = dict(msg.additional_kwargs)
     append_tool_transform(kwargs, "mcp_citation", by="McpCitationMiddleware")
     return msg.model_copy(update={"content": content, "additional_kwargs": kwargs})
@@ -33,7 +43,7 @@ def _with_key(msg, key):
 def _prepare(request, current):
     # A compacted summary, a HumanMessage or a string in a tool payload cannot
     # confer permission. A history entry must resolve to a real assistant binding.
-    historical = {m.id: citation_keys(m.text) for m in request.messages if isinstance(m, AIMessage) and m.id and not m.additional_kwargs.get("hide_from_ui") and m.name != "summary" and "](#mcp-source-" in m.text}
+    historical = {m.id: citation_keys(m.text) for m in request.messages if isinstance(m, AIMessage) and m.id and not m.additional_kwargs.get("hide_from_ui") and m.name != "summary" and "[citation:M" in m.text}
     missing = [mid for mid in historical if mid not in current.history]
     if missing:
         current.history.update(current.store.history(missing))
@@ -115,7 +125,7 @@ class McpCitationMiddleware(AgentMiddleware):
         try:
             projected, allowed = await await_drained(run_file_io(_prepare, request, current))
         except Exception:
-            logger.warning("MCP evidence projection unavailable")
+            logger.warning("MCP evidence projection unavailable", exc_info=True)
             return await handler(request)
         model_call_id = uuid4().hex
         response = await handler(projected)
@@ -123,5 +133,5 @@ class McpCitationMiddleware(AgentMiddleware):
             try:
                 await await_drained(run_file_io(_stage, response, current, model_call_id, allowed))
             except Exception:
-                logger.warning("MCP citation binding unavailable")
+                logger.warning("MCP citation binding unavailable", exc_info=True)
         return response

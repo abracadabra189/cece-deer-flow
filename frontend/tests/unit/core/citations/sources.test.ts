@@ -36,7 +36,19 @@ describe("MCP source references", () => {
     expect(markdown).not.toContain("M3");
     expect(markdown).not.toContain("M0");
     expect(markdown.endsWith("#mcp-s")).toBe(false);
-    expect(prepareMcpMarkdown("A [citation:M1] B").markdown).toBe("A  B");
+    expect(prepareMcpMarkdown("A [citation:M1] B")).toEqual({
+      markdown: "A [citation:M1](#mcp-source-M1-0) B",
+      keys: ["M1"],
+    });
+    expect(
+      prepareMcpMarkdown(
+        "| 营业收入 | 63.31 亿元[citation:M10][citation:M8] |\n`[citation:M9]` ![citation:M9] [citation:M0] [citation:M1](https://example.org)",
+      ),
+    ).toEqual({
+      markdown:
+        "| 营业收入 | 63.31 亿元[citation:M10](#mcp-source-M10-0)[citation:M8](#mcp-source-M8-1) |\n`[citation:M9]` ![citation:M9]  [citation:M1](https://example.org)",
+      keys: ["M10", "M8"],
+    });
     expect(
       prepareMcpMarkdown("A [citation:M1](#mcp-source-M1 B").markdown,
     ).toBe("A  B");
@@ -45,6 +57,14 @@ describe("MCP source references", () => {
         prepareMcpMarkdown("Answer " + first.slice(0, end), true).markdown,
       ).toBe("Answer ");
     }
+    expect(prepareMcpMarkdown("Answer [citation:M1]。", true)).toEqual({
+      markdown: "Answer [citation:M1](#mcp-source-M1-0)。",
+      keys: ["M1"],
+    });
+    expect(prepareMcpMarkdown("Answer [citation:M1]", false)).toEqual({
+      markdown: "Answer [citation:M1](#mcp-source-M1-0)",
+      keys: ["M1"],
+    });
   });
 
   it("uses message-specific bindings and first mention per visible human turn", () => {

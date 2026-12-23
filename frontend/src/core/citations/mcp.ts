@@ -39,8 +39,9 @@ export type McpReference = {
 // Work on the visible prefix, including during the Markdown smooth reveal.
 // The ordinal distinguishes repeated mentions even across Streamdown blocks.
 const marker =
-  /(?<![!\\])(?:\[([^\[\]\r\n]*)\]\(#(?:user-content-)?mcp-source-([^()\s]*)\)|\[citation:M\d+\](?:\(#(?:user-content-)?mcp-source-[^\s()]*|(?!\()))/g;
+  /(?<![!\\])(?:\[([^\[\]\r\n]*)\]\(#(?:user-content-)?mcp-source-([^()\s]*)\)|\[citation:M\d+\]\(#(?:user-content-)?mcp-source-[^\s()]*|\[citation:(M\d+)\](?!\())/g;
 const unfinished = /(?<![!\\])\[citation:M[^\[\]\s]*(?:\](?:\([^\s()]*)?)?$/;
+const VALID_MCP_KEY = /^M[1-9]\d{0,8}$/;
 
 export function prepareMcpMarkdown(text: string, streaming = false) {
   const keys: string[] = [];
@@ -57,22 +58,40 @@ export function prepareMcpMarkdown(text: string, streaming = false) {
   let markdown = "";
   let cursor = 0;
   for (const match of searchable.matchAll(marker)) {
-    const [, label, key] = match;
+    const [, label, key, bareKey] = match;
+    const matchEnd = match.index + match[0].length;
     markdown += text.slice(cursor, match.index);
-    if (key && /^M[1-9]\d*$/.test(key) && label === "citation:" + key) {
+    if (key && VALID_MCP_KEY.test(key) && label === "citation:" + key) {
       markdown +=
         "[citation:" + key + "](#mcp-source-" + key + "-" + keys.length + ")";
       keys.push(key);
+    } else if (bareKey && VALID_MCP_KEY.test(bareKey)) {
+      // During streaming, hold back a trailing bare marker until the next char
+      // arrives (in case `(#mcp-source-Mx)` follows) or streaming finishes.
+      if (!streaming || matchEnd < text.length) {
+        markdown +=
+          "[citation:" +
+          bareKey +
+          "](#mcp-source-" +
+          bareKey +
+          "-" +
+          keys.length +
+          ")";
+        keys.push(bareKey);
+      }
     } else if (label && !label.startsWith("citation:")) {
       markdown += label;
     }
-    cursor = match.index + match[0].length;
+    cursor = matchEnd;
   }
   const tail = unfinished.exec(searchable);
-  markdown += text.slice(
-    cursor,
-    partial && searchable[start] === "[" ? start : tail?.index,
-  );
+  const end =
+    partial && searchable[start] === "["
+      ? start
+      : tail && tail.index >= cursor
+        ? tail.index
+        : text.length;
+  markdown += text.slice(cursor, Math.max(cursor, end));
   return { markdown, keys };
 }
 

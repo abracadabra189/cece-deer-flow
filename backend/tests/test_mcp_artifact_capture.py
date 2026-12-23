@@ -223,7 +223,7 @@ async def test_direct_citation_on_real_graph(monkeypatch, tmp_path, session_pool
     history = await events.list_messages_by_run("t", "r", user_id=None)
     assert after and any(row["content"].get("id") == after for row in history)
     assert len(seen) == 2
-    assert "MCP source: M1" in seen[-1][-1].text
+    assert "[MCP source: [citation:M1]]" in seen[-1][-1].text
     assert all("MCP source:" not in m.text for m in result["messages"])
     assert store.history(["before", after]) == {after: {"M1"}}
     source = store.listing([after])[after]["sources"][0]

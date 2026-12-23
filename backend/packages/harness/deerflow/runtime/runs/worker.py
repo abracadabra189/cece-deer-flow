@@ -2401,7 +2401,7 @@ async def run_agent(
                             try:
                                 await citations.finalize(event_store, thread_id, record.user_id)
                             except Exception:
-                                logger.warning("MCP citation finalization unavailable for run %s", run_id)
+                                logger.warning("MCP citation finalization unavailable for run %s", run_id, exc_info=True)
 
                     if delivery_content is None:
                         if produced_output_paths is None:
