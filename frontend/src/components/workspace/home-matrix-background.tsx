@@ -66,9 +66,18 @@ function sdRoundedRect(x: number, y: number, rect: RoundedZone): number {
 }
 
 /**
+ * Polynomial smooth minimum so adjacent silhouette zones blend with organic
+ * rounded junctions instead of boxy corners.
+ */
+function smin(a: number, b: number, k: number): number {
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.min(a, b) - h * h * k * 0.25;
+}
+
+/**
  * Computes the 3-zone contour falloff:
  * - Inside the foreground silhouette (`sd <= 0`): 0 (clean, never flickers).
- * - Immediately outside the silhouette (`16..72px`): 1.0 (deepest halo ring).
+ * - Immediately outside the silhouette (`14..70px`): 1.0 (deepest halo ring).
  * - Farther toward viewport margins: smoothly fades down to 0.09.
  */
 export function computeContourFalloff(
@@ -87,18 +96,17 @@ export function computeContourFalloff(
     return 1 - smooth * 0.9;
   }
 
-  let sd = Infinity;
-  for (const zone of zones) {
-    const d = sdRoundedRect(x, y, zone);
-    if (d < sd) sd = d;
+  let sd = sdRoundedRect(x, y, zones[0]!);
+  for (let i = 1; i < zones.length; i++) {
+    sd = smin(sd, sdRoundedRect(x, y, zones[i]!), 28);
   }
 
   if (sd <= 0) return 0;
-  if (sd < 16) {
-    const u = sd / 16;
+  if (sd < 14) {
+    const u = sd / 14;
     return u * u * (3 - 2 * u);
   }
-  const haloBand = 72;
+  const haloBand = 70;
   if (sd <= haloBand) return 1;
   const fadeSpan = Math.max(220, Math.min(w, h) * 0.34);
   const t = Math.max(0, Math.min(1, (sd - haloBand) / fadeSpan));
@@ -151,51 +159,139 @@ export function HomeMatrixBackground({ className }: { className?: string }) {
       const cb = canvas.getBoundingClientRect();
       if (cb.width <= 0 || cb.height <= 0) return [];
 
-      const pad = 16;
-      const greetingEl = container.querySelector(".home-greeting");
+      const avatarEl = container.querySelector(".home-avatar");
+      const titleArtEl =
+        container.querySelector(".home-greeting-title-art") ??
+        container.querySelector(".home-greeting h1");
+      const subtitleEl = container.querySelector(".home-greeting p");
       const composerEl = container.querySelector(".cecemate-composer");
-      const skillsEl = container.querySelector(".home-featured-skills");
+      const examplesEl = container.querySelector(".home-examples");
+      const controlButtons = Array.from(
+        container.querySelectorAll(".home-examples-controls button"),
+      );
 
-      const g = greetingEl?.getBoundingClientRect();
+      const a = avatarEl?.getBoundingClientRect();
+      const titleRect = titleArtEl?.getBoundingClientRect();
+      const subRect = subtitleEl?.getBoundingClientRect();
       const c = composerEl?.getBoundingClientRect();
-      const s = skillsEl?.getBoundingClientRect();
+      const ex = examplesEl?.getBoundingClientRect();
 
       const nextZones: RoundedZone[] = [];
-      if (g && g.width > 0 && g.height > 0) {
+
+      // 1. Rounded capsule hugging the avatar head/shoulders
+      if (a && a.width > 0 && a.height > 0) {
+        const pad = 26;
+        const left = a.left - cb.left - pad;
+        const right = a.right - cb.left + pad;
+        const top = a.top - cb.top - pad;
         const bottom =
           c && c.height > 0
-            ? Math.max(g.bottom + pad, c.top + 8)
-            : g.bottom + pad;
+            ? Math.max(a.bottom - cb.top + pad, c.top - cb.top + 8)
+            : a.bottom - cb.top + pad;
         nextZones.push({
-          left: g.left - cb.left - pad,
-          right: g.right - cb.left + pad,
-          top: g.top - cb.top - pad,
-          bottom: bottom - cb.top,
+          left,
+          right,
+          top,
+          bottom,
+          r: Math.min((right - left) * 0.5, (bottom - top) * 0.45),
+        });
+      }
+
+      // 2a. Pill around "Hi, 我是 CeCeMate" heading itself (no boxy gap to its right)
+      if (titleRect && titleRect.width > 0 && titleRect.height > 0) {
+        const pad = 26;
+        const bottom =
+          subRect && subRect.height > 0
+            ? Math.max(
+                titleRect.bottom - cb.top + pad,
+                subRect.top - cb.top + 6,
+              )
+            : c && c.height > 0
+              ? Math.max(titleRect.bottom - cb.top + pad, c.top - cb.top + 8)
+              : titleRect.bottom - cb.top + pad;
+        nextZones.push({
+          left: titleRect.left - cb.left - pad,
+          right: titleRect.right - cb.left + pad,
+          top: titleRect.top - cb.top - pad,
+          bottom,
+          r: 28,
+        });
+      }
+
+      // 2b. Pill around subtitle, bridging down into composer
+      if (subRect && subRect.width > 0 && subRect.height > 0) {
+        const pad = 26;
+        const bottom =
+          c && c.height > 0
+            ? Math.max(subRect.bottom - cb.top + pad, c.top - cb.top + 8)
+            : subRect.bottom - cb.top + pad;
+        nextZones.push({
+          left: subRect.left - cb.left - pad,
+          right: subRect.right - cb.left + pad,
+          top: subRect.top - cb.top - pad,
+          bottom,
           r: 26,
         });
       }
+
+      // 3. Expanded rounded rect around composer, bridging seamlessly down to cards
       if (c && c.width > 0 && c.height > 0) {
+        const pad = 32;
         const bottom =
-          s && s.height > 0
-            ? Math.max(c.bottom + pad, s.top + 10)
-            : c.bottom + pad;
+          ex && ex.height > 0
+            ? Math.max(c.bottom - cb.top + pad, ex.top - cb.top + 8)
+            : c.bottom - cb.top + pad;
         nextZones.push({
           left: c.left - cb.left - pad,
           right: c.right - cb.left + pad,
           top: c.top - cb.top - pad,
-          bottom: bottom - cb.top,
-          r: 24,
+          bottom,
+          r: 34,
         });
       }
-      if (s && s.width > 0 && s.height > 0) {
+
+      // 4. Expanded rounded rect around the 3 featured skill cards only
+      if (ex && ex.width > 0 && ex.height > 0) {
+        const pad = 32;
         nextZones.push({
-          left: s.left - cb.left - pad,
-          right: s.right - cb.left + pad,
-          top: s.top - cb.top - pad,
-          bottom: s.bottom - cb.top + pad,
-          r: 24,
+          left: ex.left - cb.left - pad,
+          right: ex.right - cb.left + pad,
+          top: ex.top - cb.top - pad,
+          bottom: ex.bottom - cb.top + pad,
+          r: 34,
         });
       }
+
+      // 5. Narrow pill around just the ← → carousel buttons (leaves both sides open)
+      if (controlButtons.length > 0) {
+        let minLeft = Infinity;
+        let maxRight = -Infinity;
+        let minTop = Infinity;
+        let maxBottom = -Infinity;
+        for (const btn of controlButtons) {
+          const r = btn.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) continue;
+          if (r.left < minLeft) minLeft = r.left;
+          if (r.right > maxRight) maxRight = r.right;
+          if (r.top < minTop) minTop = r.top;
+          if (r.bottom > maxBottom) maxBottom = r.bottom;
+        }
+        if (minLeft < maxRight && minTop < maxBottom) {
+          const pad = 24;
+          const top =
+            ex && ex.height > 0
+              ? Math.min(minTop - cb.top - pad, ex.bottom - cb.top - 4)
+              : minTop - cb.top - pad;
+          nextZones.push({
+            left: minLeft - cb.left - pad,
+            right: maxRight - cb.left + pad,
+            top,
+            bottom: maxBottom - cb.top + pad,
+            r: 26,
+          });
+        }
+      }
+
       return nextZones;
     }
 
