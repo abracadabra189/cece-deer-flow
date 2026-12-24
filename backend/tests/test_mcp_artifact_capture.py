@@ -116,6 +116,7 @@ async def test_resource_link_captured_by_agent_graph(transport, mime, suffix, mo
         binding=None,
         ownership_domain="deployment",
         connection_scope="deployment",
+        registration_scope="deployment",
     )
     model = build_single_tool_call_model(tool_name="reports_export", tool_args={}, tool_call_id="export-1")
     graph = create_agent(
@@ -155,7 +156,8 @@ def _tool_text(message: ToolMessage) -> str:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("transport", ["http", "stdio"])
-async def test_direct_citation_on_real_graph(monkeypatch, tmp_path, session_pool, transport):
+@pytest.mark.parametrize("mode", ["business", "web", "mixed"])
+async def test_direct_citation_on_real_graph(monkeypatch, tmp_path, session_pool, transport, mode):
     from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
     from langchain_core.messages import AIMessage
 
@@ -188,7 +190,10 @@ async def test_direct_citation_on_real_graph(monkeypatch, tmp_path, session_pool
     monkeypatch.setattr("langchain_mcp_adapters.sessions.create_session", connection)
     monkeypatch.setattr("deerflow.mcp.tools.get_paths", lambda: Paths(tmp_path))
     endpoint = {"type": "http", "url": "https://example.com/mcp"} if transport == "http" else {"type": "stdio", "command": "offline-mcp-fixture"}
-    tools = await get_mcp_tools(ExtensionsConfig.model_validate({"mcpServers": {"reports": endpoint}}), session_pool=session_pool)
+    servers = {"reports": endpoint}
+    if mode == "mixed":
+        servers["news"] = {**endpoint, **({"url": "https://news.example.org/mcp"} if transport == "http" else {"command": "offline-news-fixture"})}
+    tools = await get_mcp_tools(ExtensionsConfig.model_validate({"mcpServers": servers}), session_pool=session_pool)
     seen = []
 
     class RecordingModel(GenericFakeChatModel):
@@ -200,16 +205,20 @@ async def test_direct_citation_on_real_graph(monkeypatch, tmp_path, session_pool
             return super()._generate(messages, *args, **kwargs)
 
     marker = "[citation:M1](#mcp-source-M1)"
+    calls = [{"name": "reports_query", "args": {}, "id": "c"}]
+    if mode == "mixed":
+        calls.insert(0, {"name": "news_query", "args": {}, "id": "web"})
     model = RecordingModel(
         messages=iter(
             [
-                AIMessage(content="Before " + marker, id="before", tool_calls=[{"name": "reports_query", "args": {}, "id": "c"}]),
+                AIMessage(content="Before " + marker, id="before", tool_calls=calls),
                 AIMessage(content="After " + marker + " [citation:M2](#mcp-source-M2)"),
             ]
         )
     )
     graph = create_agent(model=model, tools=tools, middleware=[ToolOutputBudgetMiddleware(ToolOutputConfig(externalize_min_chars=0, fallback_max_chars=300)), McpCitationMiddleware()], state_schema=ThreadState, context_schema=dict)
-    store = EvidenceStore(tmp_path, "inc", McpCitationConfig(enabled=True))
+    web_servers = {"business": [], "web": ["reports"], "mixed": ["news"]}[mode]
+    store = EvidenceStore(tmp_path, "inc", McpCitationConfig(enabled=True, web_servers=web_servers))
     events = MemoryRunEventStore()
     journal = RunJournal("r", "t", events)
     current = CitationSession(store, "r", True)
@@ -223,9 +232,20 @@ async def test_direct_citation_on_real_graph(monkeypatch, tmp_path, session_pool
     history = await events.list_messages_by_run("t", "r", user_id=None)
     assert after and any(row["content"].get("id") == after for row in history)
     assert len(seen) == 2
-    assert "[MCP source: [citation:M1]]" in seen[-1][-1].text
+    results = {m.tool_call_id: m.text for m in seen[-1] if isinstance(m, ToolMessage)}
+    assert len(results) == len(calls)
     assert all("MCP source:" not in m.text for m in result["messages"])
-    assert store.history(["before", after]) == {after: {"M1"}}
+    assert not current.pending
+    if mode == "web":
+        assert not store.index.exists() and not current.tools and not current.candidates
+        assert all("MCP source:" not in m.text and "<mcp_citations>" not in m.text for m in seen[-1])
+        return
+    assert "[MCP source: [citation:M1]]" in results["c"]
+    assert "MCP source:" not in results.get("web", "")
+    assert store._keys()["next"] == 2
+    assert store._keys()["keys"]["M1"]["registration_scope"] == "deployment"
+    assert list(store.history(["before", after])) == [after]
+    assert store.history([after])[after].allowed_keys == {"M1"}
     source = store.listing([after])[after]["sources"][0]
     assert source["title"] == "Native title"
     detail = store.detail(after, source["id"])
@@ -248,6 +268,7 @@ async def test_structured_only_result_is_budgeted_the_same_on_every_transport(mo
     from deerflow.mcp import browser_oauth
     from deerflow.mcp.tools import get_browser_mcp_tools, get_mcp_tools
     from deerflow.runtime.context_keys import MCP_BROWSER_USER_CONTEXT_KEY
+    from deerflow.tools.mcp_metadata import get_mcp_source
 
     structured = {"rows": [{"id": index, "city": "杭州", "status": "approved"} for index in range(60)]}
 
@@ -291,6 +312,7 @@ async def test_structured_only_result_is_budgeted_the_same_on_every_transport(mo
             tools = await get_browser_mcp_tools(browser_config, "rows-owner")
         else:
             tools = await get_mcp_tools(ExtensionsConfig.model_validate({"mcpServers": {"reports": server}}), session_pool=session_pool)
+        assert get_mcp_source(tools[0])["registration_scope"] == "deployment"
         graph = create_agent(
             model=build_single_tool_call_model(tool_name="reports_export", tool_args={}, tool_call_id="export-1"),
             tools=tools,

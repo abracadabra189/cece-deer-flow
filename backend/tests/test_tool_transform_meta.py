@@ -81,7 +81,11 @@ def test_mcp_source_projection_is_credential_free_and_defaults_transport():
         return x
 
     tag_mcp_tool(probe, server_name="files", transport=None)
-    assert get_mcp_source(probe) == {"server_name": "files", "transport": "unknown"}
+    assert get_mcp_source(probe) == {"server_name": "files", "transport": "unknown", "registration_scope": "unknown"}
+    probe.metadata["deerflow_mcp_source"]["registration_scope"] = "personal"
+    tag_mcp_tool(probe, server_name="files", registration_scope="deployment")
+    tag_mcp_tool(probe)  # re-tagging a cached tool must retain the host's registration
+    assert get_mcp_source(probe)["registration_scope"] == "deployment"
 
 
 def test_gateway_treats_the_transform_trail_as_server_owned():

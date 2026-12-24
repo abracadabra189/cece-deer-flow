@@ -15,7 +15,7 @@ from deerflow.agents.middlewares.pii_redaction_middleware import redact_content
 from deerflow.config.app_config import McpCitationConfig, get_app_config
 from deerflow.config.extensions_config import extensions_config_file_lock
 from deerflow.config.paths import get_paths, make_safe_user_id, thread_id_from_directory
-from deerflow.mcp.citations import CitationSession
+from deerflow.mcp.citations import CitationHistory, CitationSession
 from deerflow.utils.atomic_write import publish_bytes_atomically
 from deerflow.utils.file_io import await_drained, run_file_io
 from deerflow.utils.host_paths import extended_length_path
@@ -172,6 +172,8 @@ class EvidenceStore:
         self.root = extended_length_path(thread_dir) / "evidence" / (incarnation if encoded else _digest(incarnation)[:32])
         self.pii = pii
         self.settings = settings
+        # One frozen policy per run, shared by dispatch and history projection.
+        self.web_servers = frozenset(settings.web_servers)
         self.index = self.root / "keys.json"
         self.lock = _LOCKS[hash(self.root) % len(_LOCKS)]
 
@@ -193,6 +195,8 @@ class EvidenceStore:
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         event = _digest(_encode([run_id, call_id, event_id]).decode())
         data = _snapshot(raw, self.settings.max_snapshot_bytes, self.pii)
+        scope = raw.get("registration_scope")
+        data["registration_scope"] = scope if scope in ("deployment", "personal") else "unknown"
         eid = "ev_" + uuid4().hex
         data.update(schema_version=1, source_type="mcp", id=eid, queried_at=raw.get("queried_at") or datetime.now(UTC).isoformat(), model_visibility=visibility)
         payload = _encode(data)
@@ -210,7 +214,7 @@ class EvidenceStore:
             if index["bytes"] + len(payload) > self.settings.max_thread_bytes or index["next"] > 10000:
                 return None
             key = f"M{index['next']}"
-            info = {k: data[k] for k in ("id", "tool", "server", "title", "queried_at")}
+            info = {k: data[k] for k in ("id", "tool", "server", "registration_scope", "title", "queried_at")}
             index["keys"][key] = dict(info, event=event, run_id=run_id, tool_call_id=call_id, created=time.time(), size=len(payload))
             index["next"] += 1
             index["bytes"] += len(payload)
@@ -243,6 +247,9 @@ class EvidenceStore:
             publish_bytes_atomically(path, _encode(record), temporary_prefix=".binding-")
 
     def listing(self, mids):
+        return self._listing(mids, include_scope=False)
+
+    def _listing(self, mids, *, include_scope):
         if not self.index.exists():
             if (self.root / "messages").is_dir():
                 raise ValueError("Missing citation index")
@@ -262,19 +269,37 @@ class EvidenceStore:
                 key = binding["key"]
                 entry = entries.get(key, {})
                 if entry.get("id") and entry["id"] == binding["evidence_id"] and self._snapshot_path(entry["id"]).is_file():
-                    sources.append({"key": key, **{k: entry[k] for k in ("id", "tool", "server", "title", "queried_at")}})
+                    source = {"key": key, **{k: entry[k] for k in ("id", "tool", "server", "title", "queried_at")}}
+                    if include_scope:
+                        source["registration_scope"] = entry.get("registration_scope", "unknown")
+                    sources.append(source)
                 else:
                     unavailable.append(key)
             out[mid] = {"run_id": row["run_id"], "sources": sources, "unavailable_keys": unavailable}
         return out
 
-    def history(self, mids):
-        return {mid: {s["key"] for s in item["sources"]} for mid, item in self.listing(mids).items()}
+    def history(self, mids: list[str]) -> dict[str, CitationHistory]:
+        history = {}
+        for mid, item in self._listing(mids, include_scope=True).items():
+            allowed, excluded = set(), set()
+            for source in item["sources"]:
+                server = source["server"]
+                scope = source["registration_scope"]
+                if not isinstance(server, str) or not server.strip() or server == "[redacted]" or scope not in ("deployment", "personal", "unknown"):
+                    continue
+                # Legacy entries lack scope. A matching name cannot prove a personal registration.
+                if server in self.web_servers and scope != "personal":
+                    excluded.add(source["key"])
+                else:
+                    allowed.add(source["key"])
+            history[mid] = CitationHistory(frozenset(allowed), frozenset(excluded))
+        return history
 
     def detail(self, mid, eid):
         if any(s["id"] == eid for s in self.listing([mid]).get(mid, {}).get("sources", [])):
             data = json.loads(self._snapshot_path(eid).read_bytes())
             if data.get("id") == eid:
+                data.pop("registration_scope", None)
                 if self.pii and self.pii.enabled:
                     payload = {k: data[k] for k in ("arguments", "content", "result")}
                     projected = redact_content([{"type": "json", "json": payload}], self.pii)[0]["json"]

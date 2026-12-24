@@ -1501,6 +1501,7 @@ tool_search:
 # Optional chat evidence. Disable collect/generate to keep historical access only.
 mcp_citations:
   enabled: false
+  web_servers: []  # Exact deployment server names for native web citations.
   collect: true
   generate: true
   display: true

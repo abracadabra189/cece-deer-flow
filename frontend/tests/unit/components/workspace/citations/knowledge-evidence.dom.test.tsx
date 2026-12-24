@@ -8,10 +8,14 @@ import {
   waitFor,
 } from "@testing-library/react";
 
+import { CitationSourcesPanel } from "@/components/workspace/citations/citation-sources-panel";
 import { KnowledgeEvidence } from "@/components/workspace/citations/knowledge-citation";
 import { McpSourcesProvider } from "@/components/workspace/citations/mcp-source";
 import { MarkdownContent } from "@/components/workspace/messages/markdown-content";
-import { readKnowledgeSources } from "@/core/citations/sources";
+import {
+  extractCitationSources,
+  readKnowledgeSources,
+} from "@/core/citations/sources";
 import { I18nProvider } from "@/core/i18n/context";
 
 afterEach(() => {
@@ -34,6 +38,7 @@ describe("message-bound MCP evidence", () => {
     client: QueryClient,
     threadId = "thread",
     onJump: (index: number) => void = () => undefined,
+    reply = content,
   ) {
     return (
       <QueryClientProvider client={client}>
@@ -46,21 +51,53 @@ describe("message-bound MCP evidence", () => {
               {
                 type: "assistant",
                 id: "a",
-                messages: [{ type: "ai", id: "a", content }],
+                messages: [{ type: "ai", id: "a", content: reply }],
               },
             ]}
             onJump={onJump}
           >
             <MarkdownContent
               assistantMessageId="a"
-              content={content}
+              content={reply}
               isLoading={false}
             />
+            <CitationSourcesPanel sources={extractCitationSources(reply)} />
           </McpSourcesProvider>
         </I18nProvider>
       </QueryClientProvider>
     );
   }
+  it("keeps web links and counts separate from two verified MCP sources", async () => {
+    const client = new QueryClient();
+    const second = { ...source, key: "M2", id: "ev_second" };
+    rs.stubGlobal("fetch", async (url: string) =>
+      Response.json(
+        url.endsWith("/api/features")
+          ? { mcp_citations: true }
+          : {
+              messages: [
+                {
+                  message_id: "a",
+                  status: "available",
+                  sources: [source, second],
+                },
+              ],
+            },
+      ),
+    );
+    const web = "[citation:Weather](https://example.org/weather)";
+    const reply = "Revenue[citation:M1] Forecast" + web + "[citation:M2]" + web;
+    const view = render(app(client, "thread", undefined, reply));
+    await waitFor(() =>
+      expect(view.container.querySelectorAll("sup button")).toHaveLength(2),
+    );
+    expect(screen.getByText("Used 1 source")).toBeTruthy();
+    expect(view.container.querySelectorAll("details li")).toHaveLength(1);
+    expect(
+      view.container.querySelectorAll('a[href="https://example.org/weather"]'),
+    ).toHaveLength(3);
+  });
+
   it("loads only verified sources on demand and forgets the selected source when the thread changes", async () => {
     const client = new QueryClient();
     const fetch = rs.fn(async (url: string) =>

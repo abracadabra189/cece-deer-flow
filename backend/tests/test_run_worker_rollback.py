@@ -1328,7 +1328,10 @@ async def test_interruption_only_commits_journaled_complete_mcp_citations(tmp_pa
             stream_modes=["messages-tuple", "values"],
         )
     assert record.status == RunStatus.interrupted
-    assert await asyncio.to_thread(store.history, ["complete", "partial", "missing"]) == {"complete": {"M1"}}
+    history = await asyncio.to_thread(store.history, ["complete", "partial", "missing"])
+    assert list(history) == ["complete"]
+    assert history["complete"].allowed_keys == {"M1"}
+    assert not history["complete"].excluded_web_keys
 
 
 @pytest.mark.anyio

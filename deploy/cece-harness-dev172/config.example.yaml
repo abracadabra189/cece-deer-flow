@@ -232,6 +232,8 @@ tool_search:
 # Optional chat evidence. Disable collect/generate to keep historical access only.
 mcp_citations:
   enabled: true
+  web_servers:
+    - qwen-enhanced-search
   collect: true
   generate: true
   display: true

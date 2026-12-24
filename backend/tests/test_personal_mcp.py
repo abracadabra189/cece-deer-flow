@@ -427,6 +427,9 @@ async def test_real_mcp_calls_keep_credentials_separate_and_reject_stale_tools(p
 
     async with app.router.lifespan_context(app):
         alice_tool, bob_tool = await asyncio.gather(run("alice"), run("bob"))
+        from deerflow.tools.mcp_metadata import get_mcp_source
+
+        assert get_mcp_source(alice_tool)["registration_scope"] == "personal"
         assert sorted(received) == ["Bearer alice", "Bearer bob"]
         assert alice_tool.name != bob_tool.name
         identity = set_current_user(SimpleNamespace(id="bob"))
@@ -691,6 +694,9 @@ async def test_gateway_registers_driver_for_personal_only_task_toolsets(personal
             assert not deployment.mcp_servers
             assert app.state.mcp_task_service.drivers.get(ORDINARY_MCP_TASK_DRIVER) is not None
             tools = await get_mcp_tools(personal, personal_user_id="alice")
+            from deerflow.tools.mcp_metadata import get_mcp_source
+
+            assert get_mcp_source(tools[0])["registration_scope"] == "personal"
             assert [tool.name for tool in tools] == [f"{server_name}_submit_report"]
             app.state.mcp_task_service.submit = AsyncMock(return_value={"id": "local-1", "status": "submitted"})
             identity = set_current_user(SimpleNamespace(id="alice"))

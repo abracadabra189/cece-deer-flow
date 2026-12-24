@@ -3,14 +3,14 @@
 import json
 import logging
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Set
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-from langchain_core.messages import BaseMessage
+from langchain_core.messages import AIMessage, BaseMessage
 from markdown_it import MarkdownIt
 
 from deerflow.utils.file_io import await_drained, run_file_io
@@ -93,12 +93,46 @@ def citation_keys(text: str) -> set[str]:
     return {m[1] for m in _links(strip_think_blocks(text))}
 
 
-def strip_citations(text: str) -> str:
+def strip_citations(text: str, keys: Set[str] | None = None) -> str:
+    """Remove parsed references only. Branches remove all, model requests remove a subset."""
+    if keys is not None and not keys:
+        return text
     matches = _links(text)
     if not matches:
         return text
-    starts = {m.start() for m in matches}
+    starts = {m.start() for m in matches if keys is None or m[1] in keys}
     return _LINK.sub(lambda m: "" if m.start() in starts else m[0], text)
+
+
+def strip_message_citations(msg: AIMessage, keys: Set[str]) -> AIMessage:
+    """Parse Markdown across visible blocks without rewriting tool calls or reasoning."""
+    if isinstance(msg.content, str):
+        text = strip_citations(msg.content, keys)
+        return msg if text == msg.content else msg.model_copy(update={"content": text})
+
+    # AIMessage.text concatenates strings and text blocks. Fences and markers
+    # can span blocks, so use offsets in the joined text and keep block metadata.
+    matches = [m for m in _links(msg.text) if m[1] in keys]
+    if not matches:
+        return msg
+    blocks = list(msg.content)
+    offset = 0
+    for i, block in enumerate(blocks):
+        if isinstance(block, str):
+            text = block
+        elif block.get("type") == "text" and isinstance(block.get("text"), str):
+            text = block["text"]
+        else:
+            continue
+        end = offset + len(text)
+        for match in reversed(matches):
+            if match.end() <= offset:
+                break
+            if match.start() < end:
+                text = text[: max(0, match.start() - offset)] + text[match.end() - offset :]
+        blocks[i] = text if isinstance(block, str) else {**block, "text": text}
+        offset = end
+    return msg.model_copy(update={"content": blocks})
 
 
 def clean_branch_messages(messages: list) -> list:
@@ -125,10 +159,18 @@ def clean_branch_messages(messages: list) -> list:
     return result
 
 
+@dataclass(frozen=True)
+class CitationHistory:
+    allowed_keys: frozenset[str]
+    excluded_web_keys: frozenset[str]
+
+
 class EvidenceWriter(Protocol):
+    web_servers: frozenset[str]
+
     def save(self, run_id: str, call_id: str, event_id: str, raw: dict, visibility: str) -> str | None: ...
     def bind(self, run_id: str, model_call_id: str, mid: str, keys: set[str]) -> None: ...
-    def history(self, mids: list[str]) -> dict[str, set[str]]: ...
+    def history(self, mids: list[str]) -> dict[str, CitationHistory]: ...
 
 
 @dataclass
@@ -139,7 +181,7 @@ class CitationSession:
     # ToolMessage ids, not provider call IDs (which can repeat).
     tools: dict[str, tuple[str, str]] = field(default_factory=dict)
     pending: dict[str, tuple[str, dict]] = field(default_factory=dict)
-    history: dict[str, set[str]] = field(default_factory=dict)
+    history: dict[str, CitationHistory] = field(default_factory=dict)
     candidates: dict[str, tuple[str, frozenset[str]]] = field(default_factory=dict)
 
     async def finalize(self, events, thread_id: str, user_id: str | None) -> None:
@@ -180,6 +222,7 @@ class CitationSession:
 class DirectCall:
     server: str
     call_id: str
+    registration_scope: str = "unknown"
     receipt: tuple[str, dict] | None = None
     raw: dict | None = None
 
@@ -241,6 +284,14 @@ def capture_result(result: Any) -> None:
                 return
         elif result.structuredContent is None:
             return
-        call.raw = {"server": call.server, "tool": name, "arguments": args, "result": result.structuredContent, "content": blocks, "queried_at": datetime.now(UTC).isoformat()}
+        call.raw = {
+            "server": call.server,
+            "registration_scope": call.registration_scope,
+            "tool": name,
+            "arguments": args,
+            "result": result.structuredContent,
+            "content": blocks,
+            "queried_at": datetime.now(UTC).isoformat(),
+        }
     except Exception:
         logger.warning("MCP evidence capture skipped", exc_info=True)

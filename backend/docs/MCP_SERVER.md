@@ -28,6 +28,8 @@ persistent `DEER_FLOW_HOME`. Build and ship both Gateway and frontend images.
 ```yaml
 mcp_citations:
   enabled: true
+  web_servers:
+    - qwen-enhanced-search
   collect: true
   generate: true
   display: true
@@ -40,6 +42,28 @@ The master switch defaults to off. For a collection-only trial, disable
 `generate` and `display`. For a read-only rollback, leave `enabled` and
 `display` on and disable `collect` and `generate`. No MCP server registration,
 external database migration or additional model request is needed.
+
+### Native web sources
+
+Set `web_servers` in the mounted `config.yaml` to the exact registered names
+of deployment servers dedicated to web search. The default is an empty list.
+Names are case-sensitive. Surrounding whitespace and duplicate names are
+removed, and blank entries are rejected. Apply the same setting on all
+Gateway instances and restart them together. Clear the list to roll back
+the routing change. Keep mixed-purpose servers off the list.
+
+A listed deployment server keeps normal permissions, including browser OAuth
+grants. Its calls skip business snapshots and MCP numbering. Answers cite
+the original pages using `[citation:Title](URL)`. The web list counts cited
+pages, not all search hits. An answer can show web links alongside numbered
+business references. A business tool returning a PDF or website still gets
+normal MCP evidence. Personal registrations do not inherit the deployment
+policy even if their names match.
+
+Old references remain readable under the original access checks. On follow-up
+requests the Gateway excludes old web keys from the model's copy of history.
+For legacy records without a registration scope, a listed name is sufficient
+to exclude the key. No old response or snapshot is rewritten.
 
 Only bound references appear in chat. Hover or focus a number for a preview.
 Select it to open the sources drawer. The drawer shows the registered server,

@@ -44,7 +44,7 @@ from deerflow.mcp.user_scoped_auth import resolve_stdio_user_connection
 from deerflow.mcp_scope import mcp_session_scope_key, runtime_thread_incarnation
 from deerflow.reflection import resolve_variable
 from deerflow.runtime.user_context import resolve_runtime_user_id
-from deerflow.tools.mcp_metadata import tag_mcp_routing, tag_mcp_tool
+from deerflow.tools.mcp_metadata import RegistrationScope, tag_mcp_routing, tag_mcp_tool
 from deerflow.tools.resource_placeholder import model_visible_location, resource_placeholder_text
 from deerflow.tools.sync import make_sync_tool_wrapper
 from deerflow.tools.types import Runtime
@@ -1374,6 +1374,7 @@ def _wrap_discovered_server_tools(
     binding: ServerBinding | None,
     ownership_domain: MCPPoolDomain,
     connection_scope: str,
+    registration_scope: RegistrationScope,
     stdio_user_id: str | None = None,
 ) -> ServerDiscoveryResult:
     """Validate, tag, wrap, and task-configure one successful discovery.
@@ -1395,7 +1396,7 @@ def _wrap_discovered_server_tools(
                 _VALID_MCP_TOOL_NAME.pattern,
             )
             continue
-        tag_mcp_tool(tool, server_name=server_name, transport=transport)
+        tag_mcp_tool(tool, server_name=server_name, transport=transport, registration_scope=registration_scope)
         prefix = f"{server_name}_"
         original_name = tool.name[len(prefix) :] if tool_name_prefix and tool.name.startswith(prefix) else tool.name
         routing = resolve_effective_mcp_routing(server_cfg, original_name)
@@ -1634,6 +1635,7 @@ async def _discover_and_wrap_prepared(
             binding=prepared.bindings.get(server_name),
             ownership_domain=prepared.ownership_domain,
             connection_scope=prepared.connection_scope,
+            registration_scope="personal" if prepared.personal_user_id is not None else "deployment",
             stdio_user_id=prepared.stdio_user_id,
         )
 
@@ -1723,6 +1725,8 @@ async def get_browser_mcp_tools(config: ExtensionsConfig, owner: str, selected: 
             binding=None,
             ownership_domain="deployment",
             connection_scope="deployment",
+            # The grant belongs to the user, but the registration belongs to the operator.
+            registration_scope="deployment",
         ).tools
         for tool in tools:
             metadata = tool.metadata or {}

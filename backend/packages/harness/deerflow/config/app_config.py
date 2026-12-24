@@ -234,9 +234,18 @@ class McpCitationConfig(BaseModel):
     collect: bool = True
     generate: bool = True
     display: bool = True
+    web_servers: list[str] = Field(default_factory=list, description="Deployment server names that use native web citations instead of MCP snapshots.")
     max_snapshot_bytes: int = Field(default=2_000_000, ge=4096, le=10_000_000)
     max_thread_bytes: int = Field(default=104_857_600, ge=4096)
     unreferenced_hours: int = Field(default=24, ge=1)
+
+    @field_validator("web_servers")
+    @classmethod
+    def normalize_web_servers(cls, names: list[str]) -> list[str]:
+        unique = dict.fromkeys(name.strip() for name in names)
+        if "" in unique:
+            raise ValueError("web_servers must contain non-blank registered server names")
+        return list(unique)
 
 
 class AppConfig(BaseModel):

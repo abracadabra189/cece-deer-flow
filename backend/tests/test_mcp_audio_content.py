@@ -90,6 +90,7 @@ async def test_audio_tool_reports_error_without_payload_in_agent_messages(transp
             binding=None,
             ownership_domain="deployment",
             connection_scope="deployment",
+            registration_scope="deployment",
         )
         graph = create_agent(
             model=build_single_tool_call_model(tool_name="speech_speak", tool_args={}),

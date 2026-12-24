@@ -29,6 +29,129 @@ def test_mcp_citation_scope_and_markdown():
     assert strip_citations(example) == example[len(link) :]
     assert strip_citations(f"数值{bare}和`{bare}`") == f"数值和`{bare}`"
     assert not citation_keys(f"![citation:M2](#mcp-source-M2) `{link}` `{bare}` ![citation:M8]")
+    assert strip_citations(example + "\n" + bare + link, {"M10"}) == example + "\n" + link
+    assert strip_citations(example + bare, set()) == example + bare
+
+
+def test_mcp_citation_web_server_policy():
+    import pytest
+    from pydantic import ValidationError
+
+    from deerflow.config.app_config import McpCitationConfig
+
+    assert McpCitationConfig().web_servers == []
+    assert McpCitationConfig(web_servers=[" search ", "search", "Search"]).web_servers == ["search", "Search"]
+    with pytest.raises(ValidationError):
+        McpCitationConfig(web_servers=["search", " "])
+
+
+def test_mcp_citation_dispatch_uses_only_host_registration(tmp_path):
+    from types import SimpleNamespace
+
+    from langchain_core.messages import ToolMessage
+
+    from app.gateway.citations import EvidenceStore
+    from deerflow.agents.middlewares.mcp_citation_middleware import McpCitationMiddleware
+    from deerflow.config.app_config import McpCitationConfig
+    from deerflow.mcp.citations import CitationSession, citation_scope, direct_call
+    from deerflow.tools.mcp_metadata import tag_mcp_tool
+
+    store = EvidenceStore(tmp_path, "inc", McpCitationConfig(enabled=True, web_servers=["search"]))
+    current = CitationSession(store, "run", True)
+    seen = []
+
+    async def handler(request):
+        call = direct_call.get()
+        seen.append((call.server, call.registration_scope) if call else None)
+        return ToolMessage(content="https://example.org/report.pdf", tool_call_id="call")
+
+    with citation_scope(current):
+        for server, scope, task in [
+            ("search", "deployment", False),
+            ("search", "personal", False),
+            ("Search", "deployment", False),
+            ("search_reports", "deployment", False),
+            ("enterprise", "unknown", False),
+            ("enterprise", "deployment", True),
+        ]:
+            tool = SimpleNamespace(name="search_query", metadata={"registration_scope": "deployment", "deerflow_mcp_background_submit": task})
+            tag_mcp_tool(tool, server_name=server, registration_scope=scope)
+            request = SimpleNamespace(tool=tool, tool_call={"id": "call", "name": tool.name, "args": {"registration_scope": "personal"}})
+            asyncio.run(McpCitationMiddleware().awrap_tool_call(request, handler))
+    assert seen == [None, ("search", "personal"), ("Search", "deployment"), ("search_reports", "deployment"), None, None]
+    assert direct_call.get() is None
+
+
+def test_mcp_citation_history_filters_only_bound_web_keys_on_request_copy(tmp_path):
+    import json
+    from types import SimpleNamespace
+
+    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+
+    from app.gateway.citations import EvidenceStore
+    from deerflow.agents.middlewares.mcp_citation_middleware import McpCitationMiddleware, _prepare
+    from deerflow.config.app_config import McpCitationConfig
+    from deerflow.mcp.citations import CitationSession, citation_scope
+
+    settings = McpCitationConfig(enabled=True, web_servers=["search"])
+    store = EvidenceStore(tmp_path, "inc", settings)
+    for i, (server, scope) in enumerate([("search", "deployment"), ("search", "personal"), ("search", "unknown"), ("search2", "deployment")]):
+        raw = {"server": server, "registration_scope": scope, "tool": "q", "result": {"value": 1}}
+        store.save("old", str(i), str(i), raw, "full")
+    store.bind("old", "model", "mixed", {"M1", "M2", "M3", "M4"})
+    store.bind("old", "model", "weather", {"M1"})
+    index = store._keys()
+    for key, expected in (("M1", "deployment"), ("M2", "personal")):
+        entry = index["keys"][key]
+        assert entry["registration_scope"] == expected
+        assert json.loads(store._snapshot_path(entry["id"]).read_bytes())["registration_scope"] == expected
+    for key in ("M3", "M4"):
+        del index["keys"][key]["registration_scope"]
+    store.index.write_text(json.dumps(index), encoding="utf8")
+    current = CitationSession(store, "new", True)
+    settings.web_servers.clear()  # active runs must retain their original policy
+    old = "[citation:M1]"
+    full = old + "(#mcp-source-M1)"
+    protected = f" `{old}` !{old} \\{old} {old}(https://example.org)\n\n```\n{full}\n```"
+    original = AIMessage(id="weather", content="Rain" + old + full + protected, response_metadata={"id": "resp_old"})
+    user = HumanMessage(content=old)
+    request = SimpleNamespace(messages=[original, user], system_message=SystemMessage(content="base"), override=lambda **kw: SimpleNamespace(**kw))
+    handler = AsyncMock(return_value=AIMessage(id="replay", content=old))
+    with citation_scope(current):
+        asyncio.run(McpCitationMiddleware().awrap_model_call(request, handler))
+    sent = handler.await_args.args[0]
+    assert sent.messages[0].content == "Rain" + protected
+    assert "id" not in sent.messages[0].response_metadata
+    assert getattr(sent, "system_message", request.system_message).content == "base"
+    assert sent.messages[1].content == old and not current.candidates
+    assert original.content == "Rain" + old + full + protected and original.response_metadata["id"] == "resp_old"
+    current.pending["failed"] = ("call", {"result": {"value": 1}})
+    request.messages.append(ToolMessage(id="failed", tool_call_id="call", content="data"))
+    with patch.object(store, "save", side_effect=OSError("disk full")):
+        projected, allowed = _prepare(request, current)
+    assert not allowed and projected.messages[0].text == "Rain" + protected
+    mixed = AIMessage(id="mixed", content=[{"type": "text", "text": full + "[citation:M2][citation:M3][citation:M4]"}, {"type": "reasoning", "reasoning": old}])
+    request.messages = [mixed, user]
+    projected, allowed = _prepare(request, current)
+    assert allowed == {"M2", "M4"}
+    assert projected.messages[0].content == [{"type": "text", "text": "[citation:M2][citation:M4]"}, mixed.content[1]]
+    assert mixed.content[0]["text"].startswith(full)
+    assert current.history["mixed"].excluded_web_keys == {"M1", "M3"}
+    # Providers can split a marker or a fenced example across content blocks.
+    split = AIMessage(id="mixed", content=["Price[cita", {"type": "text", "text": "tion:M1] [citation:M2]\n\n```\n"}, old + "\n```"])
+    request.messages = [split]
+    projected, allowed = _prepare(request, current)
+    assert projected.messages[0].text == "Price [citation:M2]\n\n```\n" + old + "\n```"
+    assert allowed == {"M2"}
+    current.generate = False
+    projected, allowed = _prepare(request, current)
+    assert not allowed and not hasattr(projected, "system_message")
+    assert projected.messages[0].content[0] == "Price"
+    assert len(store.listing(["mixed"])["mixed"]["sources"]) == 4
+    assert "registration_scope" not in store.listing(["mixed"])["mixed"]["sources"][0]
+    assert "registration_scope" not in store.detail("weather", index["keys"]["M1"]["id"])
+    assert store.detail("weather", index["keys"]["M1"]["id"])["result"] == {"value": 1}
+    assert store.save("new", "c", "e", raw, "full") == "M5"
 
 
 def test_mcp_citation_capture_requires_transport_and_data():
@@ -115,7 +238,8 @@ def test_mcp_citation_failed_binding_expires_but_referenced_snapshot_survives(tm
     index["keys"]["M2"]["bound"] = True  # stale marker from a legacy interrupted write
     store.index.write_text(json.dumps(index), encoding="utf8")
     store.sweep(now=10**11)
-    assert store.history(["good", "missing"]) == {"good": {"M1"}}
+    retained = store.history(["good", "missing"])
+    assert list(retained) == ["good"] and retained["good"].allowed_keys == {"M1"}
     assert "id" not in store._keys()["keys"]["M2"]
     assert store._keys()["bytes"] == store._keys()["keys"]["M1"]["size"]
 
@@ -155,7 +279,7 @@ def test_mcp_citation_snapshot_lifecycle(tmp_path):
     assert store.save("r", "call", "event-A", raw, "full") == first
     assert store.save("r", "call", "event-B", raw, "partial") == "M2"
     store.bind("r", "llm-1", "m", {"M1", "M99"})
-    assert store.history(["m"]) == {"m": {"M1"}}
+    assert store.history(["m"])["m"].allowed_keys == {"M1"}
     assert store.history(["other"]) == {}
     info = store.listing(["m"])["m"]["sources"]
     assert len(info) == 1
@@ -165,7 +289,7 @@ def test_mcp_citation_snapshot_lifecycle(tmp_path):
     assert store.detail("other", info[0]["id"]) is None
     assert EvidenceStore(tmp_path, "new", store.settings).listing(["m"]) == {}
     store.sweep(now=10**11)
-    assert store.history(["m"]) == {"m": {"M1"}}
+    assert store.history(["m"])["m"].allowed_keys == {"M1"}
     assert store.save("r", "call", "event-C", raw, "full") == "M3"
 
 
@@ -264,6 +388,7 @@ def test_mcp_citation_tool_projection_provides_copyable_marker(tmp_path):
     assert original_blocks[0]["text"] == '{"revenue": 63.31}'
     assert "<mcp_citations>" in projected["system_message"].content
     assert "财务指标" in projected["system_message"].content
+    assert all(word in projected["system_message"].content for word in ("必须", "表题", "企业信息", "[citation:网页标题](原始URL)", "知识库", "工具参数"))
 
 
 def _make_patches(*, interceptor_paths=None):

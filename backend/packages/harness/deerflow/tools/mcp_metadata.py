@@ -14,13 +14,14 @@ module (including the tool loader) can import it without an import cycle.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Literal
 
 from langchain.tools import BaseTool
 
 MCP_TOOL_METADATA_KEY = "deerflow_mcp"
 MCP_TOOL_ROUTING_METADATA_KEY = "deerflow_mcp_routing"
 MCP_TOOL_SOURCE_METADATA_KEY = "deerflow_mcp_source"
+RegistrationScope = Literal["deployment", "personal", "unknown"]
 
 
 def tag_mcp_tool(
@@ -28,6 +29,7 @@ def tag_mcp_tool(
     *,
     server_name: str | None = None,
     transport: str | None = None,
+    registration_scope: RegistrationScope = "unknown",
 ) -> BaseTool:
     """Mark ``tool`` as MCP-sourced. Mutates in place and returns it for chaining."""
     metadata: dict[str, Any] = {**(tool.metadata or {}), MCP_TOOL_METADATA_KEY: True}
@@ -35,6 +37,7 @@ def tag_mcp_tool(
         metadata[MCP_TOOL_SOURCE_METADATA_KEY] = {
             "server_name": server_name,
             "transport": transport or "unknown",
+            "registration_scope": registration_scope,
         }
     tool.metadata = metadata
     return tool
@@ -53,11 +56,13 @@ def get_mcp_source(tool: BaseTool) -> dict[str, str] | None:
         return None
     server_name = source.get("server_name")
     transport = source.get("transport")
+    scope = source.get("registration_scope")
     if not isinstance(server_name, str) or not server_name:
         return None
     return {
         "server_name": server_name,
         "transport": transport if isinstance(transport, str) and transport else "unknown",
+        "registration_scope": scope if scope in ("deployment", "personal") else "unknown",
     }
 
 

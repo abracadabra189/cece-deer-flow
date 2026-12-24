@@ -67,6 +67,28 @@ describe("MCP source references", () => {
     });
   });
 
+  it("keeps native web URLs across streaming chunks and history replay", () => {
+    const web = "[citation:News](https://example.org/news)";
+    const text = "[citation:M2]" + web + first + web;
+    for (let end = 1; end <= text.length; end++) {
+      const { keys } = prepareMcpMarkdown(text.slice(0, end), true);
+      expect(keys).toEqual(
+        end <= "[citation:M2]".length
+          ? []
+          : end < text.length - web.length
+            ? ["M2"]
+            : ["M2", "M1"],
+      );
+    }
+    const replay = prepareMcpMarkdown(text, false);
+    expect(replay.keys).toEqual(["M2", "M1"]);
+    for (const markdown of [text, replay.markdown]) {
+      expect(extractCitationSources(markdown)).toMatchObject([
+        { url: "https://example.org/news", count: 2 },
+      ]);
+    }
+  });
+
   it("uses message-specific bindings and first mention per visible human turn", () => {
     const messages = collectMcpMessages([
       {
