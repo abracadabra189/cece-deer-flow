@@ -32,6 +32,8 @@ export interface Model {
   tag?: string | null;
   /** Optional display badges supplied by the model catalog, in display order. */
   tags?: string[] | null;
+  /** Configured context capacity; optional so an older Gateway still loads. */
+  context_window?: number | null;
   /** @deprecated derived from `reasoning`; kept for older Gateways. */
   supports_thinking?: boolean;
   /** @deprecated derived from `reasoning`; kept for older Gateways. */

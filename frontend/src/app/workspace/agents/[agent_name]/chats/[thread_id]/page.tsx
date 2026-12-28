@@ -559,6 +559,7 @@ export default function AgentChatPage() {
                 </Tooltip>
                 {tokenUsageEnabled ? (
                   <TokenUsageIndicator
+                    isStreamActive={thread.isLoading}
                     threadId={isNewThread ? undefined : threadId}
                     backendUsage={backendTokenUsage}
                     contextUsage={contextUsage}

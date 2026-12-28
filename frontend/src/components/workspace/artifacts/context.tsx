@@ -82,9 +82,13 @@ function readPersistedState(pathname: string): PersistedArtifactsState | null {
 
 interface ArtifactsProviderProps {
   children: ReactNode;
+  isolatedPath?: string;
 }
 
-export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
+export function ArtifactsProvider({
+  children,
+  isolatedPath,
+}: ArtifactsProviderProps) {
   const [artifacts, setArtifacts] = useState<string[]>([]);
   const [selectedArtifact, setSelectedArtifact] = useState<string | null>(null);
   const [autoSelect, setAutoSelect] = useState(true);
@@ -93,10 +97,11 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
   );
   const [autoOpen, setAutoOpen] = useState(true);
   const [editingPath, setEditingPath] = useState<string | null>(null);
-  const pathname = usePathname();
+  const currentPath = usePathname();
+  const pathname = isolatedPath ? null : currentPath;
   const { user } = useAuth();
   const { drafts, setDrafts } = useArtifactDrafts(
-    pathname ?? "",
+    isolatedPath ?? pathname ?? "",
     user?.id ?? null,
   );
   const hydratedPathRef = useRef<string | null>(null);

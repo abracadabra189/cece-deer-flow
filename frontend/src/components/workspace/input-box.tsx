@@ -83,6 +83,10 @@ import {
   type ConversationReference,
 } from "@/core/conversation-references";
 import {
+  MAX_WORKER_REFERENCES,
+  type WorkerReference,
+} from "@/core/coordination";
+import {
   extensionMentionId,
   MAX_EXTENSION_MENTIONS,
 } from "@/core/extensions/mentions";
@@ -108,6 +112,8 @@ import {
 } from "@/core/projects/composer-attach";
 import {
   getThreadEffortOverride,
+  getThreadModelSnapshot,
+  getSavedContextSnapshot,
   reconcileThreadEffort,
   subscribe,
 } from "@/core/settings/store";
@@ -118,7 +124,6 @@ import {
 import { parseSlashSkillReference } from "@/core/skills";
 import { useSkills } from "@/core/skills/hooks";
 import { skillDisplayName } from "@/core/skills/visibility";
-import { DEFAULT_MAX_SUGGESTIONS } from "@/core/suggestions/api";
 import { useSuggestionsConfig } from "@/core/suggestions/hooks";
 import type {
   AgentThreadContext,
@@ -137,8 +142,10 @@ import {
   type ComposerDraftArtifactReference,
   writeComposerDraft,
 } from "@/core/threads/composer-draft";
+import type { SendMessageOptions } from "@/core/threads/hooks";
 import type { RunInputMode } from "@/core/threads/run-inputs";
 import { threadTokenUsageQueryKey } from "@/core/threads/token-usage";
+import type { ContextUsageBreakdown } from "@/core/threads/token-usage";
 import { textOfMessage } from "@/core/threads/utils";
 import {
   formatUploadSize,
@@ -175,6 +182,8 @@ import {
   composerFileIcon,
   composerModelIcon,
 } from "./cecemate/composer-assets";
+import { ContextUsageRing } from "./context-usage-ring";
+import { useMaybeWorkerPanel } from "./coordination/context";
 import {
   abortGoalRequest,
   beginGoalRequest,
@@ -203,6 +212,8 @@ import {
   MAX_EXPLICIT_SKILLS,
   referenceToken,
   readableReferences,
+  polishTextWithReferences,
+  workerReferenceMetadata,
   readReferenceClipboard,
   restoreReferenceLabels,
   readReferenceEditor,
@@ -231,6 +242,7 @@ import {
 } from "./model-picker-content";
 import { RunTokenUsageRing } from "./run-token-usage-ring";
 import { ReferenceAttachmentSummary, useMaybeSidecar } from "./sidecar";
+import { textOnlyPromptEvents } from "./text-only-prompt-events";
 import {
   normalizeGoalStatusRead,
   type GoalChangeKind,
@@ -337,6 +349,7 @@ function escapeXmlAttribute(value: string) {
 }
 
 export type InputBoxSubmitOptions = {
+  resolvedSelection?: SendMessageOptions["resolvedSelection"];
   additionalKwargs?: Record<string, unknown>;
   additionalInputMessages?: Message[];
   /** Thread IDs attached through the conversation picker; sent as run context. */
@@ -412,6 +425,10 @@ export function InputBox({
   defaultModelName,
   agentReasoning,
   inputLocked,
+  managedWorkerMode = false,
+  contextUsageBreakdown = null,
+  contextUsageEnabled = false,
+  onContextUsageOpen,
   knowledgeScopeControl,
   initialValue,
   onContextChange,
@@ -466,6 +483,10 @@ export function InputBox({
    */
   defaultModelName?: string | null;
   inputLocked?: boolean;
+  managedWorkerMode?: boolean;
+  contextUsageBreakdown?: ContextUsageBreakdown | null;
+  contextUsageEnabled?: boolean;
+  onContextUsageOpen?: () => void;
   agentReasoning?: Pick<Agent, "thinking_enabled" | "reasoning_effort"> | null;
   /** Optional knowledge-scope control rendered directly after mode. */
   knowledgeScopeControl?: React.ReactNode;
@@ -641,11 +662,30 @@ export function InputBox({
   const inlineSkillTextRef = useRef<HTMLSpanElement | null>(null);
   const inlineSkillComposingRef = useRef(false);
   const focusAfterDraftHydrationRef = useRef(false);
-  const composerCaretRef = useRef(0);
+  const composerCaretRef = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    composerCaretRef.current = null;
+  }, [threadId]);
   const inlineRefs = useMemo(
     () => inlineReferences(textInput.value),
     [textInput.value],
   );
+  const workerPanel = useMaybeWorkerPanel();
+  const allowWorkerReferences =
+    !managedWorkerMode &&
+    workerPanel?.allowWorkerReferences === true &&
+    !(status === "streaming" && onBusySubmit);
+  const workers = allowWorkerReferences ? workerPanel?.tasks : undefined;
+  const registerReferenceTarget = workerPanel?.registerReferenceTarget;
+  const selectedWorkers = useMemo(
+    () => [
+      ...new Set(
+        inlineRefs.filter((ref) => ref.kind === "worker").map((ref) => ref.id),
+      ),
+    ],
+    [inlineRefs],
+  );
+
   const inlineAttachmentItems = useMemo(
     () => [
       ...attachmentParts.map((attachment) => ({
@@ -818,9 +858,15 @@ export function InputBox({
     ],
   );
   useEffect(() => {
+    if (managedWorkerMode) return;
     if (reconciledConversations.text !== textInput.value)
       setTextInput(reconciledConversations.text);
-  }, [reconciledConversations.text, textInput.value, setTextInput]);
+  }, [
+    managedWorkerMode,
+    reconciledConversations.text,
+    textInput.value,
+    setTextInput,
+  ]);
   const [inlineEditorActive, setInlineEditorActive] = useState(false);
   const projectReferenceCache = useRef(
     new Map<string, (typeof projectAttachments)[number]>(),
@@ -878,6 +924,10 @@ export function InputBox({
     text: string;
     skillName: string | null;
   } | null>(null);
+  const restoredWorkerDraft = useRef<{
+    key: string;
+    draft: ComposerDraft;
+  } | null>(null);
   const latestDraftRef = useRef<{
     key: string;
     draft: ComposerDraft;
@@ -893,8 +943,7 @@ export function InputBox({
   const { data: suggestionsConfig } = useSuggestionsConfig();
   const suggestionsConfigLoaded = suggestionsConfig !== undefined;
   const suggestionsEnabled = suggestionsConfig?.enabled;
-  const maxFollowupSuggestions =
-    suggestionsConfig?.max_suggestions ?? DEFAULT_MAX_SUGGESTIONS;
+  const maxFollowupSuggestions = 1;
   const [followupsHidden, setFollowupsHidden] = useState(false);
   const [followupsLoading, setFollowupsLoading] = useState(false);
   const [polishingInput, setPolishingInput] = useState(false);
@@ -1051,79 +1100,23 @@ export function InputBox({
     () => getThreadEffortOverride(threadId),
     () => undefined,
   );
-  useEffect(() => {
-    if (models.length === 0) {
-      return;
-    }
-    const currentModel = models.find((m) => m.name === context.model_name);
-    // Prefer the active agent's configured default model over models[0] as the
-    // auto-selection fallback, so an agent chat respects the agent's own
-    // default instead of snapping to the first model (issue #4336).
-    const agentDefaultModel = defaultModelName
-      ? models.find((m) => m.name === defaultModelName)
-      : undefined;
-    const ceceDefaultModel = homeLayout
-      ? models.find((model) => {
-          const identity =
-            `${model.name} ${model.model} ${model.display_name}`.toLowerCase();
-          return identity.includes("deepseek") && identity.includes("flash");
-        })
-      : undefined;
-    const fallbackModel =
-      currentModel ?? agentDefaultModel ?? ceceDefaultModel ?? models[0]!;
-    if (threadEffort && typeof context.model_name === "string") {
-      reconcileThreadEffort(threadId, context.model_name, fallbackModel);
-    }
-    const nextModelName = fallbackModel.name;
-    const requestedMode =
-      homeLayout && isWelcomeMode
-        ? (welcomeModeSelection ?? "thinking")
-        : (context.mode ?? (homeLayout ? "thinking" : undefined));
-    const nextMode = getResolvedMode(requestedMode, fallbackModel);
-    // A remembered effort may not exist in this model's contract (issue #5073);
-    // map it through the aliases / default instead of sending it verbatim.
-    const nextEffort = resolveReasoningEffort(
-      fallbackModel,
-      threadEffort ??
-        context.reasoning_effort ??
-        agentReasoning?.reasoning_effort ??
-        undefined,
-    );
-
-    if (
-      context.model_name === nextModelName &&
-      context.mode === nextMode &&
-      context.reasoning_effort === nextEffort
-    ) {
-      return;
-    }
-
-    onContextChange?.(
-      {
-        ...context,
-        model_name: nextModelName,
-        mode: nextMode,
-        reasoning_effort: nextEffort,
-      },
-      { automatic: true },
-    );
-  }, [
-    context,
-    models,
-    defaultModelName,
-    homeLayout,
-    isWelcomeMode,
-    onContextChange,
-    welcomeModeSelection,
-    threadId,
-    threadEffort,
-    agentReasoning?.reasoning_effort,
-  ]);
-
+  const threadModelName = useSyncExternalStore(
+    subscribe,
+    () => getThreadModelSnapshot(threadId),
+    () => undefined,
+  );
+  const savedContext = useSyncExternalStore(
+    subscribe,
+    getSavedContextSnapshot,
+    () => undefined,
+  );
+  // A custom agent can mount before the previous thread's context has cleared.
   const selectedModel = useMemo(() => {
-    if (models.length === 0) {
-      return undefined;
-    }
+    const preferred = draftAgentName
+      ? (models.find((model) => model.name === threadModelName) ??
+        models.find((model) => model.name === savedContext?.model_name))
+      : models.find((model) => model.name === context.model_name);
+    if (preferred || (draftAgentName && agentSkillsLoading)) return preferred;
     const ceceDefaultModel = homeLayout
       ? models.find((model) => {
           const identity =
@@ -1132,18 +1125,80 @@ export function InputBox({
         })
       : undefined;
     return (
-      models.find((m) => m.name === context.model_name) ??
+      models.find((model) => model.name === defaultModelName) ??
       ceceDefaultModel ??
       models[0]
     );
-  }, [context.model_name, homeLayout, models]);
+  }, [
+    agentSkillsLoading,
+    context.model_name,
+    defaultModelName,
+    draftAgentName,
+    homeLayout,
+    models,
+    savedContext?.model_name,
+    threadModelName,
+  ]);
 
   const resolvedModelName = selectedModel?.name;
   const requestedMode =
     homeLayout && isWelcomeMode
       ? (welcomeModeSelection ?? "thinking")
-      : (context.mode ?? (homeLayout ? "thinking" : undefined));
+      : draftAgentName
+        ? savedContext?.mode
+        : (context.mode ?? (homeLayout ? "thinking" : undefined));
   const resolvedMode = getResolvedMode(requestedMode, selectedModel);
+  const resolvedEffort = selectedModel
+    ? resolveReasoningEffort(
+        selectedModel,
+        threadEffort ??
+          (draftAgentName
+            ? savedContext?.reasoning_effort
+            : context.reasoning_effort) ??
+          agentReasoning?.reasoning_effort ??
+          undefined,
+      )
+    : undefined;
+  const pendingSelection = useMemo(() => {
+    if (
+      !resolvedModelName ||
+      (context.model_name === resolvedModelName &&
+        context.mode === resolvedMode &&
+        context.reasoning_effort === resolvedEffort)
+    )
+      return;
+    return {
+      model_name: resolvedModelName,
+      mode: resolvedMode,
+      reasoning_effort: resolvedEffort,
+    };
+  }, [
+    context.model_name,
+    context.mode,
+    context.reasoning_effort,
+    resolvedModelName,
+    resolvedMode,
+    resolvedEffort,
+  ]);
+  useEffect(() => {
+    if (managedWorkerMode) return;
+    if (threadEffort && selectedModel)
+      reconcileThreadEffort(threadId, selectedModel);
+    if (pendingSelection)
+      onContextChange?.(
+        { ...context, ...pendingSelection },
+        { automatic: true },
+      );
+  }, [
+    managedWorkerMode,
+    context,
+    onContextChange,
+    pendingSelection,
+    selectedModel,
+    threadId,
+    threadEffort,
+  ]);
+
   const selectedModeOption = CECE_MATE_MODE_OPTIONS.find(
     (option) => option.value === resolvedMode,
   );
@@ -1233,8 +1288,16 @@ export function InputBox({
       );
       draft = {
         ...draft,
-        text: reconciled.text,
-        conversationReferences: reconciled.references,
+        text: managedWorkerMode ? draft.text : reconciled.text,
+        conversationReferences: managedWorkerMode
+          ? conversationReferences
+          : reconciled.references,
+        suggestionPlaceholder:
+          managedWorkerMode &&
+          restoredWorkerDraft.current?.key === key &&
+          restoredWorkerDraft.current.draft.text === draft.text
+            ? restoredWorkerDraft.current.draft.suggestionPlaceholder
+            : undefined,
         artifactReferences: draft.artifactReferences ?? draftArtifactReferences,
       };
       latestDraftRef.current = { key, draft };
@@ -1257,6 +1320,7 @@ export function InputBox({
     [
       cancelDraftSaveTimer,
       draftKey,
+      managedWorkerMode,
       conversationReferences,
       conversationCapability,
       draftArtifactReferences,
@@ -1324,6 +1388,7 @@ export function InputBox({
     pendingDraftSubmissionRef.current = null;
     acceptedDraftRef.current = null;
     latestDraftRef.current = null;
+    restoredWorkerDraft.current = null;
     invalidateDraftSaveTimer();
     return () => {
       composerLifetimeRef.current += 1;
@@ -1355,6 +1420,9 @@ export function InputBox({
       return;
     }
 
+    restoredWorkerDraft.current = managedWorkerMode
+      ? { key: draftKey, draft: savedDraft }
+      : null;
     const resolvedDraft = resolveComposerDraft(savedDraft, enabledSkillNames);
     const restoredText =
       resolvedDraft.skillName &&
@@ -1390,6 +1458,7 @@ export function InputBox({
     setHydratedDraftKey(draftKey);
   }, [
     draftKey,
+    managedWorkerMode,
     enabledSkillNames,
     hydratedDraftKey,
     initialValue,
@@ -1832,6 +1901,9 @@ export function InputBox({
       );
       const additionalKwargs = {
         ...extensionMetadata,
+        ...(allowWorkerReferences
+          ? workerReferenceMetadata(textInput.value, workers, t.pages.untitled)
+          : {}),
         ...(WEB_SEARCH_AVAILABLE && webSearchEnabled
           ? { web_search_enabled: true }
           : {}),
@@ -1843,6 +1915,7 @@ export function InputBox({
         ...(stagedFiles.length > 0 ? { files: stagedFiles } : {}),
       };
       const submitOptions: InputBoxSubmitOptions = {
+        resolvedSelection: pendingSelection,
         ...(Object.keys(additionalKwargs).length ? { additionalKwargs } : {}),
         ...(quotes.length
           ? {
@@ -1904,41 +1977,23 @@ export function InputBox({
         );
       };
 
-      // Guard against submitting before the initial model auto-selection
-      // effect has flushed thread settings to storage/state.
-      if (resolvedModelName && context.model_name !== resolvedModelName) {
-        onContextChange?.(
-          {
-            ...context,
-            model_name: resolvedModelName,
-            mode: getResolvedMode(context.mode, selectedModel),
-          },
-          { automatic: true },
-        );
-        return new Promise<void>((resolve, reject) => {
-          setTimeout(() => {
-            Promise.resolve(submit()).then(resolve).catch(reject);
-          }, 0);
-        });
-      }
-
       return submit();
     },
     [
-      context,
+      allowWorkerReferences,
+      workers,
+      t.pages.untitled,
+      pendingSelection,
       artifacts,
       textInput.value,
       conversationReferences,
       draftArtifactReferences,
       draftKey,
       invalidateDraftSaveTimer,
-      onContextChange,
       onSubmit,
       projectAttachments,
       setProjectAttachments,
       reportUploadLimitViolations,
-      resolvedModelName,
-      selectedModel,
       sidecar,
       t.inputBox.suggestionPlaceholderRequired,
       t.inputBox.mentionMultipleSkills,
@@ -1970,6 +2025,23 @@ export function InputBox({
 
   const handleSubmit = useCallback(
     async (message: PromptInputMessage) => {
+      if (managedWorkerMode) {
+        if (disabled || inputLocked || !canCreateRuns || !message.text.trim()) {
+          throw new Error("Worker input is unavailable");
+        }
+        if (
+          message.files.length ||
+          draftArtifactReferences.length ||
+          projectAttachments.length ||
+          conversationReferences.length ||
+          inlineRefs.length ||
+          sidecar?.conversationQuotes.length
+        ) {
+          toast.info(t.coordinationTasks.textOnly);
+          throw new Error("Managed workers accept text only");
+        }
+        message = { ...message, text: message.text.trim() };
+      }
       if (mentionInFlight.current)
         return Promise.reject(new Error("Reference is loading"));
       if (status === "streaming") {
@@ -2004,6 +2076,17 @@ export function InputBox({
         }
         toast.info(t.inputBox.pleaseWaitStreaming);
         return Promise.reject(new Error("streaming"));
+      }
+      if (selectedWorkers.length > MAX_WORKER_REFERENCES) {
+        toast.warning(t.inputBox.mentionWorkersLimit);
+        return Promise.reject(new Error("Too many worker references."));
+      }
+      if (managedWorkerMode) {
+        await onSubmit?.(message, {
+          onSent: () =>
+            clearComposerDraft(getSessionComposerDraftStorage(), draftKey),
+        });
+        return;
       }
       abortVoiceInput();
       message = { ...message, text: readableReferences(message.text) };
@@ -2108,6 +2191,15 @@ export function InputBox({
     },
     [
       abortVoiceInput,
+      managedWorkerMode,
+      inputLocked,
+      disabled,
+      onSubmit,
+      draftKey,
+      sidecar,
+      t.coordinationTasks.textOnly,
+      selectedWorkers.length,
+      t.inputBox.mentionWorkersLimit,
       canCreateRuns,
       canSendBusyInput,
       onBusySubmit,
@@ -2119,8 +2211,6 @@ export function InputBox({
       conversationReferences.length,
       draftArtifactReferences.length,
       inlineRefs.length,
-      reportUploadLimitViolations,
-      sidecar?.conversationQuotes.length,
       status,
       submitThreadMessage,
       t.inputBox.goalTooLong,
@@ -2128,7 +2218,6 @@ export function InputBox({
       t.inputBox.runInputTextOnly,
       t.inputBox.runInputUnsupported,
       t.inputBox.startTurnUnavailable,
-      uploadLimits,
     ],
   );
 
@@ -2195,6 +2284,7 @@ export function InputBox({
     [builtinSlashCommands, hasInlineReferences, slashCommandQuery],
   );
   const showCommandSuggestions =
+    !managedWorkerMode &&
     !disabled &&
     textareaFocused &&
     slashCommandQuery !== null &&
@@ -2209,6 +2299,7 @@ export function InputBox({
     mentionBusy ||
     runInputSending;
   const showMentions =
+    !managedWorkerMode &&
     !disabled &&
     !polishingInput &&
     (mentionButtonOpen || mentionQuery !== null);
@@ -2256,7 +2347,11 @@ export function InputBox({
       ? referenceCaret(inlineSkillTextRef.current)
       : textareaRef.current?.selectionStart;
     composerCaretRef.current =
-      caret ?? Math.min(composerCaretRef.current, textInput.value.length);
+      caret ??
+      Math.min(
+        composerCaretRef.current ?? textInput.value.length,
+        textInput.value.length,
+      );
     attachments.openFileDialog();
   }, [attachments, textInput.value.length]);
   const updateMentionQuery = useCallback(
@@ -2313,7 +2408,8 @@ export function InputBox({
       const caret = Math.min(
         inlineSkillTextRef.current
           ? (referenceCaret(inlineSkillTextRef.current) ??
-              composerCaretRef.current)
+              composerCaretRef.current ??
+              textInput.value.length)
           : (textareaRef.current?.selectionStart ?? originalText.length),
         originalText.length,
       );
@@ -2330,7 +2426,7 @@ export function InputBox({
       });
       focusComposerAt(caret + inserted.length);
     },
-    [artifacts, focusComposerAt, textInput],
+    [focusComposerAt, textInput],
   );
   useEffect(() => {
     const handleArtifactReferenceRequest = (event: Event) => {
@@ -2381,7 +2477,10 @@ export function InputBox({
     if (missing.length === 0 && nextText === originalText) {
       return;
     }
-    const caret = Math.min(composerCaretRef.current, nextText.length);
+    const caret = Math.min(
+      composerCaretRef.current ?? textInput.value.length,
+      nextText.length,
+    );
     const inserted = missing.length
       ? `${missing
           .map((attachment) =>
@@ -2401,6 +2500,86 @@ export function InputBox({
     scheduleDraftSave,
     textInput,
   ]);
+  const insertWorkerReference = useCallback(
+    (
+      worker: WorkerReference,
+      closeForReference?: (restoreFocus: () => void) => void,
+    ) => {
+      if (!allowWorkerReferences || composerLocked || mentionInFlight.current)
+        return;
+      const value = textInput.value;
+      const caret = Math.min(
+        composerCaretRef.current ?? value.length,
+        value.length,
+      );
+      let focusOffset = caret;
+      let next = value;
+      if (!selectedWorkers.includes(worker.taskId)) {
+        if (selectedWorkers.length >= MAX_WORKER_REFERENCES) {
+          toast.warning(t.inputBox.mentionWorkersLimit);
+        } else {
+          const prefix =
+            caret > 0 && !/\s$/.test(value.slice(0, caret)) ? " " : "";
+          const insertion =
+            prefix +
+            referenceToken("worker", worker.taskId, worker.title) +
+            " ";
+          next = value.slice(0, caret) + insertion + value.slice(caret);
+          focusOffset = caret + insertion.length;
+          composerCaretRef.current = focusOffset;
+        }
+      }
+      flushSync(() => {
+        closeForReference?.(() => focusComposerAt(focusOffset));
+        closeMentions();
+        if (next !== value) textInput.setInput(next);
+      });
+      if (next !== value) {
+        scheduleDraftSave({ text: next, skillName: null }, draftKey);
+        flushLatestDraft(draftKey);
+      }
+      focusComposerAt(focusOffset);
+      if (
+        document.activeElement !==
+        (inlineSkillTextRef.current ?? textareaRef.current)
+      ) {
+        const lifetime = composerLifetimeRef.current;
+        requestAnimationFrame(() => {
+          if (lifetime === composerLifetimeRef.current)
+            focusComposerAt(focusOffset);
+        });
+      }
+    },
+    [
+      allowWorkerReferences,
+      composerLocked,
+      textInput,
+      selectedWorkers,
+      closeMentions,
+      t.inputBox.mentionWorkersLimit,
+      draftKey,
+      scheduleDraftSave,
+      flushLatestDraft,
+      focusComposerAt,
+    ],
+  );
+  const insertWorkerReferenceRef = useRef(insertWorkerReference);
+  useLayoutEffect(() => {
+    insertWorkerReferenceRef.current = insertWorkerReference;
+  }, [insertWorkerReference]);
+  useEffect(() => {
+    if (!allowWorkerReferences || composerLocked || !registerReferenceTarget)
+      return;
+    registerReferenceTarget((worker, closeForReference) =>
+      insertWorkerReferenceRef.current(worker, closeForReference),
+    );
+    return () => registerReferenceTarget(null);
+  }, [
+    allowWorkerReferences,
+    composerLocked,
+    registerReferenceTarget,
+    threadId,
+  ]);
   const selectMention = useCallback(
     async (selection: MentionSelection) => {
       if (mentionInFlight.current || disabled || polishingInput) return;
@@ -2408,7 +2587,10 @@ export function InputBox({
       const originalText = textInput.value;
       const caret =
         mentionQuery?.start ??
-        Math.min(composerCaretRef.current, originalText.length);
+        Math.min(
+          composerCaretRef.current ?? textInput.value.length,
+          originalText.length,
+        );
       const selectionId =
         selection.kind === "skill"
           ? selection.skill.name
@@ -2416,7 +2598,9 @@ export function InputBox({
             ? selection.reference.threadId
             : selection.kind === "extension"
               ? extensionMentionId(selection.reference)
-              : null;
+              : selection.kind === "worker"
+                ? selection.worker.taskId
+                : null;
       const selected =
         selectionId &&
         inlineReferences(originalText).some(
@@ -2444,6 +2628,18 @@ export function InputBox({
         return;
       }
       let token = "";
+      if (selection.kind === "worker") {
+        if (!allowWorkerReferences) return;
+        if (selectedWorkers.length >= MAX_WORKER_REFERENCES) {
+          toast.warning(t.inputBox.mentionWorkersLimit);
+          return;
+        }
+        token = referenceToken(
+          "worker",
+          selection.worker.taskId,
+          selection.worker.title,
+        );
+      }
       if (selection.kind === "skill")
         token = referenceToken(
           "skill",
@@ -2586,6 +2782,8 @@ export function InputBox({
     },
     [
       attachments,
+      allowWorkerReferences,
+      selectedWorkers.length,
       context.agent_name,
       conversationReferences,
       draftAgentName,
@@ -2908,7 +3106,7 @@ export function InputBox({
     try {
       const result = await polishInputDraft(
         {
-          text: readableReferences(originalText),
+          text: polishTextWithReferences(originalText),
           locale,
           thread_id: threadId,
         },
@@ -2927,6 +3125,10 @@ export function InputBox({
         originalText,
         result.rewritten_text.trim(),
       );
+      if (rewrittenText === null) {
+        toast.error(t.inputBox.inputPolishReferenceMismatch);
+        return;
+      }
       if (!rewrittenText || !result.changed) {
         toast.info(t.inputBox.inputPolishNoChanges);
         return;
@@ -2967,6 +3169,7 @@ export function InputBox({
     setPromptHistoryValue,
     t.inputBox.inputPolishFailed,
     t.inputBox.inputPolishNoChanges,
+    t.inputBox.inputPolishReferenceMismatch,
     textInput,
     threadId,
   ]);
@@ -3125,7 +3328,8 @@ export function InputBox({
           ...previous.filter(
             (file) =>
               !file.source_document_id &&
-              attachmentIds.has(`project:${file.virtual_path}`),
+              (managedWorkerMode ||
+                attachmentIds.has(`project:${file.virtual_path}`)),
           ),
           ...[...ids].flatMap((id) => {
             const file = projectReferenceCache.current.get(id);
@@ -3154,6 +3358,7 @@ export function InputBox({
       abortVoiceInput,
       abortInputPolishRequest,
       setProjectAttachments,
+      managedWorkerMode,
       scheduleDraftSave,
       textInput,
       updateMentionQuery,
@@ -3195,6 +3400,7 @@ export function InputBox({
     autoFocus,
     composerLocked,
     hasInlineReferences,
+    homeLayout,
     resolveInlineReferenceImagePreview,
     textInput.value,
   ]);
@@ -3345,6 +3551,7 @@ export function InputBox({
   );
 
   const showFollowups =
+    !managedWorkerMode &&
     !disabled &&
     !isWelcomeMode &&
     !showCommandSuggestions &&
@@ -3383,7 +3590,7 @@ export function InputBox({
       return;
     }
 
-    if (disabled || isMock) {
+    if (disabled || isMock || managedWorkerMode) {
       return;
     }
 
@@ -3429,7 +3636,6 @@ export function InputBox({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         messages: recent,
-        n: maxFollowupSuggestions,
         model_name: context.model_name ?? undefined,
       }),
       signal: controller.signal,
@@ -3459,6 +3665,7 @@ export function InputBox({
     context.model_name,
     disabled,
     isMock,
+    managedWorkerMode,
     maxFollowupSuggestions,
     status,
     suggestionsConfigLoaded,
@@ -3574,8 +3781,10 @@ export function InputBox({
       listId={mentionListId}
       query={mentionQuery?.query ?? ""}
       searchInput={mentionButtonOpen}
-      skillsOnly={homeLayout || mentionButtonOpen}
+      skillsOnly={homeLayout || (mentionButtonOpen && !workers?.length)}
       skills={mentionSkills}
+      workers={workers}
+      selectedWorkers={allowWorkerReferences ? selectedWorkers : undefined}
       selectedSkills={inlineRefs
         .filter((ref) => ref.kind === "skill")
         .map((ref) => ref.id)}
@@ -3599,6 +3808,7 @@ export function InputBox({
   return (
     <div
       ref={promptRootRef}
+      {...(managedWorkerMode ? textOnlyPromptEvents : undefined)}
       className={cn(
         "relative flex min-w-0 flex-col",
         isWelcomeMode ? "gap-4" : "gap-2",
@@ -3737,11 +3947,12 @@ export function InputBox({
                 : "top"
               : undefined
         }
-        globalDrop
+        globalDrop={!managedWorkerMode}
         multiple
         onMouseDown={handleComposerMouseDown}
         onSubmit={handleSubmit}
         {...props}
+        maxFiles={managedWorkerMode ? 0 : props.maxFiles}
       >
         {showIntegratedSkillPicker && !isWelcomeMode && mentionPicker}
         {extraHeader && (
@@ -3976,16 +4187,21 @@ export function InputBox({
             <PromptInputTextarea
               className="max-h-[150px] min-h-6! w-full min-w-0 p-0! text-[13.5px]! leading-[1.85]!"
               disabled={composerLocked}
+              maxLength={managedWorkerMode ? 16384 : undefined}
               placeholder={placeholder}
               autoFocus={autoFocus}
               defaultValue={initialValue}
-              onBlur={() => setTextareaFocused(false)}
+              onBlur={(event) => {
+                composerCaretRef.current = event.currentTarget.selectionStart;
+                setTextareaFocused(false);
+              }}
               aria-controls={showMentions ? mentionListId : undefined}
               aria-activedescendant={
                 showMentions ? activeMentionOption : undefined
               }
               onSelect={(event) => {
                 const input = event.currentTarget;
+                composerCaretRef.current = input.selectionStart;
                 if (!mentionButtonOpen && !mentionInFlight.current)
                   updateMentionQuery(
                     input.value,
@@ -4035,224 +4251,247 @@ export function InputBox({
           </div>
         )}
         <ComposerFooter className="cecemate-composer-footer mt-1 flex flex-col gap-1 border-t border-[#f0f3fa] px-0! pt-1.5 pb-0! sm:flex-row sm:flex-nowrap">
-          <PromptInputTools className="w-full min-w-0 flex-wrap gap-1.5 sm:w-auto sm:flex-1">
-            {homeLayout ? (
-              <>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <PromptInputButton
-                      aria-label="添加"
-                      className="cecemate-add-trigger"
-                      disabled={composerLocked}
-                    >
-                      <ComposerAssetIcon name="composer-add.svg" size={20} />
-                    </PromptInputButton>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent
-                    align="start"
-                    className="cecemate-add-menu w-[220px]"
-                    side={isWelcomeMode ? "bottom" : "top"}
-                    sideOffset={8}
-                  >
-                    <p className="cecemate-add-menu-title">添加</p>
-                    <DropdownMenuItem
-                      className="cecemate-add-menu-item"
-                      onSelect={openAttachmentDialog}
-                    >
-                      <ComposerAssetIcon name="composer-upload.svg" size={16} />
-                      上传文件或图片
-                    </DropdownMenuItem>
-                    <DropdownMenuSub>
-                      <DropdownMenuSubTrigger
-                        className="cecemate-add-menu-item"
-                        disabled={artifacts.length === 0}
-                        title={
-                          artifacts.length === 0
-                            ? "没有产物可以引用"
-                            : undefined
-                        }
+          {!managedWorkerMode && (
+            <PromptInputTools className="w-full min-w-0 flex-wrap gap-1.5 sm:w-auto sm:flex-1">
+              {homeLayout ? (
+                <>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <PromptInputButton
+                        aria-label="添加"
+                        className="cecemate-add-trigger"
+                        disabled={composerLocked}
                       >
-                        <span
-                          aria-hidden="true"
-                          className="cecemate-artifact-trigger-icon"
-                          style={{
-                            WebkitMaskImage: `url(${CECE_COMPOSER_ASSET_ROOT}/composer-artifact.svg)`,
-                            maskImage: `url(${CECE_COMPOSER_ASSET_ROOT}/composer-artifact.svg)`,
-                          }}
-                        />
-                        引用产物
-                      </DropdownMenuSubTrigger>
-                      <DropdownMenuSubContent className="cecemate-artifact-menu min-w-[292px]">
-                        <p className="cecemate-artifact-menu-title">
-                          当前任务的产物文件
-                        </p>
-                        {artifacts.map((artifact) => (
-                          <DropdownMenuItem
-                            className="cecemate-artifact-menu-item"
-                            key={artifact.handle}
-                            onSelect={() => insertArtifactReference(artifact)}
-                          >
-                            <ComposerAssetIcon
-                              name={composerFileIcon(artifact.display_name)}
-                              size={18}
-                            />
-                            <span className="min-w-0 flex-1 truncate">
-                              {artifact.display_name}
-                            </span>
-                          </DropdownMenuItem>
-                        ))}
-                      </DropdownMenuSubContent>
-                    </DropdownMenuSub>
-                    <DropdownMenuItem
-                      className="cecemate-add-menu-item"
-                      onSelect={openMentions}
+                        <ComposerAssetIcon name="composer-add.svg" size={20} />
+                      </PromptInputButton>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      align="start"
+                      className="cecemate-add-menu w-[220px]"
+                      side={isWelcomeMode ? "bottom" : "top"}
+                      sideOffset={8}
                     >
-                      <ComposerAssetIcon name="composer-skill.svg" size={16} />
-                      技能
-                    </DropdownMenuItem>
-                    {WEB_SEARCH_AVAILABLE && (
+                      <p className="cecemate-add-menu-title">添加</p>
                       <DropdownMenuItem
-                        aria-checked={webSearchEnabled}
                         className="cecemate-add-menu-item"
-                        data-testid="web-search-toggle"
-                        onSelect={(event) => {
-                          event.preventDefault();
-                          setWebSearchEnabled((enabled) => !enabled);
-                        }}
-                        role="menuitemcheckbox"
+                        onSelect={openAttachmentDialog}
                       >
                         <ComposerAssetIcon
-                          name="composer-search.svg"
+                          name="composer-upload.svg"
                           size={16}
                         />
-                        <span className="min-w-0 flex-1">
-                          {t.inputBox.webSearch}
-                        </span>
-                        <span
-                          aria-hidden="true"
-                          className="cecemate-web-search-switch"
-                          data-state={
-                            webSearchEnabled ? "checked" : "unchecked"
+                        上传文件或图片
+                      </DropdownMenuItem>
+                      <DropdownMenuSub>
+                        <DropdownMenuSubTrigger
+                          className="cecemate-add-menu-item"
+                          disabled={artifacts.length === 0}
+                          title={
+                            artifacts.length === 0
+                              ? "没有产物可以引用"
+                              : undefined
                           }
                         >
-                          <span className="cecemate-web-search-switch-thumb" />
-                        </span>
+                          <span
+                            aria-hidden="true"
+                            className="cecemate-artifact-trigger-icon"
+                            style={{
+                              WebkitMaskImage: `url(${CECE_COMPOSER_ASSET_ROOT}/composer-artifact.svg)`,
+                              maskImage: `url(${CECE_COMPOSER_ASSET_ROOT}/composer-artifact.svg)`,
+                            }}
+                          />
+                          引用产物
+                        </DropdownMenuSubTrigger>
+                        <DropdownMenuSubContent className="cecemate-artifact-menu min-w-[292px]">
+                          <p className="cecemate-artifact-menu-title">
+                            当前任务的产物文件
+                          </p>
+                          {artifacts.map((artifact) => (
+                            <DropdownMenuItem
+                              className="cecemate-artifact-menu-item"
+                              key={artifact.handle}
+                              onSelect={() => insertArtifactReference(artifact)}
+                            >
+                              <ComposerAssetIcon
+                                name={composerFileIcon(artifact.display_name)}
+                                size={18}
+                              />
+                              <span className="min-w-0 flex-1 truncate">
+                                {artifact.display_name}
+                              </span>
+                            </DropdownMenuItem>
+                          ))}
+                        </DropdownMenuSubContent>
+                      </DropdownMenuSub>
+                      <DropdownMenuItem
+                        className="cecemate-add-menu-item"
+                        onSelect={openMentions}
+                      >
+                        <ComposerAssetIcon
+                          name="composer-skill.svg"
+                          size={16}
+                        />
+                        技能
                       </DropdownMenuItem>
-                    )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </>
-            ) : (
-              <>
-                <AddAttachmentsButton
-                  className="h-7 rounded-lg border border-[#e7ebf3] bg-[#fafbfe] px-2.5! text-xs text-[#5a6478] shadow-none hover:border-[#4f8bff] hover:bg-[#f2f6ff] hover:text-[#2563eb]"
-                  disabled={composerLocked}
-                  uploadLimits={uploadLimits}
-                />
-                <PromptInputButton
-                  aria-label="技能"
-                  className="h-7 gap-1 rounded-lg border border-[#e7ebf3] bg-[#fafbfe] px-2.5 text-xs text-[#5a6478] shadow-none hover:border-[#4f8bff] hover:bg-[#f2f6ff] hover:text-[#2563eb]"
-                  data-cecemate-skill-button="true"
-                  data-testid="mention-button"
-                  disabled={composerLocked}
-                  onClick={openMentions}
-                  title={t.inputBox.mentionPicker}
-                >
-                  <SparklesIcon className="size-4" />
-                  <span className="text-xs">技能</span>
-                </PromptInputButton>
-                <PromptInputButton
-                  aria-label={
-                    inputPolishUndoAvailable
-                      ? t.inputBox.inputPolishUndo
-                      : t.inputBox.inputPolish
-                  }
-                  className="size-6 rounded-full border border-[#e7ebf3] bg-white p-0! text-[#5a6478] shadow-none hover:border-[#4f8bff] hover:bg-[#f2f6ff] hover:text-[#2563eb]"
-                  data-testid="polish-input-button"
-                  disabled={inputPolishDisabled}
-                  onClick={
-                    inputPolishUndoAvailable
-                      ? handleUndoInputPolish
-                      : handlePolishInput
-                  }
-                  title={
-                    polishingInput
-                      ? t.inputBox.inputPolishing
-                      : inputPolishUndoAvailable
+                      {WEB_SEARCH_AVAILABLE && (
+                        <DropdownMenuItem
+                          aria-checked={webSearchEnabled}
+                          className="cecemate-add-menu-item"
+                          data-testid="web-search-toggle"
+                          onSelect={(event) => {
+                            event.preventDefault();
+                            setWebSearchEnabled((enabled) => !enabled);
+                          }}
+                          role="menuitemcheckbox"
+                        >
+                          <ComposerAssetIcon
+                            name="composer-search.svg"
+                            size={16}
+                          />
+                          <span className="min-w-0 flex-1">
+                            {t.inputBox.webSearch}
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            className="cecemate-web-search-switch"
+                            data-state={
+                              webSearchEnabled ? "checked" : "unchecked"
+                            }
+                          >
+                            <span className="cecemate-web-search-switch-thumb" />
+                          </span>
+                        </DropdownMenuItem>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </>
+              ) : (
+                <>
+                  <AddAttachmentsButton
+                    className="h-7 rounded-lg border border-[#e7ebf3] bg-[#fafbfe] px-2.5! text-xs text-[#5a6478] shadow-none hover:border-[#4f8bff] hover:bg-[#f2f6ff] hover:text-[#2563eb]"
+                    disabled={composerLocked}
+                    uploadLimits={uploadLimits}
+                  />
+                  <PromptInputButton
+                    aria-label="技能"
+                    className="h-7 gap-1 rounded-lg border border-[#e7ebf3] bg-[#fafbfe] px-2.5 text-xs text-[#5a6478] shadow-none hover:border-[#4f8bff] hover:bg-[#f2f6ff] hover:text-[#2563eb]"
+                    data-cecemate-skill-button="true"
+                    data-testid="mention-button"
+                    disabled={composerLocked}
+                    onClick={openMentions}
+                    title={t.inputBox.mentionPicker}
+                  >
+                    <SparklesIcon className="size-4" />
+                    <span className="text-xs">技能</span>
+                  </PromptInputButton>
+                  <PromptInputButton
+                    aria-label={
+                      inputPolishUndoAvailable
                         ? t.inputBox.inputPolishUndo
                         : t.inputBox.inputPolish
-                  }
+                    }
+                    className="size-6 rounded-full border border-[#e7ebf3] bg-white p-0! text-[#5a6478] shadow-none hover:border-[#4f8bff] hover:bg-[#f2f6ff] hover:text-[#2563eb]"
+                    data-testid="polish-input-button"
+                    disabled={inputPolishDisabled}
+                    onClick={
+                      inputPolishUndoAvailable
+                        ? handleUndoInputPolish
+                        : handlePolishInput
+                    }
+                    title={
+                      polishingInput
+                        ? t.inputBox.inputPolishing
+                        : inputPolishUndoAvailable
+                          ? t.inputBox.inputPolishUndo
+                          : t.inputBox.inputPolish
+                    }
+                  >
+                    {polishingInput ? (
+                      <Loader2Icon className="size-3 animate-spin" />
+                    ) : inputPolishUndoAvailable ? (
+                      <Undo2Icon className="size-3" />
+                    ) : (
+                      <SparklesIcon className="size-3" />
+                    )}
+                  </PromptInputButton>
+                </>
+              )}
+              {!homeLayout && modeMenu}
+              {knowledgeScopeControl}
+            </PromptInputTools>
+          )}
+          <PromptInputTools className="w-full min-w-0 justify-end gap-1.5 sm:ml-auto sm:w-auto">
+            {!managedWorkerMode && (
+              <>
+                {contextUsageEnabled ? (
+                  <ContextUsageRing
+                    breakdown={contextUsageBreakdown}
+                    onOpen={onContextUsageOpen}
+                  />
+                ) : (
+                  contextUsageControl
+                )}
+                <ModelPicker
+                  open={modelDialogOpen}
+                  onOpenChange={setModelDialogOpen}
                 >
-                  {polishingInput ? (
-                    <Loader2Icon className="size-3 animate-spin" />
-                  ) : inputPolishUndoAvailable ? (
-                    <Undo2Icon className="size-3" />
-                  ) : (
-                    <SparklesIcon className="size-3" />
-                  )}
-                </PromptInputButton>
+                  <ModelPickerTrigger asChild>
+                    <PromptInputButton
+                      className={cn(
+                        "h-7 max-w-40 min-w-0 rounded-lg border px-2.5 shadow-none sm:max-w-56",
+                        homeLayout
+                          ? "cecemate-model-trigger max-w-[220px] border-0 shadow-none"
+                          : "border-[#e7ebf3] !bg-[#fafbfe] text-[#5a6478] hover:border-[#4f8bff] hover:!bg-[#f2f6ff] hover:text-[#2563eb] data-[state=open]:!bg-[#f2f6ff]",
+                        status === "streaming" &&
+                          canSendBusyInput &&
+                          "max-sm:max-w-28",
+                      )}
+                      disabled={composerLocked}
+                    >
+                      <div className="flex min-w-0 items-center gap-1 text-left">
+                        {homeLayout ? (
+                          <ComposerAssetIcon
+                            name={composerModelIcon(selectedModel)}
+                            size={16}
+                          />
+                        ) : (
+                          <CpuIcon className="size-3.5 shrink-0" />
+                        )}
+                        <span className="cecemate-model-trigger-label flex-1 truncate text-left font-normal">
+                          {selectedModel?.display_name ?? "模型"}
+                        </span>
+                        {homeLayout && (
+                          <ComposerAssetIcon
+                            className="cecemate-model-chevron"
+                            name="chevron-down.svg"
+                            size={12}
+                          />
+                        )}
+                      </div>
+                    </PromptInputButton>
+                  </ModelPickerTrigger>
+                  <ModelPickerContent
+                    open={modelDialogOpen}
+                    models={models}
+                    selectedModelName={selectedModel?.name}
+                    onModelSelect={handleModelSelect}
+                    side={isWelcomeMode ? "bottom" : "top"}
+                    variant={homeLayout ? "cecemate" : "default"}
+                  />
+                </ModelPicker>
+                {homeLayout && modeMenu}
               </>
             )}
-            {!homeLayout && modeMenu}
-            {knowledgeScopeControl}
-          </PromptInputTools>
-          <PromptInputTools className="w-full min-w-0 justify-end gap-1.5 sm:ml-auto sm:w-auto">
-            {contextUsageControl}
-            <ModelPicker
-              open={modelDialogOpen}
-              onOpenChange={setModelDialogOpen}
-            >
-              <ModelPickerTrigger asChild>
-                <PromptInputButton
-                  className={cn(
-                    "h-7 max-w-40 min-w-0 rounded-lg border px-2.5 shadow-none sm:max-w-56",
-                    homeLayout
-                      ? "cecemate-model-trigger max-w-[220px] border-0 shadow-none"
-                      : "border-[#e7ebf3] !bg-[#fafbfe] text-[#5a6478] hover:border-[#4f8bff] hover:!bg-[#f2f6ff] hover:text-[#2563eb] data-[state=open]:!bg-[#f2f6ff]",
-                    status === "streaming" &&
-                      canSendBusyInput &&
-                      "max-sm:max-w-28",
-                  )}
-                  disabled={composerLocked}
-                >
-                  <div className="flex min-w-0 items-center gap-1 text-left">
-                    {homeLayout ? (
-                      <ComposerAssetIcon
-                        name={composerModelIcon(selectedModel)}
-                        size={16}
-                      />
-                    ) : (
-                      <CpuIcon className="size-3.5 shrink-0" />
-                    )}
-                    <span className="cecemate-model-trigger-label flex-1 truncate text-left font-normal">
-                      {selectedModel?.display_name ?? "模型"}
-                    </span>
-                    {homeLayout && (
-                      <ComposerAssetIcon
-                        className="cecemate-model-chevron"
-                        name="chevron-down.svg"
-                        size={12}
-                      />
-                    )}
-                  </div>
-                </PromptInputButton>
-              </ModelPickerTrigger>
-              <ModelPickerContent
-                open={modelDialogOpen}
-                models={models}
-                selectedModelName={selectedModel?.name}
-                onModelSelect={handleModelSelect}
-                side={isWelcomeMode ? "bottom" : "top"}
-                variant={homeLayout ? "cecemate" : "default"}
-              />
-            </ModelPicker>
-            {homeLayout && modeMenu}
 
             {status === "streaming" &&
               canSendBusyInput &&
-              Boolean(textInput.value.trim()) && (
+              (managedWorkerMode || Boolean(textInput.value.trim())) && (
                 <PromptInputSubmit
-                  aria-label={t.inputBox.runInputSend}
+                  aria-label={
+                    managedWorkerMode
+                      ? t.inputBox.queueMode
+                      : t.inputBox.runInputSend
+                  }
                   className={cn(
                     "size-8 rounded-full border-0 bg-linear-to-br from-[#2563eb] to-[#7b5cff] text-white shadow-[0_3px_10px_rgb(57_110_255_/_0.38)] hover:from-[#1d4ed8] hover:to-[#6844ed]",
                     homeLayout &&

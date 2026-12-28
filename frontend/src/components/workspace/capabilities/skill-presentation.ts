@@ -1,6 +1,5 @@
 import {
   ChartNoAxesCombinedIcon,
-  CodeIcon,
   SearchIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -22,11 +21,6 @@ export const builtinSkillPresentation: Readonly<
     title: "数据分析",
     description: "分析表格与结构化数据，发现规律，并用图表清晰呈现结论。",
     icon: ChartNoAxesCombinedIcon,
-  },
-  "frontend-design": {
-    title: "前端设计",
-    description: "设计并实现网页与交互界面，兼顾视觉表达和实际使用体验。",
-    icon: CodeIcon,
   },
 };
 

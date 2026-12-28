@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  BotIcon,
   CheckIcon,
   FileIcon,
   MessagesSquareIcon,
@@ -21,6 +22,14 @@ import {
 } from "react";
 
 import type { ConversationReference } from "@/core/conversation-references";
+import {
+  MAX_WORKER_REFERENCES,
+  needsAttention,
+  workerDisplayTitle,
+  workerIdLabel,
+  type TaskSummary,
+  type WorkerReference,
+} from "@/core/coordination";
 import type { ExtensionMention } from "@/core/extensions/contracts";
 import {
   extensionMentionId,
@@ -42,11 +51,16 @@ import { isCompositionConfirmEnter, isIMEComposing } from "@/lib/ime";
 import { cn } from "@/lib/utils";
 
 import { ComposerAssetIcon } from "../cecemate/composer-assets";
+import {
+  workerStatus,
+  WorkerStatusDot,
+} from "../coordination/session-relations-card";
 import { SkillDescription } from "../skills/skill-description";
 
 import { MAX_EXPLICIT_SKILLS } from "./inline-references";
 
 export type MentionSelection =
+  | { kind: "worker"; worker: WorkerReference }
   | { kind: "skill"; skill: Skill }
   | { kind: "file"; document: ProjectDocument }
   | { kind: "conversation"; reference: ConversationReference }
@@ -56,6 +70,7 @@ export type MentionPickerHandle = {
   onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
 };
 type Option = {
+  workerStatus?: { value: ReturnType<typeof workerStatus>; label: string };
   id: string;
   label: string;
   description?: string;
@@ -93,6 +108,8 @@ export function MentionPicker({
   onRetrySkills,
   capability,
   onActiveOptionChange,
+  workers = [],
+  selectedWorkers = [],
   selectedSkills,
   selectedExtensions = [],
   references,
@@ -122,6 +139,8 @@ export function MentionPicker({
     refetch?: () => unknown;
   };
   onActiveOptionChange?: (id: string | undefined) => void;
+  workers?: readonly TaskSummary[];
+  selectedWorkers?: readonly string[];
   selectedSkills?: string[];
   selectedExtensions?: string[];
   references: ConversationReference[];
@@ -154,6 +173,69 @@ export function MentionPicker({
     { enabled: !skillsOnly },
   );
   const options = useMemo(() => {
+    const rows = workers.map((item) => ({
+      item,
+      label: workerDisplayTitle(item, untitled),
+      objective: Array.from(item.task.objective.trim().replace(/\s+/g, " "))
+        .slice(0, 60)
+        .join(""),
+    }));
+    const byTitle = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const group = byTitle.get(row.label);
+      if (group) group.push(row);
+      else byTitle.set(row.label, [row]);
+    }
+    const workerOptions: Option[] = rows
+      .sort(
+        (a, b) =>
+          Number(needsAttention(b.item)) - Number(needsAttention(a.item)),
+      )
+      .map(({ item, label, objective }) => {
+        const taskId = item.task.id;
+        const group = byTitle.get(label)!;
+        let description: string | undefined;
+        if (group.length > 1) {
+          const distinct =
+            objective &&
+            objective !== label &&
+            !group.some(
+              (other) =>
+                other.item.task.id !== taskId && other.objective === objective,
+            );
+          description = distinct
+            ? objective
+            : `#${workerIdLabel(
+                taskId,
+                group.map((row) => row.item.task.id),
+              )}`;
+        }
+        const status = workerStatus(item);
+        const selected = selectedWorkers.includes(taskId);
+        return {
+          id: `worker:${taskId}`,
+          label,
+          description,
+          workerStatus: {
+            value: status,
+            label:
+              status === "waiting"
+                ? t.coordinationTasks.waiting
+                : t.coordinationTasks.status[status],
+          },
+          selection: {
+            kind: "worker",
+            worker: {
+              taskId,
+              title: label,
+              workerThreadId: item.assignment?.thread_id,
+            },
+          },
+          selected,
+          disabled:
+            !selected && selectedWorkers.length >= MAX_WORKER_REFERENCES,
+        };
+      });
     const result: Option[] = skills
       .filter((skill) => skill.enabled && isSkillVisible(skill))
       .map((skill) => ({
@@ -205,8 +287,10 @@ export function MentionPicker({
         });
       }
     }
+    if (!skillsOnly) result.unshift(...workerOptions);
     const filtered = result.filter((option) =>
-      `${option.label} ${option.description ?? ""}`
+      [option.label, option.workerStatus?.label, option.description]
+        .join(" ")
         .toLocaleLowerCase()
         .includes(filter),
     );
@@ -235,6 +319,9 @@ export function MentionPicker({
     extensions.items,
     selectedExtensions,
     skills,
+    workers,
+    selectedWorkers,
+    t.coordinationTasks,
     selectedSkills,
     documents.data,
     conversations.data,
@@ -310,6 +397,7 @@ export function MentionPicker({
     (!skillsOnly && !!projectId && documents.isError) ||
     (!skillsOnly && capability.enabled && conversations.isError);
   const groups = [
+    { kind: "worker", title: labels.mentionWorkers, Icon: BotIcon },
     { kind: "skill", title: labels.mentionSkills, Icon: SparklesIcon },
     ...(!skillsOnly
       ? ([
@@ -459,6 +547,12 @@ export function MentionPicker({
                         </span>
                       ))}
                   </span>
+                  {option.workerStatus && (
+                    <span>
+                      <WorkerStatusDot status={option.workerStatus.value} />
+                      {option.workerStatus.label}
+                    </span>
+                  )}
                   {option.selected &&
                     (ceceMate ? (
                       <ComposerAssetIcon name="composer-check.svg" size={14} />
@@ -523,6 +617,13 @@ export function MentionPicker({
           {labels.mentionNoProject}
         </p>
       )}
+      {!skillsOnly &&
+        (workers.length > MAX_WORKER_REFERENCES ||
+          selectedWorkers.length >= MAX_WORKER_REFERENCES) && (
+          <p className="text-muted-foreground px-2 py-1 text-xs">
+            {labels.mentionWorkersLimit}
+          </p>
+        )}
       {!(ceceMate && skillsOnly) && (
         <p className="text-muted-foreground px-2 py-1 text-xs">
           {labels.mentionMultipleSkills}

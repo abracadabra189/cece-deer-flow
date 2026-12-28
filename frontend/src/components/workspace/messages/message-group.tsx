@@ -42,6 +42,7 @@ import { indexToolResults } from "@/core/messages/tool-result";
 import { formatTokenCount } from "@/core/messages/usage";
 import type { TokenDebugStep } from "@/core/messages/usage-model";
 import {
+  backgroundTaskReceiptOf,
   extractContentFromMessage,
   extractReasoningContentFromMessage,
   extractTextFromMessage,
@@ -54,6 +55,7 @@ import { cn, externalLinkClass } from "@/lib/utils";
 
 import { useArtifacts } from "../artifacts";
 import { useMaybeBrowserView } from "../browser-view";
+import { useMaybeComputerView } from "../computer/context";
 import { FlipDisplay } from "../flip-display";
 import { Tooltip } from "../tooltip";
 
@@ -105,6 +107,7 @@ interface MessageGroupProps {
   threadId?: string;
   toolArtifacts?: ArtifactEntry[];
   awaitingApproval?: boolean;
+  sidecarSurface?: boolean;
 }
 
 function MessageGroupComponent({
@@ -118,6 +121,7 @@ function MessageGroupComponent({
   threadId,
   toolArtifacts,
   awaitingApproval = false,
+  sidecarSurface = false,
 }: MessageGroupProps) {
   const { t } = useI18n();
   const markdownComponents = useMemo(
@@ -326,9 +330,11 @@ function MessageGroupComponent({
     return (
       <ToolCall
         key={step.occurrenceId}
+        isLast={step === lastToolCallStep}
         {...step}
         threadId={threadId}
         deferBrowserPreview={deferBrowserPreviews}
+        sidecarSurface={sidecarSurface}
         showDetails={showTokenDebugSummaries}
         tokenDebugStep={
           debugStep && !debugStep.sharedAttribution ? debugStep : undefined
@@ -387,7 +393,7 @@ function MessageGroupComponent({
       ? debugStepByMessageId.get(lastReasoningStep.messageId)
       : undefined;
 
-  const processingPanel = (
+  const processingPanel = steps.length > 0 && (
     <ChainOfThought
       className={cn("w-full gap-2 rounded-lg border p-0.5", className)}
       open={true}
@@ -543,6 +549,14 @@ function MessageGroupComponent({
     </ChainOfThought>
   );
 
+  if (
+    !awaitingApproval &&
+    !processingPanel &&
+    clarificationTextSteps.length === 0
+  ) {
+    return null;
+  }
+
   return (
     <>
       {awaitingApproval ? (
@@ -588,6 +602,7 @@ function areMessageGroupPropsEqual(
     previous.durationSeconds === next.durationSeconds &&
     Boolean(previous.isLoading) === Boolean(next.isLoading) &&
     Boolean(previous.awaitingApproval) === Boolean(next.awaitingApproval) &&
+    Boolean(previous.sidecarSurface) === Boolean(next.sidecarSurface) &&
     Boolean(previous.deferBrowserPreviews) ===
       Boolean(next.deferBrowserPreviews) &&
     Boolean(previous.showTokenDebugSummaries) ===
@@ -754,9 +769,71 @@ export function scheduleToolLabel(
   return t.toolCalls[key];
 }
 
+function computerToolLabel(
+  name: string,
+  args: Record<string, unknown>,
+  t: ReturnType<typeof useI18n>["t"],
+) {
+  const copy = t.computerUse.tools;
+  switch (name) {
+    case "computer_setup_status":
+      return copy.setupStatus;
+    case "computer_session_start":
+      return copy.sessionStart;
+    case "computer_install":
+      return copy.install;
+    case "computer_observe":
+      return copy.observe;
+    case "computer_click":
+      return copy.click;
+    case "computer_type":
+      // The typed text stays in the details view, not in the step label.
+      return copy.type;
+    case "computer_type_secret":
+      // The consent-gated secret step gets its own label; only the reference
+      // name is in its arguments, and it stays in the details view.
+      return copy.typeSecret;
+    case "computer_key": {
+      const key = stringArg(args, "key");
+      return key ? copy.key(key) : copy.keyGeneric;
+    }
+    case "computer_scroll":
+      return copy.scroll;
+    case "computer_drag":
+      return copy.drag;
+    case "computer_request_takeover":
+      return copy.requestTakeover;
+    case "computer_session_close":
+      return copy.sessionClose;
+    default:
+      return copy.generic;
+  }
+}
+
+/** Reveals the live desktop panel while the thread has an active session. */
+function ShowLiveDesktopLink() {
+  const { t } = useI18n();
+  const computerView = useMaybeComputerView();
+  if (!computerView?.session?.active) {
+    return null;
+  }
+  return (
+    <Button
+      className="text-muted-foreground h-auto px-0"
+      size="sm"
+      type="button"
+      variant="link"
+      onClick={computerView.showPanel}
+    >
+      {t.computerUse.tools.showLiveDesktop}
+    </Button>
+  );
+}
+
 // Shared routing for result conversion and specialized rendering.
 function getToolCallKind(name: string) {
   if (name.startsWith("browser_")) return "browser";
+  if (name.startsWith("computer_")) return "computer";
   switch (name) {
     case "web_search":
     case "image_search":
@@ -777,12 +854,14 @@ function getToolCallKind(name: string) {
 }
 
 function ToolCall({
+  isLast,
   id,
   messageId,
   name,
   args,
   result,
   deferBrowserPreview = false,
+  sidecarSurface = false,
   tokenDebugStep,
   showDetails = false,
   resultMessage,
@@ -790,12 +869,14 @@ function ToolCall({
   artifacts,
   threadId,
 }: {
+  isLast: boolean;
   id?: string;
   messageId?: string;
   name: string;
   args: Record<string, unknown>;
   result?: string | Record<string, unknown>;
   deferBrowserPreview?: boolean;
+  sidecarSurface?: boolean;
   tokenDebugStep?: TokenDebugStep;
   showDetails?: boolean;
   resultMessage?: Extract<Message, { type: "tool" }>;
@@ -885,6 +966,26 @@ function ToolCall({
               </div>
             )}
           </button>
+        )}
+      </ChainOfThoughtStep>
+    );
+  } else if (kind === "computer") {
+    // Desktop results carry no screen content, so the step links to the live
+    // panel instead of a screenshot preview.
+    return (
+      <ChainOfThoughtStep
+        key={id}
+        label={resolveLabel(computerToolLabel(name, args, t))}
+        icon={MonitorIcon}
+      >
+        {isLast && !sidecarSurface ? <ShowLiveDesktopLink /> : null}
+        {showDetails && (
+          <ToolCallDetails
+            name={name}
+            callId={id}
+            args={args}
+            resultMessage={resultMessage}
+          />
         )}
       </ChainOfThoughtStep>
     );
@@ -1383,6 +1484,12 @@ function convertToSteps(
           const occurrence = `${messageIndex}:${toolCallId}`;
           const toolCallResult = toolCallResults.get(occurrence);
           step.resultMessage = resultMessages.get(occurrence);
+          if (
+            step.resultMessage &&
+            backgroundTaskReceiptOf(step.resultMessage)
+          ) {
+            continue;
+          }
           // Generic details preserve received text; specialized tools retain their parsing.
           if (toolCallResult && getToolCallKind(tool_call.name) !== "generic") {
             try {

@@ -1,6 +1,13 @@
 import { writeTextToClipboard } from "@/core/clipboard";
 import type { ConversationReference } from "@/core/conversation-references";
 import {
+  buildWorkerReferenceMetadata,
+  WORKER_REFERENCES_KWARG,
+  type WorkerReference,
+  workerDisplayTitle,
+} from "@/core/coordination/references";
+import { type TaskSummary } from "@/core/coordination/types";
+import {
   extensionMentionId,
   parseExtensionMention,
 } from "@/core/extensions/mentions";
@@ -17,6 +24,7 @@ export type InlineReference = {
     | "attachment"
     | "artifact"
     | "conversation"
+    | "worker"
     | "extension";
   id: string;
   label: string;
@@ -29,7 +37,7 @@ export type ReferenceImagePreviewResolver = (
 ) => string | null;
 
 const pattern =
-  /@\[([^\]]*)\]\(ref:(skill|file|attachment|artifact|conversation|extension):([^)]*)\)/g;
+  /@\[([^\]]*)\]\(ref:(skill|file|attachment|artifact|conversation|extension|worker):([^)]*)\)/g;
 const promptPlaceholderPattern = /\[[^\[\]\r\n]+\]/g;
 const referenceCaretBoundarySelector = "[data-reference-caret-boundary]";
 const referenceCaretMarker = "\u200B";
@@ -54,7 +62,7 @@ export function referenceToken(
   label: string,
 ) {
   const encode = (value: string) =>
-    encodeURIComponent(value).replace(
+    encodeURIComponent(value.replace(/[\uD800-\uDFFF]/gu, "\uFFFD")).replace(
       /[!'()*]/g,
       (char) => `%${char.charCodeAt(0).toString(16)}`,
     );
@@ -79,15 +87,141 @@ export function inlineReferences(text: string): InlineReference[] {
   return result;
 }
 
-export function readableReferences(text: string) {
-  let value = text;
-  for (const reference of inlineReferences(text).reverse()) {
-    value =
-      value.slice(0, reference.start) +
-      `@${reference.label}` +
-      value.slice(reference.end);
+export function findUniqueTextOutsideReferences(draft: string, text: string) {
+  if (!text) return;
+  const references = inlineReferences(draft);
+  let match: number | undefined;
+  let start = draft.indexOf(text);
+  while (start !== -1) {
+    const end = start + text.length;
+    if (!references.some((ref) => start < ref.end && end > ref.start)) {
+      if (match !== undefined) return;
+      match = start;
+    }
+    start = draft.indexOf(text, start + 1);
   }
-  return value;
+  return match;
+}
+
+function* readableReferenceSpans(text: string) {
+  let offset = 0;
+  for (const reference of inlineReferences(text)) {
+    const readable = `@${reference.label}`;
+    const start = reference.start + offset;
+    const end = start + readable.length;
+    yield { reference, readable, span: { start, end } };
+    offset += readable.length - (reference.end - reference.start);
+  }
+}
+
+export function readableReferences(text: string) {
+  let value = "";
+  let cursor = 0;
+  for (const { reference, readable } of readableReferenceSpans(text)) {
+    value += text.slice(cursor, reference.start) + readable;
+    cursor = reference.end;
+  }
+  return value + text.slice(cursor);
+}
+
+const referenceLabelEnd = "(?![\\p{L}\\p{M}\\p{N}_-])";
+const escapeRegex = (text: string) =>
+  text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function polishReferenceParts(text: string) {
+  const parts = [...readableReferenceSpans(text)];
+  if (!parts.length) return [];
+  const identities = new Map<string, string>();
+  const protectedLabels = new Set<string>();
+  const labelsAt = new Map<number, string>();
+  for (const {
+    reference: { kind, id, label },
+    span,
+  } of parts) {
+    const identity = `${kind}:${id}`;
+    const first = identities.get(label);
+    labelsAt.set(span.start, label);
+    if (first === undefined) identities.set(label, identity);
+    if (kind === "worker" || (first !== undefined && first !== identity)) {
+      protectedLabels.add(label);
+    }
+  }
+  const readable = readableReferences(text);
+  for (const label of identities.keys()) {
+    if (protectedLabels.has(label)) continue;
+    const matches = readable.matchAll(
+      new RegExp(`(?=@${escapeRegex(label)}${referenceLabelEnd})`, "gu"),
+    );
+    for (const { index } of matches) {
+      // A longer selected label is handled by longest-first restoration.
+      if (!labelsAt.get(index)?.startsWith(label)) {
+        protectedLabels.add(label);
+        break;
+      }
+    }
+  }
+  let prefix = "DEERFLOW_REF_";
+  while (readable.includes(prefix)) prefix += "_";
+  let index = 0;
+  return parts.map(({ reference }) => ({
+    reference,
+    placeholder: protectedLabels.has(reference.label)
+      ? `[[${prefix}${++index}]]`
+      : null,
+  }));
+}
+
+export function polishTextWithReferences(original: string) {
+  let value = "";
+  let cursor = 0;
+  for (const { reference, placeholder } of polishReferenceParts(original)) {
+    value += original.slice(cursor, reference.start);
+    value += placeholder ?? `@${reference.label}`;
+    cursor = reference.end;
+  }
+  return value + original.slice(cursor);
+}
+
+/** Restore exact placeholders and readable labels without guessing between IDs. */
+export function restoreReferenceLabels(original: string, rewritten: string) {
+  if (inlineReferences(rewritten).length) return null;
+  const remaining: InlineReference[] = [];
+  const placeholders = new Map<string, InlineReference>();
+  for (const { reference, placeholder } of polishReferenceParts(original)) {
+    if (placeholder === null) remaining.push(reference);
+    else {
+      if (rewritten.split(placeholder).length !== 2) return null;
+      placeholders.set(placeholder, reference);
+    }
+  }
+  const labels = [...new Set(remaining.map((ref) => ref.label))]
+    .sort((a, b) => b.length - a.length)
+    .map(escapeRegex);
+  const alternatives = [...placeholders.keys()].map(escapeRegex);
+  if (labels.length)
+    alternatives.push(`@(?:${labels.join("|")})${referenceLabelEnd}`);
+  if (!alternatives.length) return rewritten;
+
+  const restored = rewritten.replace(
+    new RegExp(alternatives.join("|"), "gu"),
+    (label) => {
+      const exact = placeholders.get(label);
+      if (exact) {
+        placeholders.delete(label);
+        return referenceToken(exact.kind, exact.id, exact.label);
+      }
+      const index = remaining.findIndex((ref) => `@${ref.label}` === label);
+      if (index < 0) return label;
+      const [ref] = remaining.splice(index, 1);
+      return referenceToken(ref!.kind, ref!.id, ref!.label);
+    },
+  );
+  if (placeholders.size) return null;
+  // A rewrite may omit a label; retain that explicit selection in draft order.
+  return [
+    ...remaining.map((ref) => referenceToken(ref.kind, ref.id, ref.label)),
+    restored,
+  ].join(" ");
 }
 
 export function textWithoutReferences(text: string) {
@@ -96,31 +230,6 @@ export function textWithoutReferences(text: string) {
     value = value.slice(0, reference.start) + value.slice(reference.end);
   }
   return value;
-}
-
-/** Restore display labels in one pass so replacement tokens cannot match again. */
-export function restoreReferenceLabels(original: string, rewritten: string) {
-  const remaining = inlineReferences(original);
-  if (!remaining.length) return rewritten;
-  const labels = [...new Set(remaining.map((ref) => ref.label))]
-    .sort((a, b) => b.length - a.length)
-    .map((label) => label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  // Longest labels win; a short label cannot consume a longer word or slug.
-  const pattern = new RegExp(
-    `@(?:${labels.join("|")})(?![\\p{L}\\p{M}\\p{N}_-])`,
-    "gu",
-  );
-  const restored = rewritten.replace(pattern, (label) => {
-    const index = remaining.findIndex((ref) => `@${ref.label}` === label);
-    if (index < 0) return label;
-    const [ref] = remaining.splice(index, 1);
-    return referenceToken(ref!.kind, ref!.id, ref!.label);
-  });
-  // A rewrite may omit a label; retain that explicit selection in draft order.
-  return [
-    ...remaining.map((ref) => referenceToken(ref.kind, ref.id, ref.label)),
-    restored,
-  ].join(" ");
 }
 
 export function readReferenceEditor(node: Node): string {
@@ -491,17 +600,19 @@ export function renderReferenceEditor(
     token.dataset.reference = text.slice(ref.start, ref.end);
     token.dataset.referenceKind = ref.kind;
     token.dataset.testid =
-      ref.kind === "file"
-        ? "project-attachment-chip"
-        : ref.kind === "attachment"
-          ? "inline-attachment-chip"
-          : ref.kind === "artifact"
-            ? "artifact-reference-chip"
-            : ref.kind === "conversation"
-              ? "conversation-reference-chip"
-              : ref.kind === "extension"
-                ? "extension-mention-chip"
-                : "inline-skill-reference";
+      ref.kind === "worker"
+        ? "worker-reference-chip"
+        : ref.kind === "file"
+          ? "project-attachment-chip"
+          : ref.kind === "attachment"
+            ? "inline-attachment-chip"
+            : ref.kind === "artifact"
+              ? "artifact-reference-chip"
+              : ref.kind === "conversation"
+                ? "conversation-reference-chip"
+                : ref.kind === "extension"
+                  ? "extension-mention-chip"
+                  : "inline-skill-reference";
     token.className =
       "cecemate-reference-chip inline-flex items-center gap-1 align-baseline font-medium " +
       (ref.kind === "file" || ref.kind === "attachment"
@@ -635,7 +746,12 @@ export function reconcileConversationReferences(
     isSuccess: boolean;
   },
   threadId: string,
-): { text: string; references: ConversationReference[] } {
+): {
+  text: string;
+  references: ConversationReference[];
+  edits: Array<{ start: number; end: number; delta: number }>;
+} {
+  const edits: Array<{ start: number; end: number; delta: number }> = [];
   // Only a successful discovery may destructively normalize the draft.
   // Preserve known metadata while pending/failed, including across editor changes.
   if (!capability.isSuccess || capability.isLoading) {
@@ -644,7 +760,11 @@ export function reconcileConversationReferences(
         .filter((ref) => ref.kind === "conversation")
         .map((ref) => ref.id),
     );
-    return { text, references: known.filter((ref) => ids.has(ref.threadId)) };
+    return {
+      text,
+      references: known.filter((ref) => ids.has(ref.threadId)),
+      edits,
+    };
   }
   const references = new Map<string, ConversationReference>();
   const limit = capability.enabled ? capability.maxReferences : 0;
@@ -669,10 +789,13 @@ export function reconcileConversationReferences(
   }
   // Disabled, self, and over-limit references become honest ordinary text.
   for (const ref of tokens.reverse()) {
-    if (!references.has(ref.id))
-      text = text.slice(0, ref.start) + `@${ref.label}` + text.slice(ref.end);
+    if (references.has(ref.id)) continue;
+    const { start, end, label } = ref;
+    const replacement = `@${label}`;
+    edits.push({ start, end, delta: replacement.length - (end - start) });
+    text = text.slice(0, start) + replacement + text.slice(end);
   }
-  return { text, references: [...references.values()] };
+  return { text, references: [...references.values()], edits };
 }
 
 /** Only references still present in the draft are submitted. */
@@ -689,4 +812,38 @@ export function extensionMentionMetadata(text: string) {
   return references.size
     ? { extension_mentions: [...references.values()] }
     : {};
+}
+
+export function workerReferenceMetadata(
+  text: string,
+  tasks?: readonly TaskSummary[],
+  untitledFallback = "",
+) {
+  const workers = new Map<string, WorkerReference>();
+  for (const { reference, span } of readableReferenceSpans(text)) {
+    if (reference.kind !== "worker") continue;
+    const existing = workers.get(reference.id);
+    if (existing) {
+      if (existing.title === reference.label && reference.label) {
+        (existing.mentionSpans ??= []).push(span);
+      }
+      continue;
+    }
+    const item = tasks?.find(({ task }) => task.id === reference.id);
+    const title = reference.label.trim()
+      ? reference.label
+      : item
+        ? workerDisplayTitle(item, untitledFallback)
+        : untitledFallback;
+    workers.set(reference.id, {
+      taskId: reference.id,
+      title,
+      workerThreadId: item?.assignment?.thread_id,
+      ...(reference.label && title === reference.label
+        ? { mentionSpans: [span] }
+        : {}),
+    });
+  }
+  const references = buildWorkerReferenceMetadata([...workers.values()]);
+  return references.length ? { [WORKER_REFERENCES_KWARG]: references } : {};
 }

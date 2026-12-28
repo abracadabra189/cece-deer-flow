@@ -1,6 +1,8 @@
 {
   "schema_version": 1,
   "id": "catalog/cecemate-manual",
+  "category": "knowledge",
+  "icon": "book-open",
   "locales": {
     "en-US": {
       "title": "CeCeMate product manual",

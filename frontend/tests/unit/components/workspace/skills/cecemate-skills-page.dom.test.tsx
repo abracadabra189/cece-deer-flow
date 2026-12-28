@@ -1,17 +1,43 @@
 import { afterEach, expect, rs, test } from "@rstest/core";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 
+import { SidebarProvider } from "@/components/ui/sidebar";
 import { CeceMateSkillsPage } from "@/components/workspace/skills/cecemate-skills-page";
+import { ArtifactDraftsProvider } from "@/core/artifacts/draft-context";
 
 const refetch = rs.fn();
+rs.mock("next/navigation", () => ({
+  useRouter: () => ({ push: rs.fn() }),
+  usePathname: () => "/workspace/skills",
+}));
+rs.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({ user: null }),
+}));
 rs.mock("@/core/skills/hooks", () => ({
   useSkills: () => ({
     skills: [
       {
         name: "deep-research",
+        catalog_category: "general_tool",
+        display_name: "深度研究",
         description: "Research across sources",
         category: "public",
         license: "MIT",
+        enabled: true,
+        editable: false,
+      },
+      {
+        name: "risk-report",
+        catalog_category: "business_scenario",
+        display_name: "风险报告",
+        description: "Monitor risk",
+        category: "public",
         enabled: true,
         editable: false,
       },
@@ -33,26 +59,22 @@ rs.mock("@/core/skills/hooks", () => ({
 afterEach(cleanup);
 
 test("renders real skills as a Chinese read-only catalog", () => {
-  render(<CeceMateSkillsPage />);
+  render(
+    <ArtifactDraftsProvider>
+      <SidebarProvider>
+        <CeceMateSkillsPage />
+      </SidebarProvider>
+    </ArtifactDraftsProvider>,
+  );
 
-  expect(
-    screen.getByRole("heading", { name: "为任务选择合适的技能" }),
-  ).toBeDefined();
+  expect(screen.getByRole("heading", { name: "技能" })).toBeDefined();
+  expect(screen.queryByText("private-analysis")).toBeNull();
   expect(screen.getByText("深度研究")).toBeDefined();
-  expect(screen.getByText("private-analysis")).toBeDefined();
-  expect(screen.getByText("可使用")).toBeDefined();
-  expect(screen.getByText("暂不可用")).toBeDefined();
-
-  fireEvent.change(screen.getByRole("textbox", { name: "搜索技能" }), {
-    target: { value: "private" },
-  });
-  expect(screen.queryByText("深度研究")).toBeNull();
-  expect(screen.getByText("private-analysis")).toBeDefined();
-
-  fireEvent.click(screen.getByText("private-analysis"));
+  fireEvent.click(screen.getByText("深度研究"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /风险报告/ }));
   const dialog = screen.getByRole("dialog");
-  expect(dialog).toBeDefined();
-  expect(dialog.textContent).toContain("Internal analysis");
+  expect(within(dialog).getByText("风险报告")).toBeDefined();
 
   for (const label of ["上传", "安装", "编辑", "删除", "启用", "停用"]) {
     expect(screen.queryByRole("button", { name: label })).toBeNull();
