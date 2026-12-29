@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { PromptInputProvider } from "@/components/ai-elements/prompt-input";
 import { InputBox } from "@/components/workspace/input-box";
 import { ThreadContext } from "@/components/workspace/messages/context";
+import { RunTokenUsageRing } from "@/components/workspace/run-token-usage-ring";
 import { AuthProvider } from "@/core/auth/AuthProvider";
 import { I18nProvider } from "@/core/i18n/context";
 import type { ContextUsageBreakdown } from "@/core/threads/token-usage";
@@ -122,4 +123,39 @@ describe("InputBox context usage ring", () => {
     expect(onContextUsageOpen).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("context-usage-popover")).toBeTruthy();
   });
+});
+
+it("shows the server's run total including subagent usage once, even with incomplete input/output details", async () => {
+  rs.stubGlobal("fetch", async () =>
+    Response.json({
+      data: [
+        {
+          run_id: "r1",
+          thread_id: "thread-1",
+          status: "running",
+          total_input_tokens: 100,
+          total_output_tokens: 20,
+          total_tokens: 170,
+          subagent_tokens: 50,
+        },
+      ],
+    }),
+  );
+  try {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <RunTokenUsageRing
+          ownerId="user-1"
+          threadId="thread-1"
+          enabled
+          running
+        />
+      </QueryClientProvider>,
+    );
+    expect(
+      await screen.findByRole("button", { name: /170 tokens/ }),
+    ).toBeDefined();
+  } finally {
+    rs.unstubAllGlobals();
+  }
 });

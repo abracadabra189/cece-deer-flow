@@ -130,7 +130,7 @@ rs.mock("@/core/threads/hooks", () => {
         sendInput: mocks.sendInput,
       };
     },
-    useThreadMetadata: () => ({ data: mocks.metadata }),
+    useThreadMetadata: () => ({ data: mocks.metadata, dataUpdatedAt: 1234 }),
     useThreadTokenUsage: () => ({}),
     useBranchThread: () => ({ isPending: false }),
     useInfiniteThreads: () => ({
@@ -202,9 +202,15 @@ rs.mock("@/components/workspace/thread-extension-actions", () => ({
 rs.mock("@/components/workspace/chats/use-mark-open-thread-read", () => ({
   useMarkOpenThreadRead: () => () => undefined,
 }));
-rs.mock("@/components/workspace/search-message-window", () => ({
-  SearchableMessageList: (props: React.ComponentProps<typeof MessageList>) => (
-    <MessageList {...props} />
+rs.mock("@/components/workspace/messages", () => ({
+  MESSAGE_LIST_DEFAULT_PADDING_BOTTOM: 24,
+  MessageList: (props: React.ComponentProps<typeof MessageList>) => (
+    <div
+      data-testid="chat-messages"
+      data-quotes={props.enableConversationQuotes ?? true}
+    >
+      <MessageList {...props} />
+    </div>
   ),
 }));
 rs.mock("@/components/workspace/messages/virtual-message-list", () => ({
@@ -504,6 +510,7 @@ it("hides replay actions while looking up a worker and after confirming a manage
   expectReplayHidden();
   await screen.findByRole("link", { name: "Back to parent conversation" });
   expectReplayHidden();
+  expect(screen.getByTestId("chat-messages").dataset.quotes).toBe("false");
   expect(send().disabled).toBe(true);
   fireEvent.change(composer(), { target: { value: "Check status" } });
   expect(send().disabled).toBe(false);
@@ -661,6 +668,7 @@ it("restores ordinary replay actions without exposing worker mentions after a wo
     });
     expect(action.disabled).toBe(false);
   }
+  expect(screen.getByTestId("chat-messages").dataset.quotes).toBe("true");
   expect(
     screen.queryByRole("button", { name: enUS.inputBox.mentionPicker }),
   ).toBeNull();
@@ -1225,4 +1233,11 @@ it("disables approval and clarification card submission when runs cannot be crea
       name: enUS.humanInput.approval.approveAll,
     }).disabled,
   ).toBe(true);
+});
+
+it("passes the metadata timestamp to approval reconciliation in ordinary chats", () => {
+  showChat("ordinary-thread");
+  expect(mocks.onStreamOptions.mock.lastCall?.[0]).toMatchObject({
+    restInterruptsUpdatedAt: 1234,
+  });
 });

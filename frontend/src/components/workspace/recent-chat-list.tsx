@@ -2,10 +2,13 @@
 
 import { skipToken, useQuery } from "@tanstack/react-query";
 import {
+  CircleCheck,
+  Clock3,
   Download,
   FileJson,
   FileText,
   ListTodo,
+  MessageCircle,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -52,12 +55,12 @@ import { getAPIClient } from "@/core/api";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { hasPermission, PERMISSIONS } from "@/core/auth/permissions";
 import { writeTextToClipboard } from "@/core/clipboard";
+import { useThreadActivityFeature } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
 import { exportThread, type ThreadExportFormat } from "@/core/threads/export";
 import {
   fetchThreadExportMessages,
-  isThreadRunning,
   useInfiniteThreads,
   useLiveThreadIds,
   useMoveThreadToProject,
@@ -94,6 +97,37 @@ import {
 import { useThreadDeleteDialog } from "./thread-delete-dialog";
 import { VirtualThreadList } from "./thread-list-virtualizer";
 
+function taskStatus(thread: AgentThread, streaming: boolean, unread: boolean) {
+  const state = thread.execution_status;
+  // Queued and waiting runs can both have a coarse "busy" snapshot.
+  if (state === "waiting" || state === "queued") return state;
+  if (streaming || state === "running") return "running";
+  if (state === "stopped") return null;
+  if (state === "completed") return unread ? "completed" : null;
+  if (state === "failed" || thread.status === "error") return "failed";
+  return thread.status === "busy" ? "running" : null;
+}
+
+const taskMarkers = {
+  queued: { Icon: Clock3, label: "排队中" },
+  waiting: { Icon: MessageCircle, label: "等待回复" },
+  completed: { Icon: CircleCheck, label: "已完成" },
+};
+
+function TaskStatusMarker({ status }: { status: keyof typeof taskMarkers }) {
+  const { Icon, label } = taskMarkers[status];
+  return (
+    <span
+      className="home-task-status"
+      role="img"
+      aria-label={label}
+      title={label}
+    >
+      <Icon aria-hidden="true" className="size-full" />
+    </span>
+  );
+}
+
 const TITLE_SCROLL_PIXELS_PER_SECOND = 40;
 
 function watchTitleScrollSpeed(title: HTMLSpanElement) {
@@ -122,6 +156,7 @@ export function ThreadSidebarItem({
   thread,
   isActive,
   isStreaming = false,
+  showRunStatus = false,
   branchEntry,
   recentThreadId,
   home = false,
@@ -130,6 +165,7 @@ export function ThreadSidebarItem({
   thread: AgentThread;
   isActive: boolean;
   isStreaming?: boolean;
+  showRunStatus?: boolean;
   branchEntry?: ThreadBranchEntry | undefined;
   recentThreadId?: string | undefined;
 }) {
@@ -211,14 +247,7 @@ export function ThreadSidebarItem({
   );
 
   const handleShare = useCallback(async () => {
-    // Always use Vercel URL for sharing so others can access
-    const VERCEL_URL = "https://deer-flow-v2.vercel.app";
-    const isLocalhost =
-      window.location.hostname === "localhost" ||
-      window.location.hostname === "127.0.0.1";
-    // On localhost: use Vercel URL; On production: use current origin
-    const baseUrl = isLocalhost ? VERCEL_URL : window.location.origin;
-    const shareUrl = `${baseUrl}${pathOfThread(thread)}`;
+    const shareUrl = new URL(pathOfThread(thread), window.location.origin).href;
     try {
       const didCopy = await writeTextToClipboard(shareUrl);
       if (!didCopy) {
@@ -272,8 +301,7 @@ export function ThreadSidebarItem({
   // The open thread is being read, so it never shows the dot (the chat page
   // clears its server-side unread state).
   const unread = thread.unread === true && !isActive;
-  const running = home && (isStreaming || isThreadRunning(thread));
-  const showFailureIcon = home && !running && thread.status === "error";
+  const status = showRunStatus ? taskStatus(thread, isStreaming, unread) : null;
   const rowLabel = unread
     ? unreadLabelOfThread(branchLabel ?? title, t, origin)
     : branchLabel;
@@ -346,7 +374,7 @@ export function ThreadSidebarItem({
               {unread && !home && <ThreadUnreadDot />}
             </span>
           )}
-          {running && (
+          {status === "running" && (
             <Image
               alt={t.usage.running}
               className="home-task-status home-task-running motion-safe:animate-spin"
@@ -355,7 +383,10 @@ export function ThreadSidebarItem({
               width={12}
             />
           )}
-          {showFailureIcon && (
+          {status && status !== "running" && status !== "failed" && (
+            <TaskStatusMarker status={status} />
+          )}
+          {status === "failed" && (
             <Image
               alt="出错"
               className="home-task-status"
@@ -563,7 +594,9 @@ export function RecentChatList({ home = false }: { home?: boolean } = {}) {
   const [expanded, setExpanded] = useState(true);
   const searchButton = useRef<HTMLButtonElement>(null);
   const listVisible = !home || searching || expanded;
-  const liveThreadIds = useLiveThreadIds();
+  const { sidebarRunStatus } = useThreadActivityFeature();
+  const watchExecution = home && sidebarRunStatus && !isStaticWebsiteOnly();
+  const liveThreadIds = useLiveThreadIds(watchExecution);
   const { t } = useI18n();
   const { thread_id: threadIdFromPath } = useParams<{
     thread_id: string;
@@ -584,7 +617,7 @@ export function RecentChatList({ home = false }: { home?: boolean } = {}) {
       archived:
         env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ? undefined : false,
     },
-    { watchExecution: home && !isStaticWebsiteOnly() },
+    { watchExecution },
   );
   const { data: legacyTitles } = useQuery<LegacySkillTitles>({
     queryKey: LEGACY_SKILL_TITLES,
@@ -597,8 +630,8 @@ export function RecentChatList({ home = false }: { home?: boolean } = {}) {
       pages.map((page) =>
         page.map((thread) => {
           const verified = legacyTitles[thread.thread_id];
-          if (!verified || verified.original !== thread.values?.title)
-            return thread;
+          if (!verified) return thread;
+          if (verified.original !== thread.values?.title) return thread;
           return {
             ...thread,
             values: { ...thread.values, title: verified.title },
@@ -702,6 +735,7 @@ export function RecentChatList({ home = false }: { home?: boolean } = {}) {
                 thread={thread}
                 home
                 isActive={thread.thread_id === threadIdFromPath}
+                showRunStatus={watchExecution}
                 isStreaming={liveThreadIds.has(thread.thread_id)}
                 branchEntry={pinnedBranchList.entriesById.get(thread.thread_id)}
                 recentThreadId={threads[0]?.thread_id}
@@ -800,6 +834,7 @@ export function RecentChatList({ home = false }: { home?: boolean } = {}) {
                     thread={thread}
                     home={home}
                     isActive={thread.thread_id === threadIdFromPath}
+                    showRunStatus={watchExecution}
                     isStreaming={liveThreadIds.has(thread.thread_id)}
                     branchEntry={branchList.entriesById.get(thread.thread_id)}
                     recentThreadId={threads[0]?.thread_id}

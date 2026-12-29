@@ -90,6 +90,7 @@ function renderList(
   activeThreadId: string | null = null,
   home = false,
   threads = THREADS,
+  sidebarRunStatus = true,
 ) {
   nav.activeThreadId = activeThreadId;
   document.cookie = `locale=${locale}; path=/`;
@@ -99,6 +100,10 @@ function renderList(
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   clients.push(queryClient);
+  queryClient.setQueryData(["features", "thread_activity"], {
+    available: true,
+    sidebarRunStatus,
+  });
   queryClient.setQueryData<InfiniteThreadsData>(
     [...INFINITE_THREADS_QUERY_KEY_PREFIX, { archived: false }],
     {
@@ -259,7 +264,7 @@ test("pinned and recent titles scroll at the same speed and adapt to sidebar wid
       constructor(callback: () => void) {
         measure = callback;
       }
-      observe() {}
+      observe = rs.fn();
       disconnect = disconnect;
     },
   );
@@ -317,10 +322,47 @@ test("home pinned and recent tasks show active runs even with idle thread snapsh
     { ...thread("b", "最近", {}, false), execution_status: "queued" },
     { ...thread("c", "完成", {}, false), execution_status: "completed" },
   ]);
-  for (const id of ["a", "b"]) {
-    expect(
-      within(rowLink(id)).getByRole("img", { name: "运行中" }),
-    ).toBeTruthy();
-  }
+  expect(
+    within(rowLink("a")).getByRole("img", { name: "运行中" }),
+  ).toBeTruthy();
+  expect(
+    within(rowLink("b")).getByRole("img", { name: "排队中" }),
+  ).toBeTruthy();
   expect(within(rowLink("c")).queryByRole("img")).toBeNull();
+});
+
+test("waiting and failed executions take precedence over coarse thread state", () => {
+  renderList("zh-CN", null, true, [
+    {
+      ...thread("a", "paused", {}, false),
+      status: "busy",
+      execution_status: "waiting",
+    },
+    { ...thread("b", "failed", {}, true), execution_status: "failed" },
+    { ...thread("c", "done", {}, true), execution_status: "completed" },
+  ]);
+  expect(
+    within(rowLink("a")).getByRole("img", { name: "等待回复" }),
+  ).toBeTruthy();
+  expect(within(rowLink("b")).getByRole("img", { name: "出错" })).toBeTruthy();
+  expect(
+    within(rowLink("c")).getByRole("img", { name: "已完成" }),
+  ).toBeTruthy();
+});
+
+test("disabled sidebar markers stay hidden for busy threads and stale execution data", () => {
+  renderList(
+    "zh-CN",
+    null,
+    true,
+    [
+      {
+        ...thread("a", "busy", {}, false),
+        status: "busy",
+        execution_status: "running",
+      },
+    ],
+    false,
+  );
+  expect(within(rowLink("a")).queryByRole("img")).toBeNull();
 });

@@ -2210,7 +2210,7 @@ function isThreadMissingError(error: unknown): boolean {
 const LIVE_THREADS_KEY = ["live-threads"] as const;
 type LiveThreads = Record<string, "streaming" | "background">;
 
-export function useLiveThreadIds() {
+export function useLiveThreadIds(enabled = true) {
   const queryClient = useQueryClient();
   const { data: live = {} } = useQuery<LiveThreads>({
     queryKey: LIVE_THREADS_KEY,
@@ -2218,7 +2218,7 @@ export function useLiveThreadIds() {
   });
   // Only check streams we actually left running, never every sidebar row.
   const background = Object.keys(live).filter(
-    (id) => live[id] === "background",
+    (id) => enabled && live[id] === "background",
   );
   const ended = useQueries({
     queries: background.map((id) => ({

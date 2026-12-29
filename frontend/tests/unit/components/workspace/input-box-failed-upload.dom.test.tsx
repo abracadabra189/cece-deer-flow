@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -26,6 +27,7 @@ import {
   activatePreferences,
   getBaseSettingsSnapshot,
   resolveThreadContext,
+  selectThreadModel,
 } from "@/core/settings/store";
 import {
   buildComposerDraftKey,
@@ -173,6 +175,133 @@ afterEach(() => {
   rs.restoreAllMocks();
   rs.unstubAllGlobals();
   window.sessionStorage.clear();
+});
+
+it("keeps the draft and blocks direct submission while the agent model is unresolved", async () => {
+  const preferences = activatePreferences({}, rs.fn());
+  try {
+    const { container, rerender } = renderChat(
+      <ChatComposer draftAgentName="researcher" agentSkillsLoading />,
+      [
+        {
+          id: "capable",
+          name: "capable",
+          model: "capable",
+          display_name: "Capable",
+          supports_thinking: true,
+        },
+      ],
+    );
+    const editor = screen.getByRole<HTMLTextAreaElement>("textbox");
+    fireEvent.change(editor, { target: { value: "Review this" } });
+    const send = container.querySelector<HTMLButtonElement>(
+      'button[type="submit"]',
+    )!;
+    expect(send.disabled).toBe(true);
+    await act(async () => fireEvent.submit(container.querySelector("form")!));
+    expect(mocks.submit).not.toHaveBeenCalled();
+    expect(editor.value).toBe("Review this");
+    fireEvent.change(editor, { target: { value: "/compact" } });
+    expect(send.disabled).toBe(false);
+    fireEvent.change(editor, { target: { value: "Review this" } });
+    rerender(
+      <ChatComposer draftAgentName="researcher" agentSkillsLoading={false} />,
+    );
+    await waitFor(() => expect(send.disabled).toBe(false));
+    expect(editor.value).toBe("Review this");
+  } finally {
+    cleanup();
+    preferences.stop();
+  }
+});
+
+it.each([
+  { retired: true, expected: "account" },
+  { retired: false, expected: "first" },
+])(
+  "uses $expected for an ordinary chat instead of the previous agent or a retired override",
+  async ({ retired, expected }) => {
+    const preferences = activatePreferences(
+      retired ? { model_name: "account" } : {},
+      rs.fn(),
+    );
+    try {
+      resolveThreadContext("thread-1", {
+        model_name: "agent-default",
+        mode: "flash",
+      });
+      if (retired) selectThreadModel("thread-1", "retired");
+      renderChat(
+        <ChatComposer />,
+        ["first", "account", "agent-default"].map((name) => ({
+          name,
+          id: name,
+          model: name,
+          display_name: name,
+          supports_thinking: true,
+        })),
+      );
+      fireEvent.change(screen.getByRole("textbox"), {
+        target: { value: "Review this" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: enUS.inputBox.send }));
+      await waitFor(() =>
+        expect(mocks.submit).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({
+            context: expect.objectContaining({ model_name: expected }),
+          }),
+        ),
+      );
+    } finally {
+      cleanup();
+      preferences.stop();
+    }
+  },
+);
+
+it("restores the preferred mode and effort when an ordinary conversation regains a capable model", async () => {
+  const preferences = activatePreferences(
+    { mode: "pro", reasoning_effort: "medium" },
+    rs.fn(),
+  );
+  try {
+    resolveThreadContext("thread-1", {
+      model_name: "limited",
+      mode: "flash",
+      reasoning_effort: undefined,
+    });
+    renderChat(<ChatComposer />, [
+      {
+        id: "capable",
+        name: "capable",
+        model: "capable",
+        display_name: "Capable",
+        supports_thinking: true,
+        supports_reasoning_effort: true,
+      },
+    ]);
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "Review this" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: enUS.inputBox.send }));
+    await waitFor(() =>
+      expect(mocks.submit).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          context: expect.objectContaining({
+            model_name: "capable",
+            mode: "pro",
+            reasoning_effort: "medium",
+            subagent_enabled: false,
+          }),
+        }),
+      ),
+    );
+  } finally {
+    cleanup();
+    preferences.stop();
+  }
 });
 
 it("sends the resolved model and mode when Enter precedes the agent selection effect", async () => {

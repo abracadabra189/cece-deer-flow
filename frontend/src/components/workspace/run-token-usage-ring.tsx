@@ -22,7 +22,9 @@ export function RunTokenUsageRing(props: {
 }) {
   const state = useRunTokenUsage(props);
   const usage = runTokenUsageToTokenUsage(state.run);
-  const totalTokens = usage ? usage.inputTokens + usage.outputTokens : null;
+  // Run totals already include subagent usage even when a provider
+  // cannot break down all reported tokens into input and output.
+  const totalTokens = usage?.totalTokens ?? null;
   const percentage = runTokenUsagePercentage(totalTokens ?? 0);
   const label = state.starting
     ? "本轮 Token 消耗：尚未开始"

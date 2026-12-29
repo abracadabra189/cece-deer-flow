@@ -17,6 +17,9 @@ import type { User } from "@/core/auth/types";
 import { DEFAULT_LOCALE } from "@/core/i18n";
 import { I18nProvider } from "@/core/i18n/context";
 
+const copy = rs.hoisted(() => rs.fn(async (_text: string) => true));
+rs.mock("@/core/clipboard", () => ({ writeTextToClipboard: copy }));
+
 rs.mock("next/navigation", () => ({
   useRouter: () => ({ push: rs.fn(), replace: rs.fn(), refresh: rs.fn() }),
   usePathname: () => "/workspace",
@@ -72,6 +75,17 @@ async function openRowMenu(): Promise<void> {
 afterEach(() => {
   rs.restoreAllMocks();
   cleanup();
+});
+
+it("copies links on the current deployment even on localhost", async () => {
+  renderItem(makeUser(["threads:read"]));
+  await openRowMenu();
+  fireEvent.click(await screen.findByText("Share"));
+  await waitFor(() =>
+    expect(copy).toHaveBeenCalledWith(
+      window.location.origin + "/workspace/chats/thread-1",
+    ),
+  );
 });
 
 describe("ThreadSidebarItem delete-menu gating (threads:delete)", () => {

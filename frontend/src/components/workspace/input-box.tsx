@@ -201,6 +201,7 @@ import {
   isGoalObjectiveTooLong,
   MAX_GOAL_OBJECTIVE_CHARS,
   readGoalResponseError,
+  startsRun,
   type SlashCommandSuggestion,
 } from "./input-box-helpers";
 import {
@@ -958,6 +959,7 @@ export function InputBox({
   const appliedDraftRequestIdRef = useRef<number | null>(null);
   const [dismissedCommandSuggestionValue, setDismissedCommandSuggestionValue] =
     useState<string | null>(null);
+  const pendingFollowupIdRef = useRef<string | null>(null);
   const lastGeneratedForAiIdRef = useRef<string | null>(null);
   const wasStreamingRef = useRef(false);
   // Set when the user stops a streaming turn. Such a turn ends on a
@@ -1110,12 +1112,12 @@ export function InputBox({
     getSavedContextSnapshot,
     () => undefined,
   );
-  // A custom agent can mount before the previous thread's context has cleared.
+  // The resolved context can still belong to the previous agent. Start
+  // from persisted choices, skipping overrides for models no longer offered.
   const selectedModel = useMemo(() => {
-    const preferred = draftAgentName
-      ? (models.find((model) => model.name === threadModelName) ??
-        models.find((model) => model.name === savedContext?.model_name))
-      : models.find((model) => model.name === context.model_name);
+    const preferred =
+      models.find((model) => model.name === threadModelName) ??
+      models.find((model) => model.name === savedContext?.model_name);
     if (preferred || (draftAgentName && agentSkillsLoading)) return preferred;
     const ceceDefaultModel = homeLayout
       ? models.find((model) => {
@@ -1131,7 +1133,6 @@ export function InputBox({
     );
   }, [
     agentSkillsLoading,
-    context.model_name,
     defaultModelName,
     draftAgentName,
     homeLayout,
@@ -1140,21 +1141,21 @@ export function InputBox({
     threadModelName,
   ]);
 
+  const agentModelUnavailable =
+    !managedWorkerMode && Boolean(draftAgentName) && !selectedModel;
   const resolvedModelName = selectedModel?.name;
   const requestedMode =
     homeLayout && isWelcomeMode
       ? (welcomeModeSelection ?? "thinking")
-      : draftAgentName
-        ? savedContext?.mode
-        : (context.mode ?? (homeLayout ? "thinking" : undefined));
+      : (savedContext?.mode ??
+        context.mode ??
+        (homeLayout ? "thinking" : undefined));
   const resolvedMode = getResolvedMode(requestedMode, selectedModel);
   const resolvedEffort = selectedModel
     ? resolveReasoningEffort(
         selectedModel,
         threadEffort ??
-          (draftAgentName
-            ? savedContext?.reasoning_effort
-            : context.reasoning_effort) ??
+          savedContext?.reasoning_effort ??
           agentReasoning?.reasoning_effort ??
           undefined,
       )
@@ -1545,25 +1546,12 @@ export function InputBox({
       if (disabled || polishingInput) {
         return;
       }
-      const model = models.find((m) => m.name === model_name);
-      if (!model) {
-        return;
-      }
-      const mode = getResolvedMode(requestedMode, model);
-      const reasoning_effort = resolveReasoningEffort(
-        model,
-        context.reasoning_effort,
-      );
-      onContextChange?.({
-        model_name,
-        ...(mode !== context.mode ? { mode } : {}),
-        ...(reasoning_effort !== context.reasoning_effort
-          ? { reasoning_effort }
-          : {}),
-      });
+      if (!models.some((model) => model.name === model_name)) return;
+      // Keep the selected model's limits out of the user's saved preferences.
+      onContextChange?.({ model_name });
       setModelDialogOpen(false);
     },
-    [disabled, onContextChange, context, models, polishingInput, requestedMode],
+    [disabled, onContextChange, models, polishingInput],
   );
 
   const handleModeSelect = useCallback(
@@ -2023,6 +2011,32 @@ export function InputBox({
     onStop?.();
   }, [canStopStreaming, onStop]);
 
+  const classifySubmit = useCallback(
+    (text: string, uploadCount: number) =>
+      getInputSubmitAction({
+        text,
+        // Staged project-shelf attachments count exactly like uploaded
+        // files: submitThreadMessage maps them into the outgoing message's
+        // ``additional_kwargs.files``, so an attachment-only submit must not
+        // read as empty, and /goal or /compact must not intercept while an
+        // attach chip or explicit conversation reference is present.
+        fileCount:
+          uploadCount +
+          projectAttachments.length +
+          conversationReferences.length +
+          draftArtifactReferences.length +
+          inlineRefs.length,
+        status,
+      }),
+    [
+      projectAttachments.length,
+      conversationReferences.length,
+      draftArtifactReferences.length,
+      inlineRefs.length,
+      status,
+    ],
+  );
+
   const handleSubmit = useCallback(
     async (message: PromptInputMessage) => {
       if (managedWorkerMode) {
@@ -2090,29 +2104,14 @@ export function InputBox({
       }
       abortVoiceInput();
       message = { ...message, text: readableReferences(message.text) };
-      const submitAction = getInputSubmitAction({
-        text: message.text,
-        // Staged project-shelf attachments count exactly like uploaded
-        // files: submitThreadMessage maps them into the outgoing message's
-        // ``additional_kwargs.files``, so an attachment-only submit must not
-        // read as empty, and /goal or /compact must not intercept while an
-        // attach chip or explicit conversation reference is present.
-        fileCount:
-          message.files.length +
-          projectAttachments.length +
-          conversationReferences.length +
-          draftArtifactReferences.length +
-          inlineRefs.length,
-        status,
-      });
+      const submitAction = classifySubmit(message.text, message.files.length);
+      if (agentModelUnavailable && startsRun(submitAction)) {
+        throw new Error("Agent model unavailable");
+      }
       // Check run-starting actions before goal preparation or persistence:
       // saving a goal also clears the draft and announces success. Status,
       // clear, and compact commands do not start runs and keep their own gates.
-      if (
-        !canCreateRuns &&
-        (submitAction.kind === "message" ||
-          (submitAction.kind === "goal" && submitAction.command.kind === "set"))
-      ) {
+      if (!canCreateRuns && startsRun(submitAction)) {
         toast.info(t.inputBox.startTurnUnavailable);
         return Promise.reject(new Error("runs-create-denied"));
       }
@@ -2191,6 +2190,8 @@ export function InputBox({
     },
     [
       abortVoiceInput,
+      classifySubmit,
+      agentModelUnavailable,
       managedWorkerMode,
       inputLocked,
       disabled,
@@ -2825,6 +2826,15 @@ export function InputBox({
   // the stop affordance (gated above), so the send denial only applies to
   // the send state.
   const sendDenied = status !== "streaming" && !canCreateRuns;
+  const modelBlocksSubmit =
+    agentModelUnavailable &&
+    status !== "streaming" &&
+    startsRun(
+      classifySubmit(
+        readableReferences(textInput.value),
+        attachmentParts.length,
+      ),
+    );
   const submitTitle = stopDenied
     ? t.inputBox.stopStreamingUnavailable
     : sendDenied
@@ -3571,37 +3581,59 @@ export function InputBox({
     return () => onFollowupsVisibilityChange?.(false);
   }, [onFollowupsVisibilityChange]);
 
+  useLayoutEffect(() => {
+    wasStreamingRef.current = false;
+    stoppedByUserRef.current = false;
+    pendingFollowupIdRef.current = null;
+    lastGeneratedForAiIdRef.current = null;
+    setFollowups([]);
+    setFollowupsLoading(false);
+  }, [threadId, user?.id]);
+
   useEffect(() => {
     messagesRef.current = thread.messages;
   }, [thread.messages]);
 
   useEffect(() => {
-    const streaming = status === "streaming";
     const wasStreaming = wasStreamingRef.current;
-    wasStreamingRef.current = streaming;
-    if (!wasStreaming || streaming) {
+    wasStreamingRef.current = status === "streaming";
+    const stopped = stoppedByUserRef.current;
+    if (status !== "streaming") stoppedByUserRef.current = false;
+
+    const pendingId = pendingFollowupIdRef.current;
+    pendingFollowupIdRef.current = null;
+    if (
+      status !== "ready" ||
+      stopped ||
+      disabled ||
+      isMock ||
+      managedWorkerMode ||
+      (suggestionsConfigLoaded && !suggestionsEnabled)
+    ) {
+      setFollowups([]);
       return;
     }
+    if (!wasStreaming && !pendingId) return;
 
-    // The turn was interrupted by the user, so skip generating follow-ups for
-    // this half-finished response.
-    if (stoppedByUserRef.current) {
-      stoppedByUserRef.current = false;
-      return;
-    }
-
-    if (disabled || isMock || managedWorkerMode) {
-      return;
-    }
-
-    const lastAi = [...messagesRef.current]
+    // A turn without an answer must not reuse an earlier turn's reply.
+    const last = [...messagesRef.current]
       .reverse()
-      .find((m) => m.type === "ai");
-    const lastAiId = lastAi?.id ?? null;
-    if (!lastAiId || lastAiId === lastGeneratedForAiIdRef.current) {
+      .find(
+        (m) =>
+          !isHiddenFromUIMessage(m) &&
+          (m.type === "human" || (m.type === "ai" && textOfMessage(m)?.trim())),
+      );
+    const lastAiId = last?.type === "ai" ? last.id : null;
+    if (
+      !lastAiId ||
+      lastAiId === lastGeneratedForAiIdRef.current ||
+      (pendingId && pendingId !== lastAiId)
+    ) {
       return;
     }
     if (!suggestionsConfigLoaded) {
+      // Only this completed reply can resume when the config query resolves.
+      pendingFollowupIdRef.current = lastAiId;
       return;
     }
     lastGeneratedForAiIdRef.current = lastAiId;
@@ -3616,15 +3648,6 @@ export function InputBox({
       })
       .filter((m) => m.content.trim().length > 0)
       .slice(-6);
-
-    if (recent.length === 0) {
-      return;
-    }
-
-    if (!suggestionsEnabled) {
-      setFollowups([]);
-      return;
-    }
 
     const controller = new AbortController();
     setFollowupsHidden(false);
@@ -3647,6 +3670,7 @@ export function InputBox({
         return (await res.json()) as { suggestions?: string[] };
       })
       .then((data) => {
+        if (controller.signal.aborted) return;
         const suggestions = (data.suggestions ?? [])
           .map((s) => (typeof s === "string" ? s.trim() : ""))
           .filter((s) => s.length > 0)
@@ -3654,13 +3678,16 @@ export function InputBox({
         setFollowups(suggestions);
       })
       .catch(() => {
-        setFollowups([]);
+        if (!controller.signal.aborted) setFollowups([]);
       })
       .finally(() => {
-        setFollowupsLoading(false);
+        if (!controller.signal.aborted) setFollowupsLoading(false);
       });
 
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      setFollowupsLoading(false);
+    };
   }, [
     context.model_name,
     disabled,
@@ -3671,6 +3698,7 @@ export function InputBox({
     suggestionsConfigLoaded,
     suggestionsEnabled,
     threadId,
+    user?.id,
   ]);
 
   const contextUsageControl =
@@ -4517,6 +4545,7 @@ export function InputBox({
                   (status !== "streaming" && composerLocked) ||
                   stopDenied ||
                   sendDenied ||
+                  modelBlocksSubmit ||
                   (status !== "streaming" &&
                     !(textInput.value ?? "").trim() &&
                     attachmentParts.length === 0 &&

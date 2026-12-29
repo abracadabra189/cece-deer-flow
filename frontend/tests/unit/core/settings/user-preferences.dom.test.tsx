@@ -147,7 +147,7 @@ describe("authenticated workspace preferences", () => {
     );
     const container = document.createElement("div");
     container.innerHTML = renderToString(<Workspace />);
-    expect(container.textContent).toBe("true:default:default");
+    expect(container.textContent).toBe("true:default:thinking");
     document.body.appendChild(container);
     const errors: unknown[] = [];
     let root!: Root;
@@ -159,7 +159,7 @@ describe("authenticated workspace preferences", () => {
           },
         });
       });
-      expect(container.textContent).toBe("false:alice-cached:default");
+      expect(container.textContent).toBe("false:alice-cached:thinking");
       expect(errors).toEqual([]);
     } finally {
       act(() => root.unmount());
@@ -193,7 +193,7 @@ describe("authenticated workspace preferences", () => {
       ).toBeNull();
       expect(getThreadModelSnapshot(threadId)).toBeUndefined();
       expect(getSavedContextSnapshot().model_name).toBeUndefined();
-      expect(getSavedContextSnapshot().mode).toBeUndefined();
+      expect(getSavedContextSnapshot().mode).toBe("thinking");
       finish(Response.json({ model_name: "server-choice", mode: "ultra" }));
       await screen.findByText("true:server-choice:ultra");
       expect(getSavedContextSnapshot()).toMatchObject({
@@ -251,11 +251,11 @@ describe("authenticated workspace preferences", () => {
       );
     });
     const view = render(<Workspace />);
-    await screen.findByText("true:alice-model:default");
+    await screen.findByText("true:alice-model:thinking");
     mocks.user = { id: "bob" };
     view.rerender(<Workspace />);
-    expect(screen.queryByText("true:alice-model:default")).toBeNull();
-    await screen.findByText("true:default:default");
+    expect(screen.queryByText("true:alice-model:thinking")).toBeNull();
+    await screen.findByText("true:default:thinking");
     expect(localStorage.getItem(LOCAL_SETTINGS_KEY)).toContain("legacy-secret");
   });
 

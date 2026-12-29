@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -73,6 +74,7 @@ function renderComposer({
   onGoalChange,
   isWelcomeMode = false,
   homeLayout = false,
+  latestReply,
   locale = DEFAULT_LOCALE,
 }: {
   canCreateRuns?: boolean;
@@ -81,12 +83,19 @@ function renderComposer({
   onGoalChange?: () => void;
   isWelcomeMode?: boolean;
   homeLayout?: boolean;
+  latestReply?: string;
   locale?: Locale;
 }) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  const tree = (onSubmitProp: () => void): ReactNode => (
+  const messages = latestReply
+    ? [{ id: "reply-1", type: "ai", content: latestReply }]
+    : [];
+  const tree = (
+    status: "ready" | "streaming" | "error",
+    threadId = "thread-1",
+  ): ReactNode => (
     <I18nProvider initialLocale={locale}>
       <QueryClientProvider client={queryClient}>
         <AuthProvider
@@ -99,14 +108,14 @@ function renderComposer({
           }}
         >
           <ThreadContext.Provider
-            value={{ thread: { messages: [] } as never, isMock: true }}
+            value={{ thread: { messages } as never, isMock: !latestReply }}
           >
             <PromptInputProvider>
               <InputBox
-                threadId="thread-1"
-                status="ready"
+                threadId={threadId}
+                status={status}
                 context={{ mode: "flash" } as never}
-                onSubmit={onSubmitProp}
+                onSubmit={onSubmit}
                 canCreateRuns={canCreateRuns}
                 onPrepareThread={onPrepareThread}
                 onGoalChange={onGoalChange}
@@ -119,7 +128,18 @@ function renderComposer({
       </QueryClientProvider>
     </I18nProvider>
   );
-  return render(tree(onSubmit));
+  const rendered = render(tree(latestReply ? "streaming" : "ready"));
+  return {
+    ...rendered,
+    waitForConfig: () =>
+      waitFor(() =>
+        expect(queryClient.getQueryData(["suggestionsConfig"])).toMatchObject({
+          enabled: true,
+        }),
+      ),
+    showThread: (...args: Parameters<typeof tree>) =>
+      rendered.rerender(tree(...args)),
+  };
 }
 
 beforeEach(() => {
@@ -141,7 +161,19 @@ function submitForm(container: HTMLElement, text: string) {
   fireEvent.submit(form);
 }
 
-function mockCommandRequests(events: string[] = []) {
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function mockCommandRequests(
+  events: string[] = [],
+  followup?: string | Promise<string>,
+  configReady?: Promise<void>,
+) {
   const fetchMock = rs.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url =
@@ -153,19 +185,108 @@ function mockCommandRequests(events: string[] = []) {
       const isCommand = url.endsWith("/goal") || url.endsWith("/compact");
       if (isCommand) {
         events.push(init?.method ?? "GET");
+        return Response.json({ goal: null, compacted: true });
       }
-      return new Response(
-        JSON.stringify(isCommand ? { goal: null, compacted: true } : {}),
-        {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        },
-      );
+      if (url.endsWith("/skills")) return Response.json({ skills: [] });
+      if (followup && url.endsWith("/suggestions/config")) {
+        if (configReady) await configReady;
+        return Response.json({ enabled: true, max_suggestions: 3 });
+      }
+      if (followup && url.endsWith("/suggestions")) {
+        events.push(url);
+        return Response.json({ suggestions: [await followup] });
+      }
+      return Response.json({});
     },
   );
   rs.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
+
+describe("InputBox follow-up suggestions", () => {
+  it("requests follow-ups once when config arrives after the reply", async () => {
+    const config = deferred<void>();
+    const requests: string[] = [];
+    mockCommandRequests(requests, "What next?", config.promise);
+    const { showThread } = renderComposer({
+      onSubmit: rs.fn(),
+      latestReply: "Done",
+    });
+
+    showThread("ready");
+    expect(requests).toEqual([]);
+    config.resolve();
+    await screen.findByRole("button", { name: "What next?" });
+    expect(requests).toEqual([
+      expect.stringContaining("/threads/thread-1/suggestions"),
+    ]);
+  });
+
+  it("drops a pending reply when switching threads before config loads", async () => {
+    const config = deferred<void>();
+    const requests: string[] = [];
+    mockCommandRequests(requests, "What next?", config.promise);
+    const { showThread, waitForConfig } = renderComposer({
+      onSubmit: rs.fn(),
+      latestReply: "Done",
+    });
+
+    showThread("ready");
+    showThread("ready", "thread-2");
+    config.resolve();
+    await waitForConfig();
+    expect(requests).toEqual([]);
+
+    showThread("streaming", "thread-2");
+    showThread("ready", "thread-2");
+    await screen.findByRole("button", { name: "What next?" });
+    expect(requests).toEqual([
+      expect.stringContaining("/threads/thread-2/suggestions"),
+    ]);
+  });
+
+  it.each(["error", "stop"] as const)(
+    "skips follow-ups after %s",
+    async (reason) => {
+      const requests: string[] = [];
+      mockCommandRequests(requests, "What next?");
+      const { showThread, waitForConfig } = renderComposer({
+        onSubmit: rs.fn(),
+        latestReply: "Partial",
+      });
+      await waitForConfig();
+
+      if (reason === "stop") {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Stop current task" }),
+        );
+      } else {
+        showThread("error");
+      }
+      showThread("ready");
+      expect(requests).toEqual([]);
+    },
+  );
+
+  it("does not apply a late follow-up response to another thread", async () => {
+    const reply = deferred<string>();
+    const requests: string[] = [];
+    mockCommandRequests(requests, reply.promise);
+    const { showThread, waitForConfig } = renderComposer({
+      onSubmit: rs.fn(),
+      latestReply: "Done",
+    });
+    await waitForConfig();
+    showThread("ready");
+    await waitFor(() => expect(requests).toHaveLength(1));
+    showThread("ready", "thread-2");
+    await act(async () => {
+      reply.resolve("Old question");
+    });
+    expect(screen.queryByRole("button", { name: "Old question" })).toBeNull();
+    expect(screen.queryByText("Generating follow-up questions...")).toBeNull();
+  });
+});
 
 describe("InputBox compact composer layout", () => {
   it("uses the compact shell padding for an empty composer", () => {

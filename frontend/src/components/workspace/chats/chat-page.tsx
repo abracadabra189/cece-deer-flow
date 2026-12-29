@@ -314,6 +314,7 @@ export default function ChatPage() {
     restInterrupts: threadMetadata.data?.interrupts,
     restInterruptsLoading: threadMetadata.isLoading,
     restInterruptsError: threadMetadata.isError,
+    restInterruptsUpdatedAt: threadMetadata.dataUpdatedAt,
   });
 
   useEffect(() => {
@@ -988,6 +989,7 @@ export default function ChatPage() {
                     hasMoreHistory={hasMoreHistory}
                     loadMoreHistory={loadMoreHistory}
                     isHistoryLoading={isHistoryLoading}
+                    enableConversationQuotes={!isManagedWorkerThread}
                     tokenUsageInlineMode="off"
                     approvalRequests={approvalRequests}
                     approvalMetadataLoading={

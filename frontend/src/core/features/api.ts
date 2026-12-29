@@ -8,6 +8,7 @@ export interface FeaturesResponse {
     max_duration_seconds: number;
   };
   run_inputs?: boolean;
+  sidebar_run_status?: boolean;
   agents_api: { enabled: boolean };
   browser_control?: { enabled: boolean };
   mcp_tasks?: { enabled: boolean };
@@ -64,6 +65,7 @@ export const DEFAULT_SCHEDULED_TASKS_FEATURE: ScheduledTasksFeature = {
 };
 
 export interface ThreadActivityFeature {
+  sidebarRunStatus: boolean;
   /**
    * The activity feed, read markers and unread state exist (SQL persistence).
    * When false the sidebar does not poll and chats are never marked read.
@@ -73,6 +75,7 @@ export interface ThreadActivityFeature {
 
 /** Assumed while loading, on error, and when an older backend sends no block. */
 export const DEFAULT_THREAD_ACTIVITY_FEATURE: ThreadActivityFeature = {
+  sidebarRunStatus: false,
   available: false,
 };
 
@@ -171,8 +174,9 @@ export async function fetchScheduledTasksFeature(): Promise<ScheduledTasksFeatur
 }
 
 export async function fetchThreadActivityFeature(): Promise<ThreadActivityFeature> {
-  const feature = (await fetchFeatures()).thread_activity;
+  const features = await fetchFeatures();
   return {
-    available: feature?.available === true,
+    available: features.thread_activity?.available === true,
+    sidebarRunStatus: features.sidebar_run_status === true,
   };
 }
