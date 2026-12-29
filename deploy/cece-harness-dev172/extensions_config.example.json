@@ -187,6 +187,30 @@
       ],
       "description": "按企业名单或筛选条件提交企业风险监控报告后台采集任务，完成后交付本线程的去重统计、重点企业深化证据与成稿材料。"
     },
+    "profile": {
+      "enabled": true,
+      "type": "stdio",
+      "command": "/app/backend/.venv/bin/python",
+      "args": [
+        "-I",
+        "/app/skills/public/cecemate-enterprise-profile/scripts/profile_gateway.py"
+      ],
+      "env": {
+        "PROFILE_MCP_CONFIG": "/app/backend/extensions_config.json",
+        "PROFILE_TASK_ROOT": "/app/backend/.deer-flow/profile-tasks"
+      },
+      "tool_name_prefix": true,
+      "tool_call_timeout": 60,
+      "task_toolsets": [
+        {
+          "name": "enterprise-profile-collection",
+          "submit_tool": "submit_collection",
+          "status_tool": "status_collection",
+          "cancel_tool": "cancel_collection"
+        }
+      ],
+      "description": "按单户企业名称提交企业画像速览后台采集任务，完成后交付本线程的紧凑事实包、风险舆情纠偏结果与成稿模板。"
+    },
     "enterprise": {
       "enabled": true,
       "type": "http",

@@ -1,0 +1,16 @@
+<svg width="48" height="48" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path d="M2 4C2 2.89543 2.89543 2 4 2H44C45.1046 2 46 2.89543 46 4V44C46 45.1046 45.1046 46 44 46H4C2.89543 46 2 45.1046 2 44V4Z" fill="url(#paint0_linear_profile)"/>
+<rect x="12" y="13" width="24" height="22" rx="3" stroke="white" stroke-width="2.4"/>
+<circle cx="19.5" cy="21" r="2.8" fill="white"/>
+<path d="M15.5 29.5C15.5 27.3 17.3 25.8 19.5 25.8C21.7 25.8 23.5 27.3 23.5 29.5" stroke="white" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M26.5 19.5H32.5" stroke="white" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M26.5 24H32.5" stroke="white" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M26.5 28.5H30.5" stroke="white" stroke-width="2.2" stroke-linecap="round"/>
+<defs>
+<linearGradient id="paint0_linear_profile" x1="46" y1="2" x2="-0.3" y2="43.4" gradientUnits="userSpaceOnUse">
+<stop offset="0.01" stop-color="#60A5FA"/>
+<stop offset="0.48" stop-color="#2CBBEF"/>
+<stop offset="0.95" stop-color="#1B4F9C"/>
+</linearGradient>
+</defs>
+</svg>
