@@ -55,3 +55,41 @@ it("leaves the delegation request for the parent agent to dispatch", () => {
     }).text,
   ).toBe(text);
 });
+
+it("keeps only the selected worker span after trimming a model prefix", () => {
+  const prefix = "Use ds: ";
+  const body = "🚀 Cancel @daily and keep @daily";
+  const original = prefix + "  " + body;
+  const start = original.indexOf("@daily");
+  const result = modelTaskInput(
+    original,
+    {
+      status: "resolved",
+      scope: "turn",
+      model_name: "ds",
+      query: "ds",
+      candidates: [],
+      task_offset: prefix.length,
+    },
+    {
+      worker_references: [
+        {
+          task_id: "a",
+          title: "daily",
+          mention_spans: [{ start, end: start + 6 }],
+        },
+      ],
+    },
+  );
+  const shifted = body.indexOf("@daily");
+  expect(result.text).toBe(body);
+  expect(result.additionalKwargs).toMatchObject({
+    worker_references: [
+      {
+        task_id: "a",
+        title: "daily",
+        mention_spans: [{ start: shifted, end: shifted + 6 }],
+      },
+    ],
+  });
+});

@@ -9,6 +9,11 @@ export interface FeaturesResponse {
   };
   run_inputs?: boolean;
   sidebar_run_status?: boolean;
+  tool_approval?: {
+    enabled: boolean;
+    default_mode: "ask" | "auto" | "full";
+    allowed_modes: ("ask" | "auto" | "full")[];
+  };
   agents_api: { enabled: boolean };
   browser_control?: { enabled: boolean };
   mcp_tasks?: { enabled: boolean };

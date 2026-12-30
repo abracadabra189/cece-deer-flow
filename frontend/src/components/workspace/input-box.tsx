@@ -135,6 +135,7 @@ import {
   buildComposerDraftKey,
   clearComposerDraft,
   getSessionComposerDraftStorage,
+  onWorkerDraftReceipt,
   readComposerDraft,
   resolveComposerDraft,
   retireSentComposerDraft,
@@ -156,6 +157,7 @@ import {
   type UploadLimitViolation,
 } from "@/core/uploads";
 import { getFileName } from "@/core/utils/files";
+import { uuid } from "@/core/utils/uuid";
 import {
   appendSpeechTranscript,
   getSpeechRecognitionConstructor,
@@ -350,6 +352,7 @@ function escapeXmlAttribute(value: string) {
 }
 
 export type InputBoxSubmitOptions = {
+  workerRequestId?: string;
   resolvedSelection?: SendMessageOptions["resolvedSelection"];
   additionalKwargs?: Record<string, unknown>;
   additionalInputMessages?: Message[];
@@ -443,6 +446,7 @@ export function InputBox({
   onStop,
   canStopStreaming = true,
   canCreateRuns = true,
+  workerTaskId,
   agentSkillNames,
   agentSkillsLoading = false,
   draftRequest,
@@ -451,6 +455,7 @@ export function InputBox({
   assistantId?: string | null;
   status?: ChatStatus;
   disabled?: boolean;
+  workerTaskId?: string;
   context: Omit<
     AgentThreadContext,
     "thread_id" | "is_plan_mode" | "thinking_enabled" | "subagent_enabled"
@@ -1301,6 +1306,14 @@ export function InputBox({
             : undefined,
         artifactReferences: draft.artifactReferences ?? draftArtifactReferences,
       };
+      const previous = latestDraftRef.current;
+      if (
+        previous?.key === key &&
+        previous.draft.text.trim() === draft.text.trim() &&
+        previous.draft.workerInput
+      ) {
+        draft.workerInput = previous.draft.workerInput;
+      }
       latestDraftRef.current = { key, draft };
       cancelDraftSaveTimer();
       draftSaveGenerationRef.current += 1;
@@ -1371,6 +1384,8 @@ export function InputBox({
 
   useLayoutEffect(() => {
     composerLifetimeRef.current += 1;
+    runInputInFlight.current = false;
+    setRunInputSending(false);
     promptHistoryIndexRef.current = null;
     promptHistoryDraftRef.current = "";
     setTextInput("");
@@ -1399,6 +1414,37 @@ export function InputBox({
   }, [draftKey, flushLatestDraft, invalidateDraftSaveTimer, setTextInput]);
 
   useLayoutEffect(() => {
+    return onWorkerDraftReceipt(({ key, sentTexts, workerInput }) => {
+      const latest = latestDraftRef.current;
+      if (
+        key !== draftKey ||
+        latest?.key !== key ||
+        (workerTaskId && workerTaskId !== workerInput.taskId) ||
+        latest.draft.workerInput?.taskId !== workerInput.taskId ||
+        latest.draft.workerInput.requestId !== workerInput.requestId ||
+        !sentTexts.includes(latest.draft.text) ||
+        latest.draft.text !== textInput.value
+      )
+        return;
+      invalidateDraftSaveTimer();
+      acceptedDraftRef.current = {
+        key,
+        text: latest.draft.text,
+        skillName: null,
+      };
+      pendingDraftSubmissionRef.current = null;
+      latestDraftRef.current = null;
+      setTextInput("");
+    });
+  }, [
+    draftKey,
+    invalidateDraftSaveTimer,
+    setTextInput,
+    textInput.value,
+    workerTaskId,
+  ]);
+
+  useLayoutEffect(() => {
     const handlePageHide = () => flushLatestDraft();
     window.addEventListener("pagehide", handlePageHide);
     return () => window.removeEventListener("pagehide", handlePageHide);
@@ -1424,6 +1470,8 @@ export function InputBox({
     restoredWorkerDraft.current = managedWorkerMode
       ? { key: draftKey, draft: savedDraft }
       : null;
+    if (savedDraft.workerInput)
+      latestDraftRef.current = { key: draftKey, draft: savedDraft };
     const resolvedDraft = resolveComposerDraft(savedDraft, enabledSkillNames);
     const restoredText =
       resolvedDraft.skillName &&
@@ -2037,6 +2085,56 @@ export function InputBox({
     ],
   );
 
+  const submitWorkerMessage = useCallback(
+    async (message: PromptInputMessage) => {
+      if (!workerTaskId || !onSubmit)
+        throw new Error("Worker input is unavailable");
+      const sendingLifetime = composerLifetimeRef.current;
+      // Save before dispatch, including when Queue is clicked before the
+      // debounced draft write. Only this tab, user, thread and task may retry it.
+      const previous = latestDraftRef.current;
+      const saved =
+        previous?.key === draftKey &&
+        previous.draft.text.trim() === message.text
+          ? previous.draft.workerInput
+          : undefined;
+      const workerInput =
+        saved?.taskId === workerTaskId
+          ? saved
+          : { taskId: workerTaskId, requestId: uuid() };
+      invalidateDraftSaveTimer();
+      const draft = {
+        text: textInput.value,
+        skillName: null,
+        workerInput,
+      };
+      latestDraftRef.current = { key: draftKey, draft };
+      writeComposerDraft(getSessionComposerDraftStorage(), draftKey, draft);
+
+      await onSubmit(message, {
+        workerRequestId: workerInput.requestId,
+        onSent: () => {
+          if (composerLifetimeRef.current === sendingLifetime) {
+            invalidateDraftSaveTimer();
+          }
+          retireSentComposerDraft(
+            getSessionComposerDraftStorage(),
+            draftKey,
+            [draft.text],
+            workerInput,
+          );
+        },
+      });
+    },
+    [
+      workerTaskId,
+      onSubmit,
+      draftKey,
+      textInput.value,
+      invalidateDraftSaveTimer,
+    ],
+  );
+
   const handleSubmit = useCallback(
     async (message: PromptInputMessage) => {
       if (managedWorkerMode) {
@@ -2078,14 +2176,18 @@ export function InputBox({
             return Promise.reject(new Error("text-input-required"));
           }
           abortVoiceInput();
+          const lifetime = composerLifetimeRef.current;
           runInputInFlight.current = true;
           setRunInputSending(true);
           try {
-            await onBusySubmit(message.text, runInputMode, []);
+            if (managedWorkerMode) await submitWorkerMessage(message);
+            else await onBusySubmit(message.text, runInputMode, []);
             return;
           } finally {
-            runInputInFlight.current = false;
-            setRunInputSending(false);
+            if (lifetime === composerLifetimeRef.current) {
+              runInputInFlight.current = false;
+              setRunInputSending(false);
+            }
           }
         }
         toast.info(t.inputBox.pleaseWaitStreaming);
@@ -2096,10 +2198,7 @@ export function InputBox({
         return Promise.reject(new Error("Too many worker references."));
       }
       if (managedWorkerMode) {
-        await onSubmit?.(message, {
-          onSent: () =>
-            clearComposerDraft(getSessionComposerDraftStorage(), draftKey),
-        });
+        await submitWorkerMessage(message);
         return;
       }
       abortVoiceInput();
@@ -2195,8 +2294,7 @@ export function InputBox({
       managedWorkerMode,
       inputLocked,
       disabled,
-      onSubmit,
-      draftKey,
+      submitWorkerMessage,
       sidecar,
       t.coordinationTasks.textOnly,
       selectedWorkers.length,

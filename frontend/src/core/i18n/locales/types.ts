@@ -1070,6 +1070,16 @@ export interface Translations {
 
   // Scheduled tasks
   scheduledTasks: {
+    timePreview: {
+      loading: string;
+      failed: string;
+      retry: string;
+      scheduled: string;
+      next: string;
+      random: string;
+      end: string;
+      different: string;
+    };
     scheduleType: { cron: string; once: string; interval: string };
     preset: {
       label: string;
@@ -1895,11 +1905,13 @@ export interface Translations {
       reject: string;
       approveAll: string;
       rejectAll: string;
+      legacyRecovery: string;
       submitDecisions: string;
       reasonLabel: string;
       reasonPlaceholder: string;
       submitFailed: string;
       submitTimeout: string;
+      modeNotAllowed: string;
       featureDisabled: string;
       noPending: string;
     };

@@ -441,8 +441,10 @@ test("leaves a matching reconnect pointer to the SDK without joining twice", asy
   );
 
   unmount();
-  expect(window.sessionStorage.getItem("lg:stream:thread-1")).toBeNull();
-  expect(streamMockState.stop).toHaveBeenCalledTimes(1);
+  expect(window.sessionStorage.getItem("lg:stream:thread-1")).toBe(
+    "run-active",
+  );
+  expect(streamMockState.stop).not.toHaveBeenCalled();
   expect(apiMockState.cancel).not.toHaveBeenCalled();
 });
 

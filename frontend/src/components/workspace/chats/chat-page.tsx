@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { type PromptInputMessage } from "@/components/ai-elements/prompt-input";
+import { Button } from "@/components/ui/button";
 import { ArtifactTrigger } from "@/components/workspace/artifacts";
 import { BrowserTrigger } from "@/components/workspace/browser-view";
 import { WorkerAuthorizationAlert } from "@/components/workspace/coordination/worker-authorization-alert";
@@ -63,7 +64,10 @@ import {
   getCoordinationTaskByThread,
   invalidateWorkerThreadQueries,
   resumeCoordinationTask,
+  submitCoordinationInput,
   useCoordinationTaskByThread,
+  useWorkerTaskInputs,
+  workerApprovalState,
   workerPauseKey,
   workerReplyState,
 } from "@/core/coordination";
@@ -126,14 +130,19 @@ export default function ChatPage() {
   const hasWorkerThreadId = threadId.startsWith("coord-worker-");
   const workerDataEnabled =
     !isNewThread && !isMock && hasPermission(user, PERMISSIONS.RUNS_READ);
-  const [streamingThreadId, setStreamingThreadId] = useState<string | null>(
-    null,
+  const {
+    data: workerTask,
+    error: workerTaskError,
+    refetch: refreshSummary,
+    expectInput,
+  } = useCoordinationTaskByThread(
+    workerDataEnabled && hasWorkerThreadId ? threadId : undefined,
   );
-  const { data: workerTask, error: workerTaskError } =
-    useCoordinationTaskByThread(
-      workerDataEnabled && hasWorkerThreadId ? threadId : undefined,
-      streamingThreadId === threadId,
-    );
+  const {
+    data: taskInputs,
+    error: taskInputsError,
+    refetch: refreshInputs,
+  } = useWorkerTaskInputs(workerTask);
   const workerNotFound =
     workerTaskError instanceof GatewayApiError &&
     workerTaskError.status === 404;
@@ -204,12 +213,12 @@ export default function ChatPage() {
     enabled: !isMock,
   });
   const branchThread = useBranchThread();
-  const mountedRef = useRef(false);
+  const [mounted, setMounted] = useState(false);
   const parentReadyNotifiedRef = useRef(false);
   useSpecificChatMode();
 
   useEffect(() => {
-    mountedRef.current = true;
+    setMounted(true);
   }, []);
 
   // Keep welcome layout in sync when navigating between threads (sidebar
@@ -261,7 +270,6 @@ export default function ChatPage() {
     thread,
     sendMessage,
     sendInput,
-    isStreamActive,
     runInputs,
     canSendInput,
     activeRunId,
@@ -272,8 +280,8 @@ export default function ChatPage() {
     isHistoryLoading,
     hasMoreHistory,
     loadMoreHistory,
-    approvalRequests,
-    hasPendingApproval,
+    approvalRequests: streamApprovals,
+    hasPendingApproval: streamHasPendingApproval,
     submitHitlApproval,
     waitingForInputRunIds,
   } = useThreadStream({
@@ -317,15 +325,20 @@ export default function ChatPage() {
     restInterruptsUpdatedAt: threadMetadata.dataUpdatedAt,
   });
 
-  useEffect(() => {
-    setStreamingThreadId(
-      isManagedWorkerThread && isStreamActive ? threadId : null,
-    );
-  }, [isManagedWorkerThread, isStreamActive, threadId]);
-
   const hasThreadMessages = thread.messages.length > 0;
   const workerExecution = workerTask?.execution;
+  const workerRunId = workerExecution?.run_id;
+  // The task can acknowledge an input before its next run is admitted.
+  useEffect(() => {
+    if (workerRunId) invalidateWorkerThreadQueries(queryClient, threadId);
+  }, [queryClient, threadId, workerRunId, workerExecution?.status]);
   const pendingWorkerInput = workerExecution?.pending_input;
+  const { approvalRequests, approvalExecutionId } = workerApprovalState(
+    workerExecution,
+    streamApprovals,
+  );
+  const hasPendingApproval =
+    streamHasPendingApproval || approvalRequests.length > 0;
   const workerDrafts = useWorkerDrafts();
   const canReply = canCreateRuns && !hasPendingApproval;
   const viewingSearchResult = !!searchParams.get("message");
@@ -425,14 +438,23 @@ export default function ChatPage() {
     }
   }, [projectParam, queryClient, t, threadId]);
 
-  // Submission fence: if a user navigates while model selection or project
-  // creation is open, a stale continuation must not start a run elsewhere.
+  // Submission fence. The cleanup runs when `threadId` changes (conversation
+  // switch on a persisted page — sidebar navigation keeps this component
+  // mounted), when the new-chat project scope changes (the sidebar "New
+  // chat" link can drop `?project=` without a pathname change), when the
+  // worker task changes, or on unmount. A stale project pre-create must
+  // not start a run in the abandoned conversation, and a late worker
+  // receipt must not rewrite the new URL or clear the new composer.
   const submissionEpochRef = useRef(0);
+  const workerFollowUp = useRef<Promise<unknown> | null>(null);
+  const [workerFollowUpBusy, setWorkerFollowUpBusy] = useState(false);
   useEffect(() => {
+    setWorkerFollowUpBusy(false);
     return () => {
       submissionEpochRef.current += 1;
+      workerFollowUp.current = null;
     };
-  }, [projectParam, threadId]);
+  }, [threadId, projectParam, workerTask?.task.id, user?.id]);
 
   const [workerReplyBusy, setWorkerReplyBusy] = useState(false);
   const workerReplyAttempts = useRef(
@@ -493,18 +515,52 @@ export default function ChatPage() {
 
   const handleSubmit = useCallback(
     async (message: PromptInputMessage, options?: InputBoxSubmitOptions) => {
-      if (
-        isManagedWorkerThread &&
-        (!canCreateRuns || workerTask?.waiting_for_input)
-      ) {
-        throw new Error("Worker follow-up is unavailable");
-      }
       const submissionEpoch = submissionEpochRef.current;
       setModelChoiceSummary("");
-      const choice = isManagedWorkerThread
-        ? null
-        : await prepareModelControl(message.text);
-      const modelInput = modelTaskInput(message.text, choice);
+      if (isManagedWorkerThread) {
+        if (
+          !canCreateRuns ||
+          !workerTask ||
+          workerTask.waiting_for_input ||
+          workerFollowUp.current
+        ) {
+          throw new Error("Worker follow-up is unavailable");
+        }
+        const attempt = submitCoordinationInput(workerTask.task.id, {
+          content: message.text,
+          requestId: options?.workerRequestId ?? uuid(),
+        });
+        workerFollowUp.current = attempt;
+        setWorkerFollowUpBusy(true);
+        try {
+          const receipt = await attempt;
+          expectInput(workerTask.task.id, receipt.sequence);
+        } catch (error) {
+          if (workerFollowUp.current === attempt)
+            toast.error(t.coordinationTasks.actionFailed);
+          throw error;
+        } finally {
+          if (workerFollowUp.current === attempt) {
+            workerFollowUp.current = null;
+            setWorkerFollowUpBusy(false);
+          }
+          refreshWorkerTasks();
+          invalidateWorkerThreadQueries(queryClient, threadId);
+        }
+        if (submissionEpochRef.current !== submissionEpoch) {
+          // Retire only the old draft. PromptInput now belongs to another chat.
+          options?.onSent?.();
+          throw new Error("thread-submission-stale");
+        }
+        options?.onSent?.();
+        return;
+      }
+      const choice = await prepareModelControl(message.text);
+      const modelInput = modelTaskInput(
+        message.text,
+        choice,
+        options?.additionalKwargs,
+      );
       if (submissionEpochRef.current !== submissionEpoch)
         throw new Error("thread-submission-stale");
       const runModelContext: Record<string, unknown> = {};
@@ -564,16 +620,15 @@ export default function ChatPage() {
             } as const);
         setModelChoiceSummary(`${scopeLabel[choice.scope!]} · ${label}`);
       } else setModelChoiceSummary("");
-      const scopedOptions =
-        !isManagedWorkerThread && currentKnowledgeScopeSnapshot
-          ? {
-              ...options,
-              additionalKwargs: {
-                ...options?.additionalKwargs,
-                [KNOWLEDGE_SCOPE_KEY]: currentKnowledgeScopeSnapshot,
-              },
-            }
-          : options;
+      const scopedOptions = currentKnowledgeScopeSnapshot
+        ? {
+            ...options,
+            additionalKwargs: {
+              ...options?.additionalKwargs,
+              [KNOWLEDGE_SCOPE_KEY]: currentKnowledgeScopeSnapshot,
+            },
+          }
+        : options;
       if (
         choice?.scope === "turn" &&
         !modelInput.text &&
@@ -629,8 +684,10 @@ export default function ChatPage() {
     [
       currentKnowledgeScopeSnapshot,
       isManagedWorkerThread,
+      expectInput,
+      queryClient,
       refreshWorkerTasks,
-      workerTask?.waiting_for_input,
+      workerTask,
       canCreateRuns,
       sendMessage,
       threadId,
@@ -641,6 +698,7 @@ export default function ChatPage() {
       projectParam,
       setThreadId,
       setIsNewThread,
+      t.coordinationTasks.actionFailed,
     ],
   );
   const externalAskIdsRef = useRef(new Set<string>());
@@ -992,6 +1050,7 @@ export default function ChatPage() {
                     enableConversationQuotes={!isManagedWorkerThread}
                     tokenUsageInlineMode="off"
                     approvalRequests={approvalRequests}
+                    approvalExecutionId={approvalExecutionId}
                     approvalMetadataLoading={
                       hasPendingApproval && approvalRequests.length === 0
                     }
@@ -1114,10 +1173,31 @@ export default function ChatPage() {
                       />
                     </div>
                   )}
-                  {mountedRef.current ? (
+                  {mounted ? (
                     <div className="chat-composer-shell relative w-full">
+                      {workerTask && (workerTaskError ?? taskInputsError) && (
+                        <div
+                          role="alert"
+                          className="text-muted-foreground mb-2 flex items-center gap-2 px-3 text-sm"
+                        >
+                          {t.coordinationTasks.loadFailed}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              void (workerTaskError
+                                ? refreshSummary()
+                                : refreshInputs())
+                            }
+                          >
+                            {t.coordinationTasks.retry}
+                          </Button>
+                        </div>
+                      )}
                       <ThreadRunInputs
                         inputs={runInputs}
+                        taskInputs={taskInputs}
                         threadId={isNewThread || isMock ? undefined : threadId}
                         isRunning={thread.isLoading}
                         canCreate={
@@ -1170,11 +1250,13 @@ export default function ChatPage() {
                           managedWorkerMode={isManagedWorkerThread}
                           inputLocked={
                             hasPendingApproval ||
+                            workerFollowUpBusy ||
                             workerAuthorizationRequired ||
                             workerTask?.waiting_for_input
                           }
                           isWelcomeMode={isWelcomeMode}
                           threadId={threadId}
+                          workerTaskId={workerTask?.task.id}
                           projectId={
                             isManagedWorkerThread
                               ? undefined

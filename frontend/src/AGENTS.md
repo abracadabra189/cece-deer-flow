@@ -1,5 +1,11 @@
 ### Data Flow
 
+See [leaving a chat](../docs/conversation-ui-ownership.md#leaving-a-chat)
+for cancellation of queued reads and the final history read. An expanded
+managed worker queues follow-ups through its task input endpoint, even
+when streaming ends during a retry. Preserve the draft's task and request
+IDs until an acknowledgement or a text change.
+
 Scope local-turn ordering to `displayThreadId ?? threadId`, the displayed
 conversation identity. Confirming a new chat changes the SDK `threadId` from
 undefined to its existing display ID; preserve the human anchor across that

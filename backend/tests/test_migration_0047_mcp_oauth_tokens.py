@@ -21,12 +21,15 @@ from deerflow.persistence.mcp_oauth_tokens import McpOAuthTokenRow
 from deerflow.persistence.postgres_schema import build_asyncpg_connect_args
 
 REVISION = "0047_mcp_oauth_tokens"
-HEAD = "cece_merge_0070_20261228"
+HEAD = "cece_merge_0072_20261230"
+CECE_0070_HEAD = "cece_merge_0070_20261228"
+CRON_CURSOR_REVISION = "0072_scheduled_cron_cursor"
 CECE_0067_HEAD = "cece_merge_0067_20261214"
 CECE_0064_HEAD = "cece_merge_0064_20261201"
 CHANNEL_ORIGIN_REVISION = "0064_coordination_channel_origin"
 CECE_COMPAT_REVISION = "cece_merge_0060_20261125"
-UPSTREAM_HEAD = "0070_group_shared_agents"
+BATCH_CLAIM_ORDER_REVISION = "0071_batch_claim_order_index"
+GROUP_SHARED_AGENTS_REVISION = "0070_group_shared_agents"
 BATCH_RECOVERY_REVISION = "0069_batch_recovery"
 COORDINATION_PARENT_THREAD_REVISION = "0068_coordination_parent_thread"
 PROVIDER_BACKOFF_REVISION = "0067_batch_item_provider_backoff"
@@ -63,13 +66,16 @@ pytestmark = pytest.mark.asyncio
 async def test_0047_remains_in_the_single_migration_chain(monkeypatch):
     script = ScriptDirectory(str(bootstrap._MIGRATIONS_DIR))
     assert script.get_heads() == [HEAD]
-    assert set(script.get_revision(HEAD).down_revision) == {UPSTREAM_HEAD, CECE_0067_HEAD}
+    assert set(script.get_revision(HEAD).down_revision) == {CRON_CURSOR_REVISION, CECE_0070_HEAD}
+    assert set(script.get_revision(CECE_0070_HEAD).down_revision) == {GROUP_SHARED_AGENTS_REVISION, CECE_0067_HEAD}
     assert set(script.get_revision(CECE_0067_HEAD).down_revision) == {CECE_0064_HEAD, PROVIDER_BACKOFF_REVISION}
     assert set(script.get_revision(CECE_0064_HEAD).down_revision) == {CHANNEL_ORIGIN_REVISION, CECE_COMPAT_REVISION}
     assert script.get_current_head() == HEAD
     monkeypatch.setattr(bootstrap, "_HEAD_REVISION", None)
     assert bootstrap._get_head_revision() == HEAD
-    assert script.get_revision(UPSTREAM_HEAD).down_revision == BATCH_RECOVERY_REVISION
+    assert script.get_revision(CRON_CURSOR_REVISION).down_revision == BATCH_CLAIM_ORDER_REVISION
+    assert script.get_revision(BATCH_CLAIM_ORDER_REVISION).down_revision == GROUP_SHARED_AGENTS_REVISION
+    assert script.get_revision(GROUP_SHARED_AGENTS_REVISION).down_revision == BATCH_RECOVERY_REVISION
     assert script.get_revision(BATCH_RECOVERY_REVISION).down_revision == COORDINATION_PARENT_THREAD_REVISION
     assert script.get_revision(COORDINATION_PARENT_THREAD_REVISION).down_revision == PROVIDER_BACKOFF_REVISION
     assert script.get_revision(PROVIDER_BACKOFF_REVISION).down_revision == COORD_TASK_LIST_INDEX_REVISION
