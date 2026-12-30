@@ -85,6 +85,39 @@ describe("HITL approval interrupt state", () => {
     expect(parse("\u200b")?.legacyToolCallIds).toBeUndefined();
   });
 
+  it("allows only decisions shared by the full batch and blocks mixed legacy pauses", () => {
+    const other = {
+      ...request,
+      request_id: "other",
+      actions: [
+        { ...request.actions[0]!, tool_call_id: "third", request_id: "other" },
+      ],
+      pending_tool_call_ids: ["third"],
+      allowed_decisions: ["reject"],
+    };
+    const state = (value: unknown) =>
+      deriveHitlApprovalState({
+        liveInterrupt: { value: request },
+        restInterrupts: { task: [{ value: request }, { value }] },
+        historyLoading: false,
+        next: [],
+        answeredRequestIds: new Set(),
+      });
+    expect(state(other).requests).toMatchObject([
+      {
+        allowed_decisions: ["reject"],
+        pending_tool_call_ids: ["call-1", "call-2", "third"],
+      },
+    ]);
+    const mixed = state({
+      ...other,
+      actions: [{ ...other.actions[0], tool_call_id: null }],
+      pending_tool_call_ids: [null],
+    });
+    expect(mixed.requests).toEqual([]);
+    expect(mixed.hasPendingApproval).toBe(true);
+  });
+
   it("preserves original legacy identities from polling through SDK resume", () => {
     const value = {
       ...request,

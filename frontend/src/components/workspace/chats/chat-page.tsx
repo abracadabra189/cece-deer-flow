@@ -71,6 +71,7 @@ import {
   workerPauseKey,
   workerReplyState,
 } from "@/core/coordination";
+import type { WorkerReferencePayload } from "@/core/coordination/references";
 import {
   useBrowserControlEnabled,
   useKnowledgeBaseEnabled,
@@ -871,7 +872,11 @@ export default function ChatPage() {
     [regenerateMessage, threadId],
   );
   const handleEditAndRegenerate = useCallback(
-    (messageId: string, replacementText: string) => {
+    (
+      messageId: string,
+      replacementText: string,
+      workerReferences?: WorkerReferencePayload[],
+    ) => {
       const source = thread.messages.find(
         (message) => message.id === messageId,
       );
@@ -879,12 +884,18 @@ export default function ChatPage() {
       // Keep structured skills attached when editing the question alone.
       const skillMetadata =
         source && editedSkillMetadata(source, replacementText);
-      return editAndRegenerateMessage(threadId, messageId, replacementText, {
-        ...(currentKnowledgeScopeSnapshot
-          ? { [KNOWLEDGE_SCOPE_KEY]: currentKnowledgeScopeSnapshot }
-          : {}),
-        ...skillMetadata,
-      });
+      return editAndRegenerateMessage(
+        threadId,
+        messageId,
+        replacementText,
+        {
+          ...(currentKnowledgeScopeSnapshot
+            ? { [KNOWLEDGE_SCOPE_KEY]: currentKnowledgeScopeSnapshot }
+            : {}),
+          ...skillMetadata,
+        },
+        workerReferences,
+      );
     },
     [
       currentKnowledgeScopeSnapshot,

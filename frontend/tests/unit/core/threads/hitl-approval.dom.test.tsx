@@ -149,6 +149,64 @@ afterEach(() => {
   rs.unstubAllGlobals();
 });
 
+test.each(["immediate", "late"])(
+  "a %s receipt retires all requests in one approval batch",
+  async (receipt) => {
+    const { HITL_APPROVAL_ACCEPTANCE_TIMEOUT_MS, useThreadStream } =
+      await import("@/core/threads/hooks");
+    if (receipt === "late") {
+      rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      mocks.submit.mockImplementation(async () => undefined);
+    }
+    mocks.interrupt = { value: [request, secondRequest] };
+    const { result } = renderHook(
+      () =>
+        useThreadStream({
+          context: DEFAULT_LOCAL_SETTINGS.context,
+          threadId: "thread-1",
+        }),
+      { wrapper },
+    );
+    await act(async () => undefined);
+    expect(result.current.approvalRequests).toHaveLength(1);
+    const combined = result.current.approvalRequests[0]!;
+    expect(combined.pending_tool_call_ids).toEqual(["call-1", "call-2"]);
+    const responses = createHitlApprovalResponses(combined, {
+      "call-1": "approve",
+      "call-2": "reject",
+    })!;
+    expect(responses.map((r) => r.request_id)).toEqual([
+      request.request_id,
+      secondRequest.request_id,
+    ]);
+    await act(async () => {
+      const submission = result.current.submitHitlApproval(
+        "thread-1",
+        combined,
+        responses,
+      );
+      if (receipt === "late")
+        await rs.advanceTimersByTimeAsync(HITL_APPROVAL_ACCEPTANCE_TIMEOUT_MS);
+      expect(await submission).toBe(receipt === "immediate");
+    });
+    expect(mocks.submit).toHaveBeenCalledTimes(1);
+    expect(mocks.submit).toHaveBeenCalledWith(
+      null,
+      expect.objectContaining({
+        command: { resume: { responses } },
+      }),
+    );
+    if (receipt === "late") {
+      expect(result.current.approvalRequests).toEqual([combined]);
+      await act(async () => {
+        streamCallbacks().onCreated({ thread_id: "thread-1", run_id: "late" });
+      });
+    }
+    expect(result.current.approvalRequests).toEqual([]);
+    expect(result.current.hasPendingApproval).toBe(false);
+  },
+);
+
 test("legacy resume sends the original ordered IDs and rejects any mixed batch", async () => {
   const ids = [null, "shared", "shared"];
   mocks.interrupt = {

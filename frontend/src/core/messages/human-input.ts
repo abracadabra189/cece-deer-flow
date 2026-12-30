@@ -94,6 +94,8 @@ export type HitlApprovalRequest = {
   pending_tool_call_ids: string[];
   /** Original v1 wire IDs. Positional keys are only for rendering this batch. */
   legacyToolCallIds?: (string | null)[];
+  /** Local identifiers of the individual pauses represented by one card. */
+  batchRequestIds?: string[];
   transport?: "live";
   run_id?: string;
   agent_id?: string;

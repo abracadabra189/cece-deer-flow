@@ -46,6 +46,10 @@ const mocks = rs.hoisted(() => ({
       options?: InputBoxSubmitOptions,
     ) => Promise<void>
   >(async () => undefined),
+  editAndRegenerateMessage: rs.fn(async () => true),
+  onEdit: undefined as React.ComponentProps<
+    typeof MessageList
+  >["onEditAndRegenerateMessage"],
   sendInput: rs.fn(async () => undefined),
   submitHitlApproval: rs.fn(async () => true),
   stop: rs.fn(async () => undefined),
@@ -130,6 +134,7 @@ rs.mock("@/core/threads/hooks", () => {
         runInputs: [],
         canSendInput: mocks.streaming,
         sendMessage: mocks.sendMessage,
+        editAndRegenerateMessage: mocks.editAndRegenerateMessage,
         sendInput: mocks.sendInput,
       };
     },
@@ -207,14 +212,17 @@ rs.mock("@/components/workspace/chats/use-mark-open-thread-read", () => ({
 }));
 rs.mock("@/components/workspace/messages", () => ({
   MESSAGE_LIST_DEFAULT_PADDING_BOTTOM: 24,
-  MessageList: (props: React.ComponentProps<typeof MessageList>) => (
-    <div
-      data-testid="chat-messages"
-      data-quotes={props.enableConversationQuotes ?? true}
-    >
-      <MessageList {...props} />
-    </div>
-  ),
+  MessageList: (props: React.ComponentProps<typeof MessageList>) => {
+    mocks.onEdit = props.onEditAndRegenerateMessage;
+    return (
+      <div
+        data-testid="chat-messages"
+        data-quotes={props.enableConversationQuotes ?? true}
+      >
+        <MessageList {...props} />
+      </div>
+    );
+  },
 }));
 rs.mock("@/components/workspace/messages/virtual-message-list", () => ({
   VirtualMessageList: ({
@@ -234,6 +242,8 @@ afterEach(() => {
   window.sessionStorage.clear();
   mocks.fetch.mockReset();
   mocks.sendMessage.mockClear();
+  mocks.editAndRegenerateMessage.mockClear();
+  mocks.onEdit = undefined;
   mocks.sendInput.mockClear();
   mocks.submitHitlApproval.mockClear();
   mocks.stop.mockClear();
@@ -1861,6 +1871,27 @@ it("disables approval and clarification card submission when runs cannot be crea
       name: enUS.humanInput.approval.approveAll,
     }).disabled,
   ).toBe(true);
+});
+
+it("forwards the selected worker or an explicit removal when editing a message", async () => {
+  showChat("ordinary-thread");
+  const selected = [
+    {
+      task_id: "worker-b",
+      title: "Review",
+      mention_spans: [{ start: 8, end: 15 }],
+    },
+  ];
+  for (const references of [selected, []]) {
+    await mocks.onEdit!("human-1", "@Review @Review", references);
+    expect(mocks.editAndRegenerateMessage).toHaveBeenLastCalledWith(
+      "ordinary-thread",
+      "human-1",
+      "@Review @Review",
+      expect.anything(),
+      references,
+    );
+  }
 });
 
 it("passes the metadata timestamp to approval reconciliation in ordinary chats", () => {

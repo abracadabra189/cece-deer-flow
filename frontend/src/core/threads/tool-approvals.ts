@@ -3,6 +3,8 @@ import { useContext } from "react";
 
 import { AuthQueryScopeContext } from "@/core/auth/query-scope";
 import { fetchFeatures, type FeaturesResponse } from "@/core/features/api";
+import type { HitlApprovalRequest } from "@/core/messages/human-input";
+
 export type ApprovalMode = "ask" | "auto" | "full";
 export type ToolApprovalFeature = NonNullable<
   FeaturesResponse["tool_approval"]
@@ -58,4 +60,28 @@ export function useToolApprovalFeature(enabled = true) {
     retry: false,
     staleTime: 60_000,
   });
+}
+
+export function combineNativeApprovals(
+  requests: HitlApprovalRequest[],
+): HitlApprovalRequest[] {
+  if (requests.length < 2) return requests;
+  // Recovery is only valid for a single persisted v1 pause.
+  if (requests.some((request) => request.legacyToolCallIds)) return [];
+  const first = requests[0]!;
+  return [
+    {
+      ...first,
+      batchRequestIds: requests.map((request) => request.request_id),
+      actions: requests.flatMap((request) => request.actions),
+      pending_tool_call_ids: requests.flatMap(
+        (request) => request.pending_tool_call_ids,
+      ),
+      allowed_decisions: first.allowed_decisions.filter((decision) =>
+        requests.every((request) =>
+          request.allowed_decisions.includes(decision),
+        ),
+      ),
+    },
+  ];
 }

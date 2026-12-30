@@ -110,6 +110,7 @@ import {
   threadTokenUsageQueryKey,
 } from "./token-usage";
 import {
+  combineNativeApprovals,
   TOOL_APPROVAL_FEATURE_KEY,
   useToolApprovalFeature,
   withEffectiveApprovalMode,
@@ -193,9 +194,12 @@ type PausedRunContext = {
   conversationReferences?: string[];
 };
 
-type PendingApprovalSubmission = {
+type ApprovalBatch = {
   threadId: string;
-  requestId: string;
+  requestIds: ReadonlySet<string>;
+};
+
+type PendingApprovalSubmission = ApprovalBatch & {
   resolve: (accepted: boolean) => void;
   timeout: number | undefined;
 };
@@ -224,7 +228,7 @@ export function deriveHitlApprovalState({
     (request) => !answeredRequestIds.has(request.request_id),
   );
   return {
-    requests: pendingRequests,
+    requests: combineNativeApprovals(pendingRequests),
     hasPendingApproval:
       pendingRequests.length > 0 ||
       ((historyLoading || restInterruptsError) &&
@@ -2496,10 +2500,7 @@ export function useThreadStream({
   const pendingApprovalSubmissionRef = useRef<PendingApprovalSubmission | null>(
     null,
   );
-  const timedOutApprovalSubmissionRef = useRef<{
-    threadId: string;
-    requestId: string;
-  } | null>(null);
+  const timedOutApprovalSubmissionRef = useRef<ApprovalBatch | null>(null);
   const liveInterruptRef = useRef<unknown>(undefined);
   const restInterruptsRef = useRef<unknown>(restInterrupts);
   restInterruptsRef.current = restInterrupts;
@@ -2617,7 +2618,7 @@ export function useThreadStream({
       return;
     }
     const stillPending = extractHitlApprovalRequests(restInterrupts).some(
-      (request) => request.request_id === timedOutApproval.requestId,
+      (request) => timedOutApproval.requestIds.has(request.request_id),
     );
     if (!stillPending) {
       timedOutApprovalSubmissionRef.current = null;
@@ -2796,22 +2797,22 @@ export function useThreadStream({
       recordLiveInterruptSeq(meta.thread_id, nextThreadInterruptSeq());
       const pendingApproval = pendingApprovalSubmissionRef.current;
       const timedOutApproval = timedOutApprovalSubmissionRef.current;
-      const acceptedRequestId =
+      const acceptedRequestIds =
         pendingApproval?.threadId === meta.thread_id
-          ? pendingApproval.requestId
+          ? pendingApproval.requestIds
           : timedOutApproval?.threadId === meta.thread_id
-            ? timedOutApproval.requestId
+            ? timedOutApproval.requestIds
             : null;
       if (pendingApproval?.threadId === meta.thread_id) {
         settlePendingApproval(true);
       }
-      if (acceptedRequestId) {
+      if (acceptedRequestIds) {
         timedOutApprovalSubmissionRef.current = null;
         setAnsweredApprovalState((current) => {
           const requestIds = new Set(
             current.threadId === meta.thread_id ? current.requestIds : [],
           );
-          requestIds.add(acceptedRequestId);
+          for (const id of acceptedRequestIds) requestIds.add(id);
           return { threadId: meta.thread_id, requestIds };
         });
       }
@@ -3847,10 +3848,14 @@ export function useThreadStream({
         });
       if (!valid || responseIds.size !== expected.size) return false;
 
+      const requestIds = new Set(
+        request.batchRequestIds ?? [request.request_id],
+      );
       const timedOutApproval = timedOutApprovalSubmissionRef.current;
       if (
         timedOutApproval?.threadId === threadId &&
-        timedOutApproval.requestId !== request.request_id
+        (timedOutApproval.requestIds.size !== requestIds.size ||
+          [...requestIds].some((id) => !timedOutApproval.requestIds.has(id)))
       ) {
         // Without a request ID echo, a different resume cannot safely share
         // the thread until the timed-out request resolves or disappears.
@@ -3868,7 +3873,7 @@ export function useThreadStream({
       });
       const submission: PendingApprovalSubmission = {
         threadId,
-        requestId: request.request_id,
+        requestIds,
         resolve: resolveAccepted,
         timeout: undefined,
       };
@@ -3876,10 +3881,7 @@ export function useThreadStream({
       try {
         submission.timeout = window.setTimeout(() => {
           if (pendingApprovalSubmissionRef.current === submission) {
-            timedOutApprovalSubmissionRef.current = {
-              threadId,
-              requestId: request.request_id,
-            };
+            timedOutApprovalSubmissionRef.current = { threadId, requestIds };
             toast.error(t.humanInput.approval.submitTimeout);
             void stopThread().catch((error: unknown) => {
               toast.error(getStreamErrorToastMessage(error, t));
@@ -3920,7 +3922,7 @@ export function useThreadStream({
       } catch (error) {
         if (
           timedOutApprovalSubmissionRef.current?.threadId === threadId &&
-          timedOutApprovalSubmissionRef.current.requestId === request.request_id
+          timedOutApprovalSubmissionRef.current.requestIds === requestIds
         ) {
           timedOutApprovalSubmissionRef.current = null;
         }
