@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  CopyIcon,
   MessageSquareTextIcon,
   PencilIcon,
   QuoteIcon,
@@ -18,6 +19,7 @@ import {
   type SourceSelection,
 } from "@/core/artifacts/selection";
 import { readArtifactSelection } from "@/core/artifacts/selection-dom";
+import { writeTextToClipboard } from "@/core/clipboard";
 import { useI18n } from "@/core/i18n/hooks";
 import { uuid } from "@/core/utils/uuid";
 
@@ -41,6 +43,20 @@ export function useArtifactSelection(options: {
 }) {
   const { t } = useI18n();
   const sidecar = useMaybeSidecar();
+  const pending = sidecar?.artifactEdit;
+  const edit =
+    pending &&
+    pending.filepath === options.filepath &&
+    pending.threadId === options.threadId &&
+    pending.ownerId === options.ownerId
+      ? pending
+      : null;
+  const clearEdit = sidecar?.clearArtifactEdit;
+  const editId = edit?.id;
+  useEffect(() => {
+    if (editId) return () => clearEdit?.(editId);
+  }, [editId, clearEdit]);
+
   const [selection, setSelection] = useState<Selection | null>(null);
   useEffect(() => {
     setSelection(null);
@@ -97,6 +113,32 @@ export function useArtifactSelection(options: {
         selection.exact ?? selection.range,
       )
     : null;
+  const [markedRange, setMarkedRange] = useState<Range | null>(null);
+  useEffect(() => {
+    if (!editId || !markedRange) return;
+    const range = markedRange;
+    const marker = "cece-rewrite-selection";
+    if (typeof Highlight !== "undefined" && CSS.highlights)
+      CSS.highlights.set(marker, new Highlight(range));
+    const frame = requestAnimationFrame(() => {
+      const node = range.startContainer.parentElement;
+      const viewport = node?.closest(
+        '[data-testid="artifact-markdown-preview"]',
+      );
+      if (!viewport) return;
+      const rect = range.getBoundingClientRect();
+      const bounds = viewport.getBoundingClientRect();
+      if (rect.bottom > bounds.bottom || rect.top < bounds.top)
+        viewport.scrollTop +=
+          rect.top -
+          bounds.top -
+          Math.max(8, (bounds.height - rect.height) / 2);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      if (typeof CSS !== "undefined") CSS.highlights?.delete(marker);
+    };
+  }, [editId, markedRange]);
   const rewrite = () => {
     if (
       !selection?.exact ||
@@ -106,6 +148,10 @@ export function useArtifactSelection(options: {
       !options.revision
     )
       return;
+    const native = window.getSelection();
+    setMarkedRange(
+      native?.rangeCount ? native.getRangeAt(0).cloneRange() : null,
+    );
     sidecar.beginArtifactEdit({
       id: uuid(),
       context,
@@ -120,6 +166,7 @@ export function useArtifactSelection(options: {
   };
 
   return {
+    edit,
     onTextSelection:
       options.enabled && sidecar
         ? (container: HTMLElement) =>
@@ -138,13 +185,13 @@ export function useArtifactSelection(options: {
       });
     },
     toolbar:
-      selection && context && sidecar && options.enabled
+      !edit && selection && context && sidecar && options.enabled
         ? createPortal(
             <div
               role="toolbar"
               aria-label={t.sidecar.reference}
               data-testid="artifact-selection-toolbar"
-              className="bg-popover text-popover-foreground fixed z-50 flex max-w-[calc(100vw-16px)] flex-wrap gap-1 rounded-lg border p-1 shadow-lg"
+              className="cecemate-workspace-popup fixed z-50 flex max-w-[calc(100vw-16px)] flex-wrap gap-1 rounded-lg border border-slate-200 bg-white p-1 text-slate-800 shadow-lg"
               style={{
                 left: Math.max(
                   8,
@@ -178,6 +225,24 @@ export function useArtifactSelection(options: {
               >
                 <MessageSquareTextIcon />
                 {t.sidecar.askInSideChat}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={async () => {
+                  try {
+                    if (!(await writeTextToClipboard(selection.text))) {
+                      toast.error(t.clipboard.failedToCopyToClipboard);
+                      return;
+                    }
+                    dismiss();
+                  } catch {
+                    toast.error(t.clipboard.failedToCopyToClipboard);
+                  }
+                }}
+              >
+                <CopyIcon />
+                复制
               </Button>
               {options.editable && (
                 <Button

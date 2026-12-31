@@ -2861,6 +2861,10 @@ html.cecemate-sidebar-resizing * {
   padding: 0;
 }
 
+::highlight(cece-rewrite-selection) {
+  background-color: #d9e8ff;
+  color: #143f78;
+}
 .cecemate-workspace-popup {
   --background: #fff;
   --popover: #fff;

@@ -72,18 +72,9 @@ export function SidecarProvider({
   const [open, setOpen] = useState(false);
   const [artifactEdit, setArtifactEdit] =
     useState<ArtifactSelectionEdit | null>(null);
-  const clearArtifactEdit = useCallback(
-    (id?: string) => {
-      if (id && artifactEdit?.id !== id) return;
-      setArtifactEdit(null);
-      setActiveReferences((references) =>
-        references.filter(
-          (reference) => reference.context !== artifactEdit?.context,
-        ),
-      );
-    },
-    [artifactEdit],
-  );
+  const clearArtifactEdit = useCallback((id?: string) => {
+    setArtifactEdit((current) => (id && current?.id !== id ? current : null));
+  }, []);
   const [activeReferences, setActiveReferences] = useState<SidecarReference[]>(
     [],
   );
@@ -218,13 +209,9 @@ export function SidecarProvider({
     [createReference],
   );
 
-  const beginArtifactEdit = useCallback(
-    (edit: ArtifactSelectionEdit) => {
-      setArtifactEdit(edit);
-      openContext(edit.context);
-    },
-    [openContext],
-  );
+  // The rewrite dock shares the side conversation transport, without taking
+  // over the right panel or consuming pending side-chat references.
+  const beginArtifactEdit = setArtifactEdit;
 
   const clearConversationQuotes = useCallback((ids?: number[]) => {
     if (!ids) {

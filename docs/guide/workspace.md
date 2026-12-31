@@ -91,6 +91,15 @@ with references. A draft restored by undo survives an older send of identical
 text. Polishing preserves the field or keeps the original draft if the rewrite
 cannot identify it. Choosing a new template cancels the current polish request.
 
+### CeCeMate chat controls
+
+- Select text in a Markdown preview or text source to copy, quote or ask a
+  side question. **AI 改写** needs an exact editable source range. For text
+  spanning formatting, select the original source. Review the proposed
+  change under the preview, then choose **替换原文** to update the draft.
+  Save explicitly to write it. If the source changed, reselect the passage
+  from the current version.
+
 ### Skill mentions in CeCeMate
 
 Select a skill with `@` to show it as a chip in the sent message. The chat

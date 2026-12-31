@@ -44,7 +44,7 @@ function Source() {
 function Panels() {
   const sidecar = useSidecar();
   // The real workspace uses one right-hand panel: opening side chat unmounts
-  // ArtifactFileDetail. The edit must survive that transition.
+  // ArtifactFileDetail. Rewrites must leave it open.
   return (
     <>
       {!sidecar.open && <Source />}
@@ -73,11 +73,11 @@ function App({ threadId = "thread" }: { threadId?: string }) {
   );
 }
 
-test("a rewrite survives the source panel unmount, then clears on chat navigation", () => {
+test("a rewrite keeps the source panel mounted, then clears on chat navigation", () => {
   const app = render(<App />);
   fireEvent.click(screen.getByText("Select passage"));
   fireEvent.click(screen.getByRole("button", { name: "Rewrite selection" }));
-  expect(screen.queryByText("Select passage")).toBeNull();
+  expect(screen.getByText("Select passage")).toBeDefined();
   expect(screen.getByTestId("target").textContent).toBe("/report.md:L1-L1");
   app.rerender(<App threadId="another-thread" />);
   expect(screen.getByTestId("target").textContent).toBe("none");

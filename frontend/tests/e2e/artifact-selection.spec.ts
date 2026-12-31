@@ -118,18 +118,20 @@ test("artifact quotes retain the selected source line in the conversation", asyn
   });
   await page
     .getByTestId("artifact-selection-toolbar")
-    .getByRole("button", { name: "Add to conversation" })
+    .getByRole("button", { name: /^(Add to conversation|添加到对话)$/ })
     .click();
-  const composer = page.getByPlaceholder(/How can I assist you/i);
+  const composer = page.locator('[contenteditable="true"]:visible').first();
   const form = composer.locator("xpath=ancestor::form");
-  await expect(form).toContainText("selected text fragment");
+  await expect(form).toContainText(/selected text fragment|已选文本片段/);
   let submitted: unknown;
   await page.route("**/api/langgraph/threads/*/runs/stream", (route) => {
     submitted = route.request().postDataJSON();
     return handleRunStream(route);
   });
   await composer.fill("Explain this figure");
-  await form.getByRole("button", { name: "Send", exact: true }).click();
+  await form
+    .getByRole("button", { name: /^(Send|发送)$/, exact: true })
+    .click();
   await expect
     .poll(() => JSON.stringify(submitted))
     .toContain(`${filepath}:L5-L5`);
@@ -161,45 +163,35 @@ test("rewriting changes only the selection after review, then uses revision-chec
   await select(page, selected);
   await page
     .getByTestId("artifact-selection-toolbar")
-    .getByRole("button", { name: "Rewrite selection" })
+    .getByRole("button", { name: /^(Rewrite selection|AI 改写)$/ })
     .click();
   const review = page.getByTestId("artifact-rewrite-review");
   await expect(review).toContainText(`${filepath}:L5-L5`);
-  await expect(
-    review.getByRole("button", { name: "Review replacement" }),
-  ).toBeDisabled();
-  const composer = page.getByPlaceholder(/deeper follow-up/i);
-  await composer.fill("Make the wording simpler");
-  await composer
-    .locator("xpath=ancestor::form")
-    .getByRole("button", { name: "Rewrite selection", exact: true })
-    .click();
-  await expect(
-    review.getByRole("button", { name: "Review replacement" }),
-  ).toBeEnabled();
+  await expect(page.getByTestId("artifact-markdown-preview")).toBeVisible();
+  await expect(review).toContainText(selected);
+  await review
+    .getByRole("textbox", { name: "改写要求" })
+    .fill("Make the wording simpler");
+  await review.getByRole("button", { name: "发送改写要求" }).click();
+  await expect(review.getByLabel(/Replacement|替换内容/)).toHaveValue(
+    "Revenue increased by one fifth.",
+  );
   expect(JSON.stringify(submitted)).toContain("artifact_selection_edit");
   expect(JSON.stringify(submitted)).toContain(selected);
   expect(writes).toHaveLength(0);
-  await review.getByRole("button", { name: "Review replacement" }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByLabel("Selected passage")).toHaveValue(selected);
-  await expect(dialog.getByLabel("Replacement", { exact: true })).toHaveValue(
-    "Revenue increased by one fifth.",
+  await expect(page.getByTestId("artifact-markdown-preview")).toContainText(
+    selected,
   );
-  await expect(dialog).toHaveCSS("opacity", "1");
   await page.screenshot({
     path: testInfo.outputPath("artifact-rewrite-review.png"),
     fullPage: true,
   });
-  await dialog.getByRole("button", { name: "Apply to draft" }).click();
-  await expect(page.locator("#artifacts .cm-content")).toContainText(
+  await review.getByRole("button", { name: "替换原文" }).click();
+  await expect(page.getByTestId("artifact-markdown-preview")).toContainText(
     "Revenue increased by one fifth.",
   );
   expect(writes).toHaveLength(0);
-  await page
-    .locator("#artifacts")
-    .getByRole("button", { name: "Save", exact: true })
-    .click();
+  await page.getByRole("button", { name: /^(Save|保存)$/ }).click();
   await expect.poll(() => writes.length).toBe(1);
   expect(writes[0]).toEqual({
     content: original.replace(selected, "Revenue increased by one fifth."),
@@ -214,7 +206,7 @@ test("repeated paragraphs use source offsets of the selected occurrence", async 
   await select(page, selected, 1);
   await page
     .getByTestId("artifact-selection-toolbar")
-    .getByRole("button", { name: "Rewrite selection" })
+    .getByRole("button", { name: /^(Rewrite selection|AI 改写)$/ })
     .click();
   await expect(page.getByTestId("artifact-rewrite-review")).toContainText(
     `${filepath}:L9-L9`,
@@ -225,15 +217,15 @@ test("source editor selections carry exact offsets and line ranges", async ({
   page,
 }) => {
   await setup(page);
-  await page.locator("#artifacts").getByLabel("View source").click();
-  const editor = page.locator("#artifacts .cm-content");
+  await page.getByRole("button", { name: /View source|查看原始文件/ }).click();
+  const editor = page.locator(".cm-content:visible");
   await editor.click();
   await editor.press("x");
   await expect(editor).not.toContainText("x");
   await editor.press("ControlOrMeta+a");
   await page
     .getByTestId("artifact-selection-toolbar")
-    .getByRole("button", { name: "Rewrite selection" })
+    .getByRole("button", { name: /^(Rewrite selection|AI 改写)$/ })
     .click();
   await expect(page.getByTestId("artifact-rewrite-review")).toContainText(
     `${filepath}:L1-L7`,
@@ -260,12 +252,16 @@ test("formatted text can be quoted without guessing a replacement span", async (
     });
   const toolbar = page.getByTestId("artifact-selection-toolbar");
   await expect(
-    toolbar.getByRole("button", { name: "Rewrite selection" }),
+    toolbar.getByRole("button", { name: /^(Rewrite selection|AI 改写)$/ }),
   ).toBeDisabled();
-  await toolbar.getByRole("button", { name: "Ask in side chat" }).click();
-  await expect(page.getByPlaceholder(/deeper follow-up/i)).toBeVisible();
+  await toolbar
+    .getByRole("button", { name: /^(Ask in side chat|在侧边聊天中提问)$/ })
+    .click();
+  await expect(
+    page.getByPlaceholder(/deeper follow-up|继续深入追问/i),
+  ).toBeVisible();
   await expect(page.getByTestId("sidecar-reference-attachment")).toContainText(
-    "1 selected text fragment",
+    /1 selected text fragment|1 个已选文本片段/,
   );
 });
 
@@ -278,8 +274,8 @@ test("the source editor quotes the exact text after a CRLF", async ({
     submitted = route.request().postDataJSON();
     return handleRunStream(route);
   });
-  await page.locator("#artifacts").getByLabel("View source").click();
-  const editor = page.locator("#artifacts .cm-content");
+  await page.getByRole("button", { name: /View source|查看原始文件/ }).click();
+  const editor = page.locator(".cm-content:visible");
   await editor.getByText("Target paragraph", { exact: true }).dblclick({
     position: { x: 12, y: 8 },
   });
@@ -288,16 +284,14 @@ test("the source editor quotes the exact text after a CRLF", async ({
   );
   await page
     .getByTestId("artifact-selection-toolbar")
-    .getByRole("button", { name: "Rewrite selection" })
+    .getByRole("button", { name: /^(Rewrite selection|AI 改写)$/ })
     .click();
   const review = page.getByTestId("artifact-rewrite-review");
   await expect(review).toContainText(`${filepath}:L3-L3`);
-  const composer = page.getByPlaceholder(/deeper follow-up/i);
-  await composer.fill("Update this word");
-  await composer
-    .locator("xpath=ancestor::form")
-    .getByRole("button", { name: "Rewrite selection", exact: true })
-    .click();
+  await review
+    .getByRole("textbox", { name: "改写要求" })
+    .fill("Update this word");
+  await review.getByRole("button", { name: "发送改写要求" }).click();
   await expect.poll(() => JSON.stringify(submitted)).toContain("Target");
 });
 
@@ -308,14 +302,16 @@ test("a rendered link label cannot match the hidden URL for rewriting", async ({
   await select(page, "Budget");
   const toolbar = page.getByTestId("artifact-selection-toolbar");
   await expect(
-    toolbar.getByRole("button", { name: "Rewrite selection" }),
+    toolbar.getByRole("button", { name: /^(Rewrite selection|AI 改写)$/ }),
   ).toBeDisabled();
   await expect(
-    toolbar.getByRole("button", { name: "Ask in side chat" }),
+    toolbar.getByRole("button", {
+      name: /^(Ask in side chat|在侧边聊天中提问)$/,
+    }),
   ).toBeEnabled();
 });
 
-test("a regular send while a rewrite is pending stays a question", async ({
+test("a regular send after closing a rewrite stays a question", async ({
   page,
 }) => {
   await setup(page);
@@ -327,9 +323,15 @@ test("a regular send while a rewrite is pending stays a question", async ({
   await select(page, selected);
   await page
     .getByTestId("artifact-selection-toolbar")
-    .getByRole("button", { name: "Rewrite selection" })
+    .getByRole("button", { name: /^(Rewrite selection|AI 改写)$/ })
     .click();
-  const composer = page.getByPlaceholder(/deeper follow-up/i);
+  await page.getByRole("button", { name: "关闭改写" }).click();
+  await select(page, selected);
+  await page
+    .getByTestId("artifact-selection-toolbar")
+    .getByRole("button", { name: /^(Ask in side chat|在侧边聊天中提问)$/ })
+    .click();
+  const composer = page.getByPlaceholder(/deeper follow-up|继续深入追问/i);
   await composer.fill("What does this section mean?");
   await composer.press("Enter");
   await expect
@@ -355,14 +357,14 @@ test("a rewrite can start when crypto.randomUUID is unavailable", async ({
   await select(page, selected);
   await page
     .getByTestId("artifact-selection-toolbar")
-    .getByRole("button", { name: "Rewrite selection" })
+    .getByRole("button", { name: /^(Rewrite selection|AI 改写)$/ })
     .click();
   await expect(page.getByTestId("artifact-rewrite-review")).toContainText(
     `${filepath}:L5-L5`,
   );
 });
 
-test("clearing the target quote cancels the pending rewrite", async ({
+test("closing the selection dock cancels the pending rewrite", async ({
   page,
 }) => {
   await setup(page);
@@ -374,20 +376,11 @@ test("clearing the target quote cancels the pending rewrite", async ({
   await select(page, selected);
   await page
     .getByTestId("artifact-selection-toolbar")
-    .getByRole("button", { name: "Rewrite selection" })
+    .getByRole("button", { name: /^(Rewrite selection|AI 改写)$/ })
     .click();
-  const panel = page.getByTestId("sidecar-panel");
-  await panel
-    .getByRole("button", { name: "Clear selected references" })
-    .click();
-  await expect(panel.getByTestId("sidecar-reference-attachment")).toBeHidden();
-  await expect(panel.getByTestId("artifact-rewrite-review")).toBeHidden();
-  await expect(
-    panel.getByRole("button", { name: "Rewrite selection" }),
-  ).toBeHidden();
-  await expect(
-    panel.getByRole("button", { name: "Send", exact: true }),
-  ).toBeDisabled();
+  await page.getByRole("button", { name: "关闭改写" }).click();
+  await expect(page.getByTestId("artifact-rewrite-review")).toBeHidden();
+  await expect(page.getByTestId("artifact-markdown-preview")).toBeVisible();
   expect(submitted).toBeUndefined();
 });
 
@@ -404,21 +397,27 @@ for (const discard of ["close draft", "delete thread"] as const) {
     await select(page, selected);
     await page
       .getByTestId("artifact-selection-toolbar")
-      .getByRole("button", { name: "Rewrite selection" })
+      .getByRole("button", { name: /^(Rewrite selection|AI 改写)$/ })
       .click();
-    const composer = page.getByPlaceholder(/deeper follow-up/i);
-    const submit = async (text: string, button = "Send") => {
+    await page.getByRole("button", { name: "关闭改写" }).click();
+    await select(page, selected);
+    await page
+      .getByTestId("artifact-selection-toolbar")
+      .getByRole("button", { name: /^(Ask in side chat|在侧边聊天中提问)$/ })
+      .click();
+    const composer = page.getByPlaceholder(/deeper follow-up|继续深入追问/i);
+    const submit = async (text: string) => {
       await composer.fill(text);
       await composer
         .locator("xpath=ancestor::form")
-        .getByRole("button", { name: button, exact: true })
+        .getByRole("button", { name: /^(Send|发送)$/, exact: true })
         .click();
     };
     if (discard === "delete thread") {
-      await submit("Rewrite this line", "Rewrite selection");
+      await submit("Explain this line");
       await expect
         .poll(() => JSON.stringify(submitted))
-        .toContain("artifact_selection_edit");
+        .toContain("Explain this line");
       await page.getByTestId("sidecar-delete-button").click();
       await page.getByTestId("sidecar-delete-confirm-button").click();
     } else {
@@ -436,7 +435,7 @@ for (const discard of ["close draft", "delete thread"] as const) {
       });
     await page
       .locator("[data-sidecar-selection-toolbar]")
-      .getByRole("button", { name: "Ask in side chat" })
+      .getByRole("button", { name: /^(Ask in side chat|在侧边聊天中提问)$/ })
       .click();
     await submit("Explain the report");
     await expect

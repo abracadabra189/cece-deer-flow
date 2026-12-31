@@ -472,8 +472,8 @@ export const zhCN: Translations = {
   },
 
   artifactSelection: {
-    rewrite: "改写选区",
-    instructions: "描述如何修改后，选择「改写选区」。普通追问请使用发送按钮。",
+    rewrite: "AI 改写",
+    instructions: "输入改写要求，确认结果后点击「替换原文」，再保存文件。",
     exactRequired: "切换到源码，选择准确范围后即可改写。",
     review: "预览替换内容",
     original: "选中段落",

@@ -35,14 +35,20 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  isArtifactRewriteClarification,
+  type ArtifactSelectionEdit,
+} from "@/core/artifacts/selection";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { hasPermission, PERMISSIONS } from "@/core/auth/permissions";
 import { useI18n } from "@/core/i18n/hooks";
 import {
+  hasOpenHumanInputRequest,
   buildHumanInputResponseText,
   type HumanInputRequest,
   type HumanInputResponse,
 } from "@/core/messages/human-input";
+import { isHiddenFromUIMessage } from "@/core/messages/utils";
 import { useModels } from "@/core/models/hooks";
 import {
   getResolvedMode,
@@ -81,6 +87,7 @@ import {
 } from "../model-picker-content";
 import { Tooltip } from "../tooltip";
 
+import { ArtifactRewriteReview } from "./artifact-rewrite-review";
 import { type SidecarReference, useSidecar } from "./context";
 import { ReferenceAttachmentSummary } from "./reference-attachments";
 
@@ -108,7 +115,13 @@ function promptMessageFiles(message: PromptInputMessage) {
   );
 }
 
-export function SidecarPanel({ className }: { className?: string }) {
+export function SidecarPanel({
+  className,
+  edit,
+}: {
+  className?: string;
+  edit?: ArtifactSelectionEdit;
+}) {
   const { t } = useI18n();
   const { user } = useAuth();
   const canDeleteThreads = hasPermission(user, PERMISSIONS.THREADS_DELETE);
@@ -186,7 +199,8 @@ export function SidecarPanel({ className }: { className?: string }) {
     t.sidecar.selectedTextFragments,
   ]);
 
-  const hasPendingReferences = sidecar.activeReferences.length > 0;
+  const hasPendingReferences =
+    Boolean(edit) || sidecar.activeReferences.length > 0;
   const hasSidecarThread = Boolean(sidecar.sidecarThreadId);
   const tokenUsageInlineMode = tokenUsageEnabled
     ? localSettings.tokenUsage.inlineMode
@@ -317,10 +331,26 @@ export function SidecarPanel({ className }: { className?: string }) {
       const parentConversation = buildParentConversationContext(
         parentThread.messages,
       );
-      const hiddenContextPrompt =
+      let hiddenContextPrompt =
         contexts.length > 0 || parentConversation.length > 0
           ? buildSidecarContextPrompt(contexts, { parentConversation })
           : null;
+      const response = additionalKwargs?.human_input_response as
+        | HumanInputResponse
+        | undefined;
+      const artifactEdit =
+        !response ||
+        (edit &&
+          isArtifactRewriteClarification(
+            thread.messages,
+            edit.id,
+            response.request_id,
+          ))
+          ? edit
+          : undefined;
+      if (artifactEdit) {
+        hiddenContextPrompt = `${hiddenContextPrompt ?? ""}\n\nRewrite only the first referenced passage (the artifact selection) according to the user's request. Other references provide context. Return the replacement text itself, without explanations or an enclosing code fence. Preserve surrounding Markdown structure when relevant. The user will review the replacement and apply it to the original file's draft; do not write or recreate that file in this side chat.`;
+      }
       await sendMessage(threadId, message, undefined, {
         additionalInputMessages: hiddenContextPrompt
           ? [
@@ -332,6 +362,7 @@ export function SidecarPanel({ className }: { className?: string }) {
           : [],
         additionalKwargs: {
           sidecar_visible_message: true,
+          ...(artifactEdit ? { artifact_selection_edit: artifactEdit.id } : {}),
           ...(contexts.length > 0
             ? buildReferenceMessageMetadata(contexts)
             : {}),
@@ -340,7 +371,13 @@ export function SidecarPanel({ className }: { className?: string }) {
         onSent,
       });
     },
-    [parentThread.messages, sendMessage, sidecar.parentThreadId],
+    [
+      edit,
+      thread.messages,
+      parentThread.messages,
+      sendMessage,
+      sidecar.parentThreadId,
+    ],
   );
 
   const handleSubmitHumanInput = useCallback(
@@ -350,7 +387,9 @@ export function SidecarPanel({ className }: { className?: string }) {
       }
 
       let sent = false;
-      const pendingReferences = [...sidecar.activeReferences];
+      const pendingReferences = edit
+        ? [{ id: 0, context: edit.context }]
+        : [...sidecar.activeReferences];
       await submitToSidecarThread(
         sidecar.sidecarThreadId,
         {
@@ -360,7 +399,7 @@ export function SidecarPanel({ className }: { className?: string }) {
         pendingReferences,
         () => {
           sent = true;
-          if (pendingReferences.length > 0) {
+          if (!edit && pendingReferences.length > 0) {
             sidecar.clearActiveReferences();
           }
         },
@@ -371,7 +410,7 @@ export function SidecarPanel({ className }: { className?: string }) {
       );
       return sent;
     },
-    [sidecar, submitToSidecarThread],
+    [edit, sidecar, submitToSidecarThread],
   );
 
   const handleSubmitApproval = useCallback(
@@ -399,12 +438,13 @@ export function SidecarPanel({ className }: { className?: string }) {
       // Clear references only once the send genuinely proceeds; a send dropped
       // by the in-flight guard leaves them attached instead of losing them.
       () => {
-        if (nextSubmit.references.length > 0) {
+        if (!edit && nextSubmit.references.length > 0) {
           sidecar.clearActiveReferences();
         }
       },
     ).then(nextSubmit.resolve, nextSubmit.reject);
   }, [
+    edit,
     queuedSubmit,
     sidecar,
     sidecar.sidecarThreadId,
@@ -425,7 +465,9 @@ export function SidecarPanel({ className }: { className?: string }) {
         return Promise.reject(new Error("Attachment limits exceeded."));
       }
 
-      const pendingReferences = [...sidecar.activeReferences];
+      const pendingReferences = edit
+        ? [{ id: 0, context: edit.context }]
+        : [...sidecar.activeReferences];
       try {
         if (!sidecar.sidecarThreadId) {
           await ensureSidecarThread(pendingReferences);
@@ -447,7 +489,7 @@ export function SidecarPanel({ className }: { className?: string }) {
           message,
           pendingReferences,
           () => {
-            if (pendingReferences.length > 0) {
+            if (!edit && pendingReferences.length > 0) {
               sidecar.clearActiveReferences();
             }
           },
@@ -463,6 +505,7 @@ export function SidecarPanel({ className }: { className?: string }) {
       }
     },
     [
+      edit,
       disabled,
       ensureSidecarThread,
       reportUploadLimitViolations,
@@ -505,6 +548,74 @@ export function SidecarPanel({ className }: { className?: string }) {
     t.sidecar.deleteFailed,
     t.sidecar.deleteSuccess,
   ]);
+
+  const conversation = (
+    <div className="min-h-0 flex-1">
+      {sidecar.sidecarThreadId ? (
+        <MessageList
+          className="size-full"
+          testId="sidecar-message-list"
+          threadId={sidecar.sidecarThreadId}
+          thread={thread}
+          paddingBottom={MESSAGE_LIST_DEFAULT_PADDING_BOTTOM / 2}
+          hasMoreHistory={hasMoreHistory}
+          loadMoreHistory={loadMoreHistory}
+          isHistoryLoading={isHistoryLoading}
+          tokenUsageInlineMode={tokenUsageInlineMode}
+          sidecarSurface
+          initialScroll="instant"
+          resizeScroll="instant"
+          approvalRequests={approvalRequests}
+          approvalMetadataLoading={
+            hasPendingApproval && approvalRequests.length === 0
+          }
+          approvalMetadataError={
+            hasPendingApproval &&
+            approvalRequests.length === 0 &&
+            threadMetadata.isError
+          }
+          onReloadApprovalMetadata={() => threadMetadata.refetch()}
+          waitingForInputRunIds={waitingForInputRunIds}
+          onSubmitApproval={handleSubmitApproval}
+          onSubmitHumanInput={
+            sidecar.isMock || env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true"
+              ? undefined
+              : handleSubmitHumanInput
+          }
+        />
+      ) : (
+        <ConversationEmptyState
+          icon={<MessageSquareTextIcon className="size-5" />}
+          title={t.sidecar.emptyTitle}
+          description={t.sidecar.emptyDescription}
+        />
+      )}
+    </div>
+  );
+  if (edit) {
+    const interaction =
+      hasPendingApproval ||
+      hasOpenHumanInputRequest(
+        thread.messages,
+        (message) => !isHiddenFromUIMessage(message),
+      );
+    return (
+      <ArtifactRewriteReview
+        edit={edit}
+        messages={thread.messages}
+        disabled={
+          disabled ||
+          interaction ||
+          !hasPermission(user, PERMISSIONS.RUNS_CREATE)
+        }
+        running={thread.isLoading}
+        failed={Boolean(thread.error)}
+        onCancel={() => sidecar.clearArtifactEdit(edit.id)}
+        onSubmit={(text) => handleSubmit({ text, files: [] })}
+        interaction={interaction ? conversation : null}
+      />
+    );
+  }
 
   return (
     <div
@@ -553,48 +664,7 @@ export function SidecarPanel({ className }: { className?: string }) {
         </Tooltip>
       </header>
 
-      <div className="min-h-0 flex-1">
-        {sidecar.sidecarThreadId ? (
-          <MessageList
-            className="size-full"
-            testId="sidecar-message-list"
-            threadId={sidecar.sidecarThreadId}
-            thread={thread}
-            paddingBottom={MESSAGE_LIST_DEFAULT_PADDING_BOTTOM / 2}
-            hasMoreHistory={hasMoreHistory}
-            loadMoreHistory={loadMoreHistory}
-            isHistoryLoading={isHistoryLoading}
-            tokenUsageInlineMode={tokenUsageInlineMode}
-            sidecarSurface
-            initialScroll="instant"
-            resizeScroll="instant"
-            approvalRequests={approvalRequests}
-            approvalMetadataLoading={
-              hasPendingApproval && approvalRequests.length === 0
-            }
-            approvalMetadataError={
-              hasPendingApproval &&
-              approvalRequests.length === 0 &&
-              threadMetadata.isError
-            }
-            onReloadApprovalMetadata={() => threadMetadata.refetch()}
-            waitingForInputRunIds={waitingForInputRunIds}
-            onSubmitApproval={handleSubmitApproval}
-            onSubmitHumanInput={
-              sidecar.isMock || env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true"
-                ? undefined
-                : handleSubmitHumanInput
-            }
-          />
-        ) : (
-          <ConversationEmptyState
-            icon={<MessageSquareTextIcon className="size-5" />}
-            title={t.sidecar.emptyTitle}
-            description={t.sidecar.emptyDescription}
-          />
-        )}
-      </div>
-
+      {conversation}
       <div className="bg-background/95 shrink-0 px-3 pt-3 pb-4 sm:px-4">
         <PromptInputProvider key={sidecar.parentThreadId}>
           <PromptInput

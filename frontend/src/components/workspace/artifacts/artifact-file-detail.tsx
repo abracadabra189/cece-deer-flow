@@ -13,6 +13,7 @@ import {
   SquareArrowOutUpRightIcon,
   ArrowLeftIcon,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -93,6 +94,17 @@ const CECE_IMAGE_EXTENSIONS = new Set([
   "png",
   "webp",
 ]);
+
+const RewriteDock = dynamic(
+  () =>
+    import("../sidecar/sidecar-panel").then((module) => module.SidecarPanel),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="p-3 text-sm text-slate-500">正在加载改写工具…</div>
+    ),
+  },
+);
 
 export function ArtifactFileDetail({
   ceceMate = false,
@@ -746,6 +758,74 @@ export function ArtifactFileDetail({
           </ArtifactActions>
         </div>
       </ArtifactHeader>
+      {ceceMate && (canEdit || isEditing || isDirty) && (
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 border-b border-slate-100 bg-white px-3 py-1 text-xs">
+          {isDirty && (
+            <span role="status" className="mr-auto text-slate-500">
+              {activeDraft.conflict
+                ? t.artifactEditing.conflictShort
+                : t.artifactEditing.unsaved}
+            </span>
+          )}
+          {!isEditing &&
+            canEdit &&
+            artifactViewState.canPreview &&
+            !isTabular && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={!!selection.edit}
+                onClick={() =>
+                  setViewMode(viewMode === "preview" ? "code" : "preview")
+                }
+              >
+                {viewMode === "preview" ? t.artifactPreview.viewSource : "预览"}
+              </Button>
+            )}
+          {isEditing && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={isSaving || !!selection.edit}
+              onClick={() => setEditingPath(null)}
+            >
+              {t.artifactEditing.exit}
+            </Button>
+          )}
+          {isDirty && (
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={isSaving || !!selection.edit}
+                onClick={() => {
+                  if (confirmDiscard()) discardDraft();
+                }}
+              >
+                放弃修改
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="bg-blue-600 text-white hover:bg-blue-700"
+                disabled={
+                  !canEdit ||
+                  isSaving ||
+                  thread.isLoading ||
+                  activeDraft.conflict ||
+                  !!selection.edit
+                }
+                onClick={() => void handleSave()}
+              >
+                {isSaving ? t.artifactEditing.saving : t.common.save}
+              </Button>
+            </>
+          )}
+        </div>
+      )}
       <ArtifactContent className="flex flex-col p-0">
         {selection.toolbar}
         {truncated && !(isTabular && effectiveViewMode === "preview") && (
@@ -803,7 +883,7 @@ export function ArtifactFileDetail({
                 className="size-full resize-none rounded-none border-none"
                 value={editorContent ?? ""}
                 readonly={!isEditing}
-                disabled={thread.isLoading || isSaving}
+                disabled={thread.isLoading || isSaving || !!selection.edit}
                 autoFocus={isEditing}
                 onChange={(nextContent) => {
                   setDrafts((current) => ({
@@ -879,6 +959,9 @@ export function ArtifactFileDetail({
               </div>
             )}
         </div>
+        {selection.edit && (
+          <RewriteDock key={selection.edit.id} edit={selection.edit} />
+        )}
       </ArtifactContent>
     </Artifact>
   );
