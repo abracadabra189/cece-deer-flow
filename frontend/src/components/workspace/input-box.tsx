@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { ChatStatus } from "ai";
 import {
   CheckIcon,
+  ChevronDownIcon,
   CpuIcon,
   GaugeIcon,
   Loader2Icon,
@@ -35,6 +36,10 @@ import { toast } from "sonner";
 
 import {
   PromptInput,
+  PromptInputActionMenu,
+  PromptInputActionMenuTrigger,
+  PromptInputActionMenuContent,
+  PromptInputActionMenuItem,
   PromptInputAttachment,
   PromptInputAttachments,
   PromptInputButton,
@@ -47,15 +52,6 @@ import {
   usePromptInputController,
   type PromptInputMessage,
 } from "@/components/ai-elements/prompt-input";
-import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -124,6 +120,7 @@ import {
 import { parseSlashSkillReference } from "@/core/skills";
 import { useSkills } from "@/core/skills/hooks";
 import { skillDisplayName } from "@/core/skills/visibility";
+import { requestSuggestion } from "@/core/suggestions/api";
 import { useSuggestionsConfig } from "@/core/suggestions/hooks";
 import type {
   AgentThreadContext,
@@ -170,8 +167,6 @@ import {
 } from "@/core/voice-input/speech-recognition";
 import { isCompositionConfirmEnter, isIMEComposing } from "@/lib/ime";
 import { cn } from "@/lib/utils";
-
-import { Suggestion, Suggestions } from "../ai-elements/suggestion";
 
 import {
   ARTIFACT_REFERENCE_REQUEST_EVENT,
@@ -435,7 +430,6 @@ export function InputBox({
   knowledgeScopeControl,
   initialValue,
   onContextChange,
-  onFollowupsVisibilityChange,
   onGoalChange,
   onPrepareThread,
   onReferenceFileAttached,
@@ -510,7 +504,6 @@ export function InputBox({
     >,
     options?: { automatic: boolean },
   ) => void;
-  onFollowupsVisibilityChange?: (visible: boolean) => void;
   onGoalChange?: (goal: GoalState | null, kind: GoalChangeKind) => void;
   /**
    * Prepare a not-yet-materialized thread before a builtin command creates
@@ -550,10 +543,13 @@ export function InputBox({
   canCreateRuns?: boolean;
 }) {
   const { locale, t } = useI18n();
-  const runInputMode: RunInputMode = "queue";
+  const [selectedRunInputMode, setRunInputMode] =
+    useState<RunInputMode>("queue");
+  const runInputMode = managedWorkerMode ? "queue" : selectedRunInputMode;
   const [runInputSending, setRunInputSending] = useState(false);
   const runInputInFlight = useRef(false);
   const canSendBusyInput = !!onBusySubmit && canCreateRuns;
+  useEffect(() => setRunInputMode("queue"), [threadId]);
   const queryClient = useQueryClient();
   const mentionListId = useId();
   const mentionPickerRef = useRef<MentionPickerHandle>(null);
@@ -943,13 +939,8 @@ export function InputBox({
   // the composer that sent it shows another conversation or is gone.
   const composerLifetimeRef = useRef(0);
 
-  const [followups, setFollowups] = useState<string[]>([]);
   const { data: suggestionsConfig } = useSuggestionsConfig();
-  const suggestionsConfigLoaded = suggestionsConfig !== undefined;
   const suggestionsEnabled = suggestionsConfig?.enabled;
-  const maxFollowupSuggestions = 1;
-  const [followupsHidden, setFollowupsHidden] = useState(false);
-  const [followupsLoading, setFollowupsLoading] = useState(false);
   const [polishingInput, setPolishingInput] = useState(false);
   const [voiceListening, setVoiceListening] = useState(false);
   const [inputPolishUndo, setInputPolishUndo] = useState<{
@@ -962,13 +953,17 @@ export function InputBox({
   const appliedDraftRequestIdRef = useRef<number | null>(null);
   const [dismissedCommandSuggestionValue, setDismissedCommandSuggestionValue] =
     useState<string | null>(null);
-  const pendingFollowupIdRef = useRef<string | null>(null);
-  const lastGeneratedForAiIdRef = useRef<string | null>(null);
+  const [candidate, setCandidate] = useState<string>();
+  const suggestionTurn = useRef<{
+    id: string;
+    request?: { controller: AbortController; modelName: string | undefined };
+  } | null>(null);
+  const generatedTurns = useRef(new Set<string>());
   const wasStreamingRef = useRef(false);
   // Set when the user stops a streaming turn. Such a turn ends on a
   // half-finished response, so we must NOT generate follow-up suggestions for it.
   const stoppedByUserRef = useRef(false);
-  const messagesRef = useRef(thread.messages);
+  const textareaComposing = useRef(false);
 
   const clearVoiceRestartTimer = useCallback(() => {
     if (voiceRestartTimerRef.current === null) {
@@ -1022,10 +1017,6 @@ export function InputBox({
     }
   }, [cleanupVoiceRecognition]);
 
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [pendingSuggestion, setPendingSuggestion] = useState<string | null>(
-    null,
-  );
   const builtinSlashCommands = useMemo<SlashCommandSuggestion[]>(
     () => [
       {
@@ -1773,9 +1764,6 @@ export function InputBox({
       textInput.setInput("");
       promptHistoryIndexRef.current = null;
       promptHistoryDraftRef.current = "";
-      setFollowups([]);
-      setFollowupsHidden(false);
-      setFollowupsLoading(false);
 
       void queryClient.invalidateQueries({ queryKey: ["thread", threadId] });
       void queryClient.invalidateQueries({
@@ -1840,9 +1828,6 @@ export function InputBox({
       promptHistoryIndexRef.current = null;
       promptHistoryDraftRef.current = "";
       setInputPolishUndo(null);
-      setFollowups([]);
-      setFollowupsHidden(false);
-      setFollowupsLoading(false);
       const quotes = sidecar?.conversationQuotes ?? [];
       const quoteIds = quotes.map((quote) => quote.id);
       const quoteContexts = quotes.map((quote) => quote.context);
@@ -2050,9 +2035,6 @@ export function InputBox({
     // Mark the in-progress turn as user-interrupted so the next
     // streaming->ready transition does not suggest follow-ups for it.
     stoppedByUserRef.current = true;
-    setFollowups([]);
-    setFollowupsHidden(true);
-    setFollowupsLoading(false);
     onStop?.();
   }, [canStopStreaming, onStop]);
 
@@ -2157,20 +2139,58 @@ export function InputBox({
         if (canSendBusyInput && onBusySubmit) {
           if (runInputInFlight.current)
             return Promise.reject(new Error("input-in-flight"));
+          // CeCeMate shows local uploads as reference chips inside the editor.
+          // The run input endpoint receives those files separately as multipart.
+          const refs = inlineReferences(message.text);
           if (
             projectAttachments.length ||
             conversationReferences.length ||
             draftArtifactReferences.length ||
-            inlineRefs.length ||
-            (sidecar?.conversationQuotes.length ?? 0) ||
-            message.text.trimStart().startsWith("/")
+            refs.some(
+              (ref) =>
+                ref.kind !== "attachment" ||
+                !attachmentParts.some((part) => ref.id === `local:${part.id}`),
+            ) ||
+            (sidecar?.conversationQuotes.length ?? 0)
           ) {
             toast.info(t.inputBox.runInputUnsupported);
             return Promise.reject(new Error("busy-input-unsupported"));
           }
-          if (!message.text.trim() || message.files.length > 0) {
+          let busyText = message.text;
+          for (const ref of refs.reverse()) {
+            busyText =
+              busyText.slice(0, ref.start) +
+              busyText.slice(ref.end).replace(/^ /, "");
+          }
+          if (!managedWorkerMode && busyText.trimStart().startsWith("/")) {
+            toast.info(t.inputBox.runInputUnsupported);
+            throw new Error("busy-input-unsupported");
+          }
+          if (
+            runInputMode === "steer" &&
+            (!busyText.trim() || message.files.length)
+          ) {
             toast.info(t.inputBox.runInputTextOnly);
             return Promise.reject(new Error("text-input-required"));
+          }
+          if (findSuggestionTemplatePlaceholder(busyText)) {
+            toast.warning(t.inputBox.suggestionPlaceholderRequired);
+            return Promise.reject(new Error("Unresolved template"));
+          }
+          const files = message.files.flatMap(({ file }) =>
+            file instanceof File ? [file] : [],
+          );
+          if (files.length !== message.files.length) {
+            toast.error(t.uploads.notReady);
+            return Promise.reject(new Error("Attachments not ready."));
+          }
+          if (!files.length && !busyText.trim()) {
+            return Promise.reject(new Error("empty-input"));
+          }
+          const { violations } = validateUploadLimits([], files, uploadLimits);
+          if (violations.length) {
+            reportUploadLimitViolations(violations);
+            return Promise.reject(new Error("Attachment limits exceeded."));
           }
           abortVoiceInput();
           const lifetime = composerLifetimeRef.current;
@@ -2178,7 +2198,7 @@ export function InputBox({
           setRunInputSending(true);
           try {
             if (managedWorkerMode) await submitWorkerMessage(message);
-            else await onBusySubmit(message.text, runInputMode, []);
+            else await onBusySubmit(busyText, runInputMode, files);
             return;
           } finally {
             if (lifetime === composerLifetimeRef.current) {
@@ -2256,9 +2276,6 @@ export function InputBox({
         }
         promptHistoryIndexRef.current = null;
         promptHistoryDraftRef.current = "";
-        setFollowups([]);
-        setFollowupsHidden(false);
-        setFollowupsLoading(false);
         const result = await handleGoalCommand(submitAction.command);
         if (result !== "saved") {
           // Reject so PromptInput leaves the composer alone: a failed command
@@ -2298,8 +2315,13 @@ export function InputBox({
       t.inputBox.mentionWorkersLimit,
       canCreateRuns,
       canSendBusyInput,
+      attachmentParts,
       onBusySubmit,
       runInputMode,
+      uploadLimits,
+      reportUploadLimitViolations,
+      t.uploads.notReady,
+      t.inputBox.suggestionPlaceholderRequired,
       handleCompactCommand,
       handleGoalCommand,
       onPrepareThread,
@@ -2316,57 +2338,6 @@ export function InputBox({
       t.inputBox.startTurnUnavailable,
     ],
   );
-
-  const requestFormSubmit = useCallback(() => {
-    const form = promptRootRef.current?.querySelector("form");
-    form?.requestSubmit();
-  }, []);
-
-  const handleFollowupClick = useCallback(
-    (suggestion: string) => {
-      if (status === "streaming") {
-        return;
-      }
-      const current = (textInput.value ?? "").trim();
-      if (current) {
-        setPendingSuggestion(suggestion);
-        setConfirmOpen(true);
-        return;
-      }
-      textInput.setInput(suggestion);
-      setFollowupsHidden(true);
-      setTimeout(() => requestFormSubmit(), 0);
-    },
-    [requestFormSubmit, status, textInput],
-  );
-
-  const confirmReplaceAndSend = useCallback(() => {
-    if (!pendingSuggestion) {
-      setConfirmOpen(false);
-      return;
-    }
-    textInput.setInput(pendingSuggestion);
-    setFollowupsHidden(true);
-    setConfirmOpen(false);
-    setPendingSuggestion(null);
-    setTimeout(() => requestFormSubmit(), 0);
-  }, [pendingSuggestion, requestFormSubmit, textInput]);
-
-  const confirmAppendAndSend = useCallback(() => {
-    if (!pendingSuggestion) {
-      setConfirmOpen(false);
-      return;
-    }
-    const current = (textInput.value ?? "").trim();
-    const next = current
-      ? `${current}\n${pendingSuggestion}`
-      : pendingSuggestion;
-    textInput.setInput(next);
-    setFollowupsHidden(true);
-    setConfirmOpen(false);
-    setPendingSuggestion(null);
-    setTimeout(() => requestFormSubmit(), 0);
-  }, [pendingSuggestion, requestFormSubmit, textInput]);
 
   const slashCommandQuery = useMemo(
     () => getLeadingSlashCommandQuery(textInput.value ?? ""),
@@ -3343,6 +3314,67 @@ export function InputBox({
     [promptHistory, setPromptHistoryValue, textInput.value],
   );
 
+  const canSuggest =
+    status === "ready" &&
+    !managedWorkerMode &&
+    !isMockThread &&
+    !isWelcomeMode &&
+    canCreateRuns &&
+    !composerLocked &&
+    !voiceListening &&
+    !showMentions &&
+    textInput.value === "" &&
+    !sidecar?.conversationQuotes.length &&
+    attachmentParts.length === 0 &&
+    projectAttachments.length === 0 &&
+    conversationReferences.length === 0 &&
+    draftArtifactReferences.length === 0;
+  const draftReady = hydratedDraftKey === draftKey;
+  const inlineSuggestion =
+    canSuggest && draftReady && suggestionsEnabled ? candidate : undefined;
+
+  const dismissInlineSuggestion = useCallback(() => {
+    suggestionTurn.current?.request?.controller.abort();
+    suggestionTurn.current = null;
+    setCandidate(undefined);
+  }, []);
+
+  const acceptInlineSuggestion = useCallback(() => {
+    if (
+      !inlineSuggestion ||
+      !suggestionTurn.current ||
+      textareaComposing.current ||
+      inlineSkillComposingRef.current ||
+      textareaRef.current?.value ||
+      inlineSkillTextRef.current?.textContent
+    )
+      return;
+    flushSync(() => {
+      dismissInlineSuggestion();
+      textInput.setInput(inlineSuggestion);
+    });
+    focusComposerAt(inlineSuggestion.length);
+  }, [dismissInlineSuggestion, focusComposerAt, inlineSuggestion, textInput]);
+
+  const handleInlineSuggestionKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLElement>) => {
+      if (
+        !inlineSuggestion ||
+        event.defaultPrevented ||
+        event.shiftKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.ctrlKey ||
+        (event.key !== "Tab" && event.key !== "Escape")
+      )
+        return;
+      event.preventDefault();
+      if (event.key === "Tab") acceptInlineSuggestion();
+      else dismissInlineSuggestion();
+    },
+    [acceptInlineSuggestion, dismissInlineSuggestion, inlineSuggestion],
+  );
+
   const handlePromptTextareaKeyDown = useCallback(
     (event: KeyboardEvent<HTMLElement>) => {
       // Same rule as the inline-skill editor: the catalog's navigation keys must
@@ -3352,6 +3384,8 @@ export function InputBox({
       // this handler runs.
       if (!isIMEComposing(event)) {
         if (showMentions) mentionPickerRef.current?.onKeyDown(event);
+        if (event.defaultPrevented) return;
+        handleInlineSuggestionKeyDown(event);
         if (event.defaultPrevented) return;
         handleCommandSuggestionKeyDown(event);
         if (event.defaultPrevented) {
@@ -3363,7 +3397,12 @@ export function InputBox({
       }
       handlePromptHistoryKeyDown(event);
     },
-    [showMentions, handlePromptHistoryKeyDown, handleCommandSuggestionKeyDown],
+    [
+      handleInlineSuggestionKeyDown,
+      showMentions,
+      handlePromptHistoryKeyDown,
+      handleCommandSuggestionKeyDown,
+    ],
   );
 
   const handlePromptTextareaChange = useCallback(
@@ -3618,6 +3657,8 @@ export function InputBox({
           return;
         if (showMentions) mentionPickerRef.current?.onKeyDown(event);
         if (event.defaultPrevented) return;
+        handleInlineSuggestionKeyDown(event);
+        if (event.defaultPrevented) return;
         handleCommandSuggestionKeyDown(event);
         if (event.defaultPrevented) {
           return;
@@ -3650,152 +3691,103 @@ export function InputBox({
       composerLocked,
       showMentions,
       handlePromptHistoryKeyDown,
+      handleInlineSuggestionKeyDown,
       handleCommandSuggestionKeyDown,
       updateInlineSkillTextInput,
     ],
   );
 
-  const showFollowups =
-    !managedWorkerMode &&
-    !disabled &&
-    !isWelcomeMode &&
-    !showCommandSuggestions &&
-    !showMentions &&
-    !followupsHidden &&
-    // Never show stale follow-up chips while a turn is streaming: a message
-    // sent before the previous response finished would otherwise leave the
-    // old chips (and the lone close button) overlapping the input box.
-    status !== "streaming" &&
-    (followupsLoading || followups.length > 0);
-
-  useEffect(() => {
-    onFollowupsVisibilityChange?.(showFollowups);
-  }, [onFollowupsVisibilityChange, showFollowups]);
-
-  useEffect(() => {
-    return () => onFollowupsVisibilityChange?.(false);
-  }, [onFollowupsVisibilityChange]);
-
+  // The display thread survives creation of the SDK thread and draft migration.
   useLayoutEffect(() => {
     wasStreamingRef.current = false;
     stoppedByUserRef.current = false;
-    pendingFollowupIdRef.current = null;
-    lastGeneratedForAiIdRef.current = null;
-    setFollowups([]);
-    setFollowupsLoading(false);
-  }, [threadId, user?.id]);
+    generatedTurns.current.clear();
+    dismissInlineSuggestion();
+    return () => suggestionTurn.current?.request?.controller.abort();
+  }, [dismissInlineSuggestion, threadId, user?.id]);
 
-  useEffect(() => {
-    messagesRef.current = thread.messages;
-  }, [thread.messages]);
-
-  useEffect(() => {
+  useLayoutEffect(() => {
     const wasStreaming = wasStreamingRef.current;
     wasStreamingRef.current = status === "streaming";
     const stopped = stoppedByUserRef.current;
     if (status !== "streaming") stoppedByUserRef.current = false;
 
-    const pendingId = pendingFollowupIdRef.current;
-    pendingFollowupIdRef.current = null;
-    if (
-      status !== "ready" ||
-      stopped ||
-      disabled ||
-      isMock ||
-      managedWorkerMode ||
-      (suggestionsConfigLoaded && !suggestionsEnabled)
-    ) {
-      setFollowups([]);
+    if (!wasStreaming && !suggestionTurn.current) return;
+    if (stopped || !canSuggest || suggestionsEnabled === false) {
+      dismissInlineSuggestion();
       return;
     }
-    if (!wasStreaming && !pendingId) return;
 
     // A turn without an answer must not reuse an earlier turn's reply.
-    const last = [...messagesRef.current]
+    const last = [...thread.messages]
       .reverse()
       .find(
         (m) =>
-          !isHiddenFromUIMessage(m) &&
-          (m.type === "human" || (m.type === "ai" && textOfMessage(m)?.trim())),
+          m.type === "human" ||
+          (m.type === "ai" &&
+            !isHiddenFromUIMessage(m) &&
+            textOfMessage(m)?.trim()),
       );
-    const lastAiId = last?.type === "ai" ? last.id : null;
+    const answerId = last?.type === "ai" ? last.id : undefined;
     if (
-      !lastAiId ||
-      lastAiId === lastGeneratedForAiIdRef.current ||
-      (pendingId && pendingId !== lastAiId)
+      !answerId ||
+      (suggestionTurn.current && suggestionTurn.current.id !== answerId)
     ) {
+      dismissInlineSuggestion();
       return;
     }
-    if (!suggestionsConfigLoaded) {
-      // Only this completed reply can resume when the config query resolves.
-      pendingFollowupIdRef.current = lastAiId;
-      return;
-    }
-    lastGeneratedForAiIdRef.current = lastAiId;
 
-    const recent = messagesRef.current
+    // Only this completed reply may resume once config and the draft load.
+    if (wasStreaming && !generatedTurns.current.has(answerId)) {
+      suggestionTurn.current = { id: answerId };
+    }
+    const turn = suggestionTurn.current;
+    if (!turn) return;
+    const modelName =
+      typeof context.model_name === "string" ? context.model_name : undefined;
+    if (turn.request) {
+      if (turn.request.modelName !== modelName) dismissInlineSuggestion();
+      return;
+    }
+    if (!suggestionsEnabled || !draftReady) return;
+    generatedTurns.current.add(answerId);
+    const controller = new AbortController();
+    turn.request = { controller, modelName };
+    const recent = thread.messages
       .filter((m) => m.type === "human" || m.type === "ai")
       .filter((m) => !isHiddenFromUIMessage(m))
-      .map((m) => {
-        const role = m.type === "human" ? "user" : "assistant";
-        const content = textOfMessage(m) ?? "";
-        return { role, content };
-      })
+      .map((m) => ({
+        role: m.type === "human" ? "user" : "assistant",
+        content: textOfMessage(m) ?? "",
+      }))
       .filter((m) => m.content.trim().length > 0)
       .slice(-6);
 
-    const controller = new AbortController();
-    setFollowupsHidden(false);
-    setFollowupsLoading(true);
-    setFollowups([]);
-
-    fetch(`${getBackendBaseURL()}/api/threads/${threadId}/suggestions`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        messages: recent,
-        model_name: context.model_name ?? undefined,
-      }),
-      signal: controller.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) {
-          return { suggestions: [] as string[] };
+    void requestSuggestion(threadId, recent, modelName, controller.signal)
+      .then((suggestion) => {
+        if (
+          !controller.signal.aborted &&
+          suggestion &&
+          !suggestion.startsWith("/") &&
+          !inlineReferences(suggestion).length
+        ) {
+          setCandidate(suggestion);
         }
-        return (await res.json()) as { suggestions?: string[] };
-      })
-      .then((data) => {
-        if (controller.signal.aborted) return;
-        const suggestions = (data.suggestions ?? [])
-          .map((s) => (typeof s === "string" ? s.trim() : ""))
-          .filter((s) => s.length > 0)
-          .slice(0, maxFollowupSuggestions);
-        setFollowups(suggestions);
       })
       .catch(() => {
-        if (!controller.signal.aborted) setFollowups([]);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setFollowupsLoading(false);
+        // Suggestions are optional. Keep the ordinary placeholder on failure.
       });
-
-    return () => {
-      controller.abort();
-      setFollowupsLoading(false);
-    };
   }, [
+    canSuggest,
     context.model_name,
-    disabled,
-    isMock,
-    managedWorkerMode,
-    maxFollowupSuggestions,
+    dismissInlineSuggestion,
+    draftReady,
     status,
-    suggestionsConfigLoaded,
     suggestionsEnabled,
+    thread.messages,
     threadId,
     user?.id,
   ]);
-
   const modeMenu = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -3924,69 +3916,6 @@ export function InputBox({
         isWelcomeMode ? "gap-4" : "gap-2",
       )}
     >
-      {showFollowups && (
-        <div className="flex items-center justify-center pb-1">
-          <div
-            className={cn(
-              "flex items-center gap-2",
-              homeLayout &&
-                !isWelcomeMode &&
-                !followupsLoading &&
-                "cecemate-chat-followups",
-            )}
-          >
-            {followupsLoading ? (
-              <div className="text-muted-foreground rounded-full border bg-white/80 px-4 py-1.5 text-xs backdrop-blur-sm">
-                {t.inputBox.followupLoading}
-              </div>
-            ) : (
-              <>
-                <div
-                  className={cn(
-                    "min-w-0",
-                    homeLayout &&
-                      !isWelcomeMode &&
-                      "cecemate-chat-followups-scroll",
-                  )}
-                >
-                  <Suggestions
-                    className={cn(
-                      "w-fit items-center",
-                      homeLayout &&
-                        !isWelcomeMode &&
-                        "cecemate-chat-followups-list",
-                    )}
-                  >
-                    {followups.map((s) => (
-                      <Suggestion
-                        key={s}
-                        className="py-1.5"
-                        suggestion={s}
-                        onClick={() => handleFollowupClick(s)}
-                      />
-                    ))}
-                  </Suggestions>
-                </div>
-                <Button
-                  aria-label={t.common.close}
-                  className={cn(
-                    "text-muted-foreground h-auto cursor-pointer rounded-full px-2.5 py-1.5 text-xs font-normal",
-                    homeLayout &&
-                      !isWelcomeMode &&
-                      "cecemate-chat-followups-close",
-                  )}
-                  variant="outline"
-                  size="sm"
-                  type="button"
-                  onClick={() => setFollowupsHidden(true)}
-                >
-                  <XIcon className="size-4" />
-                </Button>
-              </>
-            )}
-          </div>
-        </div>
-      )}
       {showMentions &&
         !showIntegratedSkillPicker &&
         !(homeLayout && isWelcomeMode) && (
@@ -4184,7 +4113,7 @@ export function InputBox({
             )}
           </div>
         </ComposerHeader>
-        <div className="cecemate-composer-body max-h-[150px] min-h-6 w-full min-w-0 px-0 py-0">
+        <div className="cecemate-composer-body flex max-h-[150px] min-h-6 w-full min-w-0 items-start gap-2 px-0 py-0">
           {homeLayout || hasInlineReferences || inlineEditorActive ? (
             <div
               className="cecemate-inline-editor max-h-[150px] min-h-6 w-full min-w-0 cursor-text overflow-y-auto text-[13.5px] leading-[1.85] break-words whitespace-pre-wrap"
@@ -4196,7 +4125,7 @@ export function InputBox({
                 autoFocus={autoFocus}
                 contentEditable={!composerLocked}
                 data-empty={textInput.value.length === 0}
-                data-placeholder={placeholder}
+                data-placeholder={inlineSuggestion ?? placeholder}
                 data-slot="input-group-control"
                 onBlur={() => setTextareaFocused(false)}
                 onCompositionEnd={() => {
@@ -4233,7 +4162,7 @@ export function InputBox({
                 onInput={handleInlineSkillInput}
                 onKeyDown={handleInlineSkillKeyDown}
                 onPaste={handleInlineSkillPaste}
-                aria-placeholder={placeholder}
+                aria-placeholder={inlineSuggestion ?? placeholder}
                 ref={inlineSkillTextRef}
                 role="textbox"
                 suppressContentEditableWarning
@@ -4298,7 +4227,13 @@ export function InputBox({
               className="max-h-[150px] min-h-6! w-full min-w-0 p-0! text-[13.5px]! leading-[1.85]!"
               disabled={composerLocked}
               maxLength={managedWorkerMode ? 16384 : undefined}
-              placeholder={placeholder}
+              onCompositionStartCapture={() => {
+                textareaComposing.current = true;
+              }}
+              onCompositionEndCapture={() => {
+                textareaComposing.current = false;
+              }}
+              placeholder={inlineSuggestion ?? placeholder}
               autoFocus={autoFocus}
               defaultValue={initialValue}
               onBlur={(event) => {
@@ -4325,6 +4260,22 @@ export function InputBox({
               onKeyDown={handlePromptTextareaKeyDown}
               ref={textareaRef}
             />
+          )}
+          {inlineSuggestion && (
+            <button
+              type="button"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={acceptInlineSuggestion}
+              className="flex shrink-0 items-center gap-1 rounded-md px-1 py-0.5 text-xs text-blue-600 hover:bg-blue-50"
+            >
+              {t.inputBox.acceptSuggestion}
+              <kbd
+                aria-hidden="true"
+                className="rounded border border-slate-200 px-1 text-[11px] text-slate-500"
+              >
+                Tab
+              </kbd>
+            </button>
           )}
         </div>
         {homeLayout && draftArtifactReferences.length > 0 && (
@@ -4530,7 +4481,7 @@ export function InputBox({
               {knowledgeScopeControl}
             </PromptInputTools>
           )}
-          <PromptInputTools className="w-full min-w-0 justify-end gap-1.5 sm:ml-auto sm:w-auto">
+          <PromptInputTools className="ml-auto max-w-full min-w-0 flex-wrap justify-end gap-1.5">
             {!managedWorkerMode && (
               <>
                 {contextUsageEnabled && !isWelcomeMode && (
@@ -4595,58 +4546,111 @@ export function InputBox({
 
             {status === "streaming" &&
               canSendBusyInput &&
-              (managedWorkerMode || Boolean(textInput.value.trim())) && (
-                <PromptInputSubmit
-                  aria-label={
-                    managedWorkerMode
-                      ? t.inputBox.queueMode
-                      : t.inputBox.runInputSend
-                  }
-                  className={cn(
-                    "size-8 rounded-full border-0 bg-linear-to-br from-[#2563eb] to-[#7b5cff] text-white shadow-[0_3px_10px_rgb(57_110_255_/_0.38)] hover:from-[#1d4ed8] hover:to-[#6844ed]",
-                    homeLayout &&
-                      "cecemate-submit bg-transparent p-0 shadow-none hover:bg-transparent",
+              (managedWorkerMode ||
+                textInput.value.trim() ||
+                attachmentParts.length > 0) && (
+                <>
+                  {!managedWorkerMode && (
+                    <PromptInputActionMenu>
+                      <PromptInputActionMenuTrigger
+                        className="cecemate-run-mode rounded-lg text-xs"
+                        aria-label={t.inputBox.runInputMode}
+                        disabled={composerLocked}
+                      >
+                        {runInputMode === "queue"
+                          ? t.inputBox.queueMode
+                          : t.inputBox.steerMode}
+                        <ChevronDownIcon className="ml-1 size-3" aria-hidden />
+                      </PromptInputActionMenuTrigger>
+                      <PromptInputActionMenuContent className="cecemate-workspace-popup border-slate-200 bg-white text-slate-800">
+                        <PromptInputActionMenuItem
+                          onSelect={() => setRunInputMode("queue")}
+                        >
+                          <div>
+                            <div>{t.inputBox.queueMode}</div>
+                            <div className="text-muted-foreground text-xs">
+                              {t.inputBox.queueModeHelp}
+                            </div>
+                          </div>
+                          {runInputMode === "queue" && (
+                            <CheckIcon className="ml-auto size-4" />
+                          )}
+                        </PromptInputActionMenuItem>
+                        <PromptInputActionMenuItem
+                          onSelect={() => setRunInputMode("steer")}
+                        >
+                          <div>
+                            <div>{t.inputBox.steerMode}</div>
+                            <div className="text-muted-foreground text-xs">
+                              {t.inputBox.steerModeHelp}
+                            </div>
+                          </div>
+                          {runInputMode === "steer" && (
+                            <CheckIcon className="ml-auto size-4" />
+                          )}
+                        </PromptInputActionMenuItem>
+                      </PromptInputActionMenuContent>
+                    </PromptInputActionMenu>
                   )}
-                  status={runInputSending ? "submitted" : "ready"}
-                  variant="outline"
-                  disabled={composerLocked || !textInput.value.trim()}
-                />
+                  <PromptInputSubmit
+                    aria-label={
+                      managedWorkerMode
+                        ? t.inputBox.queueMode
+                        : t.inputBox.runInputSend
+                    }
+                    title={
+                      runInputMode === "queue"
+                        ? t.inputBox.queueModeHelp
+                        : t.inputBox.steerModeHelp
+                    }
+                    className="cecemate-submit size-8 shrink-0 rounded-full"
+                    size={managedWorkerMode ? "sm" : "icon-sm"}
+                    variant="outline"
+                    status={runInputSending ? "submitted" : "ready"}
+                    disabled={
+                      composerLocked ||
+                      voiceListening ||
+                      (!textInput.value.trim() &&
+                        (managedWorkerMode ||
+                          runInputMode !== "queue" ||
+                          !attachmentParts.length))
+                    }
+                  >
+                    {managedWorkerMode && !runInputSending
+                      ? t.inputBox.queueMode
+                      : undefined}
+                  </PromptInputSubmit>
+                </>
               )}
-            {!(
-              status === "streaming" &&
-              canSendBusyInput &&
-              Boolean(textInput.value.trim())
-            ) && (
-              <PromptInputSubmit
-                className={cn(
-                  "size-8 rounded-full border-0 bg-linear-to-br from-[#2563eb] to-[#7b5cff] text-white shadow-[0_3px_10px_rgb(57_110_255_/_0.38)] hover:from-[#1d4ed8] hover:to-[#6844ed]",
-                  homeLayout &&
-                    "cecemate-submit bg-transparent p-0 shadow-none hover:bg-transparent",
-                )}
-                disabled={
-                  (status !== "streaming" && composerLocked) ||
-                  stopDenied ||
-                  sendDenied ||
-                  modelBlocksSubmit ||
-                  (status !== "streaming" &&
-                    !(textInput.value ?? "").trim() &&
-                    attachmentParts.length === 0 &&
-                    projectAttachments.length === 0 &&
-                    inlineRefs.length === 0) ||
-                  (status !== "streaming" && conversationReferencesUnavailable)
+            <PromptInputSubmit
+              className={cn(
+                "size-8 rounded-full border-0 bg-linear-to-br from-[#2563eb] to-[#7b5cff] text-white shadow-[0_3px_10px_rgb(57_110_255_/_0.38)] hover:from-[#1d4ed8] hover:to-[#6844ed]",
+                homeLayout &&
+                  "cecemate-submit bg-transparent p-0 shadow-none hover:bg-transparent",
+              )}
+              disabled={
+                (status !== "streaming" && composerLocked) ||
+                stopDenied ||
+                sendDenied ||
+                modelBlocksSubmit ||
+                (status !== "streaming" &&
+                  !(textInput.value ?? "").trim() &&
+                  attachmentParts.length === 0 &&
+                  projectAttachments.length === 0 &&
+                  inlineRefs.length === 0) ||
+                (status !== "streaming" && conversationReferencesUnavailable)
+              }
+              variant="outline"
+              status={status}
+              aria-label={submitTitle ?? t.inputBox.send}
+              title={submitTitle}
+              onClick={(e) => {
+                if (status === "streaming") {
+                  e.preventDefault();
+                  handleStopStreaming();
                 }
-                variant="outline"
-                status={status}
-                aria-label={submitTitle ?? t.inputBox.send}
-                title={submitTitle}
-                onClick={(e) => {
-                  if (status === "streaming") {
-                    e.preventDefault();
-                    handleStopStreaming();
-                  }
-                }}
-              />
-            )}
+              }}
+            />
           </PromptInputTools>
         </ComposerFooter>
       </PromptInput>
@@ -4672,28 +4676,6 @@ export function InputBox({
           {t.inputBox.disclaimer}
         </p>
       )}
-
-      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t.inputBox.followupConfirmTitle}</DialogTitle>
-            <DialogDescription>
-              {t.inputBox.followupConfirmDescription}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirmOpen(false)}>
-              {t.common.cancel}
-            </Button>
-            <Button variant="secondary" onClick={confirmAppendAndSend}>
-              {t.inputBox.followupConfirmAppend}
-            </Button>
-            <Button onClick={confirmReplaceAndSend}>
-              {t.inputBox.followupConfirmReplace}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

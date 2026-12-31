@@ -163,11 +163,14 @@ for (const scenario of [
     try {
       await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
       await expect.poll(() => streams.has(RUN_A)).toBe(true);
-      const textarea = page.getByPlaceholder(/how can i assist you/i);
+      const composer = page.locator('[contenteditable="true"]:visible').first();
       const send = page.getByRole("button", { name: "Send update" });
-      await textarea.fill(INPUT_TEXT);
+      await composer.fill(INPUT_TEXT);
+      await expect(composer).toHaveText(INPUT_TEXT);
       if (screenshot) {
         await page.locator('input[type="file"]').setInputFiles(screenshot);
+        await expect(composer).toContainText(screenshot.name);
+        await expect(composer).toContainText(INPUT_TEXT);
         await page.getByRole("button", { name: "Send while working" }).click();
         await page.getByRole("menuitem", { name: /^Steer/ }).click();
         await send.click();
@@ -190,11 +193,12 @@ for (const scenario of [
           "The message was not confirmed. Check the task status and try again; your draft is kept.",
         ),
       ).toBeVisible();
-      await expect(textarea).toHaveValue(INPUT_TEXT);
+      await expect(composer).toContainText(INPUT_TEXT);
       if (screenshot) {
+        await composer.getByText(screenshot.name, { exact: true }).hover();
         await expect(
           page.getByRole("button", {
-            name: `Remove attachment: ${screenshot.name}`,
+            name: `移除${screenshot.name}`,
           }),
         ).toBeVisible();
       }
@@ -216,7 +220,7 @@ for (const scenario of [
         mode,
       });
       expect(submissions[1]!.request_id).not.toBe(submissions[0]!.request_id);
-      await expect(textarea).toHaveValue("");
+      await expect(composer).toHaveText("");
       await expect(
         page.getByTestId("run-inputs").getByText(INPUT_TEXT),
       ).toBeVisible();

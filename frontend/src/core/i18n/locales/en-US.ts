@@ -2290,6 +2290,8 @@ export const enUS: Translations = {
     untitled: "Untitled conversation",
   },
   uploads: {
+    notReady:
+      "Attachments are not ready. Retry failed files or remove them, then send again.",
     uploading: "Uploading...",
     removeAttachment: (filename) => `Remove attachment: ${filename}`,
     uploadingFiles: "Uploading files, please wait...",

@@ -103,6 +103,42 @@ afterEach(() => {
 });
 
 describe("InputBox stop gating (runs:cancel)", () => {
+  it("queues a file-only draft and keeps the file if the send fails", async () => {
+    rs.spyOn(URL, "createObjectURL").mockReturnValue("blob:attachment");
+    rs.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    const onBusySubmit = rs
+      .fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({});
+    const { container } = renderComposer({ onStop: rs.fn(), onBusySubmit });
+    const file = new File(["test"], "screenshot.png", { type: "image/png" });
+    fireEvent.change(container.querySelector('input[type="file"]')!, {
+      target: { files: [file] },
+    });
+
+    const send = screen.getByRole("button", { name: "Send update" });
+    expect(send).toHaveProperty("disabled", false);
+    fireEvent.click(send);
+    await waitFor(() =>
+      expect(onBusySubmit).toHaveBeenNthCalledWith(1, "", "queue", [file]),
+    );
+    await waitFor(() => expect(send).toHaveProperty("disabled", false));
+    expect(
+      screen.getByRole("button", { name: "Remove attachment" }),
+    ).toBeTruthy();
+
+    fireEvent.click(send);
+    await waitFor(() =>
+      expect(onBusySubmit).toHaveBeenNthCalledWith(2, "", "queue", [file]),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", {
+          name: "Remove attachment",
+        }),
+      ).toBeNull(),
+    );
+  });
   it("keeps Stop available while allowing a text-only update during streaming", async () => {
     const onStop = rs.fn();
     const onBusySubmit = rs.fn();

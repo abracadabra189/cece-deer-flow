@@ -204,6 +204,46 @@ function mockCommandRequests(
 }
 
 describe("InputBox follow-up suggestions", () => {
+  it.each(["Tab", "click", "Escape", "type"])(
+    "keeps inline suggestions out of the draft: %s",
+    async (action) => {
+      const text = "Show another example";
+      const requests: string[] = [];
+      mockCommandRequests(requests, text);
+      const onSubmit = rs.fn();
+      const { showThread } = renderComposer({
+        onSubmit,
+        latestReply: "Answer",
+      });
+      showThread("ready");
+      const input = screen.getByRole<HTMLTextAreaElement>("textbox");
+      const button = await screen.findByRole("button", { name: "Accept" });
+      expect(input.placeholder).toBe(text);
+      expect(input.value).toBe("");
+      expect(screen.queryByRole("button", { name: text })).toBeNull();
+      fireEvent.keyDown(input, { key: "Tab", shiftKey: true });
+      fireEvent.keyDown(input, { key: "Tab", keyCode: 229 });
+      fireEvent.compositionStart(input);
+      fireEvent.keyDown(input, { key: "Tab" });
+      fireEvent.compositionEnd(input);
+      expect(input.value).toBe("");
+      if (action === "click") fireEvent.click(button);
+      else if (action === "type")
+        fireEvent.change(input, { target: { value: "Other" } });
+      else fireEvent.keyDown(input, { key: action });
+      const accepted = action === "Tab" || action === "click";
+      expect(input.value).toBe(
+        accepted ? text : action === "type" ? "Other" : "",
+      );
+      if (accepted) expect(input.selectionStart).toBe(text.length);
+      expect(onSubmit).not.toHaveBeenCalled();
+      fireEvent.change(input, { target: { value: "" } });
+      expect(input.placeholder).not.toBe(text);
+
+      expect(requests).toHaveLength(1);
+    },
+  );
+
   it("requests follow-ups once when config arrives after the reply", async () => {
     const config = deferred<void>();
     const requests: string[] = [];
@@ -216,7 +256,7 @@ describe("InputBox follow-up suggestions", () => {
     showThread("ready");
     expect(requests).toEqual([]);
     config.resolve();
-    await screen.findByRole("button", { name: "What next?" });
+    await screen.findByPlaceholderText("What next?");
     expect(requests).toEqual([
       expect.stringContaining("/threads/thread-1/suggestions"),
     ]);
@@ -239,7 +279,7 @@ describe("InputBox follow-up suggestions", () => {
 
     showThread("streaming", "thread-2");
     showThread("ready", "thread-2");
-    await screen.findByRole("button", { name: "What next?" });
+    await screen.findByPlaceholderText("What next?");
     expect(requests).toEqual([
       expect.stringContaining("/threads/thread-2/suggestions"),
     ]);
@@ -283,7 +323,7 @@ describe("InputBox follow-up suggestions", () => {
     await act(async () => {
       reply.resolve("Old question");
     });
-    expect(screen.queryByRole("button", { name: "Old question" })).toBeNull();
+    expect(screen.queryByPlaceholderText("Old question")).toBeNull();
     expect(screen.queryByText("Generating follow-up questions...")).toBeNull();
   });
 });

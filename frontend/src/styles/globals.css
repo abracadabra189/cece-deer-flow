@@ -1648,6 +1648,7 @@ html.cecemate-sidebar-resizing * {
 }
 .cece-ui .cecemate-composer .cecemate-composer-footer {
   padding-bottom: 2px !important;
+  flex-wrap: wrap;
 }
 .cece-ui .cecemate-composer .cecemate-composer-header {
   margin-top: 0;
@@ -2807,60 +2808,6 @@ html.cecemate-sidebar-resizing * {
   width: 140px;
   height: 70px;
 }
-.chat-composer-shell:has(.cecemate-chat-followups)
-  > .cecemate-chat-composer-avatar {
-  top: calc(-70px + 48px);
-}
-.cecemate-chat-followups {
-  position: relative;
-  z-index: 20;
-  display: grid;
-  width: 100%;
-  min-width: 0;
-  grid-template-columns: minmax(0, 1fr) 32px 140px;
-  align-items: center;
-  gap: 8px;
-}
-.cecemate-chat-followups::after {
-  display: block;
-  width: 140px;
-  content: "";
-}
-.cecemate-chat-followups-scroll {
-  width: 100%;
-  overflow: hidden;
-}
-.cecemate-chat-followups-scroll [data-slot="scroll-area"],
-.cecemate-chat-followups-scroll [data-slot="scroll-area-viewport"] {
-  width: 100%;
-  min-width: 0;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-.cecemate-chat-followups-scroll [data-slot="scroll-area-scrollbar"] {
-  display: none;
-}
-.cecemate-chat-followups-scroll [data-slot="scroll-area"]::-webkit-scrollbar,
-.cecemate-chat-followups-scroll
-  [data-slot="scroll-area-viewport"]::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
-}
-.cecemate-chat-followups-list {
-  width: max-content;
-  padding-block: 2px;
-  flex-wrap: nowrap;
-}
-.cecemate-chat-followups-list > span {
-  flex: none;
-}
-.cecemate-chat-followups-close {
-  width: 32px;
-  height: 32px;
-  padding: 0;
-}
-
 ::highlight(cece-rewrite-selection) {
   background-color: #d9e8ff;
   color: #143f78;

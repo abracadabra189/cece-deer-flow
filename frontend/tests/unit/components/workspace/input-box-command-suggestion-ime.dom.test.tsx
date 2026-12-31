@@ -52,8 +52,6 @@ function renderComposer(threadId: string, inline = false) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  if (inline)
-    queryClient.setQueryData(["suggestionsConfig"], { enabled: true });
   const messages = inline
     ? [{ type: "ai", id: "a1", content: "An answer" }]
     : [];
@@ -125,16 +123,15 @@ describe("InputBox command suggestion IME handling", () => {
     editor.textContent = "";
     fireEvent.input(editor);
     finishStreaming();
-    const followup = await screen.findByText("Next question");
-    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+    await screen.findByRole("button", { name: "Accept" });
+    expect(editor.getAttribute("aria-placeholder")).toBe("Next question");
     fireEvent.compositionStart(editor);
     fireEvent.keyDown(editor, { key: "Escape" });
     fireEvent.keyDown(editor, { key: "Tab" });
     expect(editor.textContent).toBe("");
     fireEvent.compositionEnd(editor);
     fireEvent.keyDown(editor, { key: "Tab" });
-    expect(editor.textContent).toBe("");
-    expect(followup.isConnected).toBe(true);
+    expect(editor.textContent).toBe("Next question");
   });
 
   it("leaves Enter to the IME candidate window while the catalog is open", () => {

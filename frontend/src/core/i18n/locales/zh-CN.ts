@@ -2156,6 +2156,7 @@ export const zhCN: Translations = {
     untitled: "未命名任务",
   },
   uploads: {
+    notReady: "附件尚未就绪。请重试失败项或将其移除，然后重新发送。",
     uploading: "上传中...",
     removeAttachment: (filename) => `移除附件：${filename}`,
     uploadingFiles: "文件上传中，请稍候...",

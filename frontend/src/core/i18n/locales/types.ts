@@ -1950,6 +1950,7 @@ export interface Translations {
     untitled: string;
   };
   uploads: {
+    notReady: string;
     uploading: string;
     removeAttachment: (filename: string) => string;
     uploadingFiles: string;

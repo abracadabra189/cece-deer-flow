@@ -93,6 +93,13 @@ cannot identify it. Choosing a new template cancels the current polish request.
 
 ### CeCeMate chat controls
 
+- While an answer is streaming, use **排队执行** to submit text or local files
+  for the next turn. **调整当前任务** sends plain text to the active run at
+  its next available step. Stop is a separate action. Some runs do not
+  accept updates. Managed workers accept text only.
+- After a successful answer, an empty composer can show an editable
+  suggestion. Press Tab or click to accept. Type or press Escape to dismiss.
+  Accepting a suggestion never sends it.
 - The chat header shows cumulative conversation tokens, including the active
   run when tracked. Open it for exact totals, input and output counts, and
   a separate view of the latest run and its configured budget. The ring in
