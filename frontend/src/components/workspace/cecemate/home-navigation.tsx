@@ -25,7 +25,7 @@ import {
 import { requestMCPLoginUrl } from "@/core/mcp/api";
 import { cn } from "@/lib/utils";
 
-import { RecentChatList } from "../recent-chat-list";
+import { RecentChatList, WorkspaceSearchButton } from "../recent-chat-list";
 import { useSettingsDialog } from "../settings";
 import { useWorkspaceSidebarExpanded } from "../workspace-sidebar-frame";
 
@@ -312,6 +312,7 @@ export function HomeNavigation() {
           </Tooltip>
         );
       })}
+      {phase === "collapsed" && <WorkspaceSearchButton collapsed />}
       {showExpandedContent && (
         <SidebarContent className="home-nav-content-reveal min-h-0 gap-0 overflow-y-auto">
           <RecentChatList home />

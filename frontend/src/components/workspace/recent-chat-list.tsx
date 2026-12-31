@@ -57,6 +57,7 @@ import { hasPermission, PERMISSIONS } from "@/core/auth/permissions";
 import { writeTextToClipboard } from "@/core/clipboard";
 import { useThreadActivityFeature } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
+import { OPEN_SEARCH_EVENT } from "@/core/search/api";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
 import { exportThread, type ThreadExportFormat } from "@/core/threads/export";
 import {
@@ -583,17 +584,34 @@ export function ThreadSidebarItem({
   );
 }
 
+export function WorkspaceSearchButton({
+  collapsed = false,
+}: {
+  collapsed?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      className={collapsed ? "home-nav-link justify-center" : undefined}
+      aria-label="搜索任务和历史消息"
+      title="搜索任务和历史消息 (Ctrl + K)"
+      aria-haspopup="dialog"
+      onClick={() => window.dispatchEvent(new Event(OPEN_SEARCH_EVENT))}
+    >
+      <Image
+        alt=""
+        aria-hidden="true"
+        src="/images/cecemate-home/search.svg"
+        width={16}
+        height={16}
+      />
+    </button>
+  );
+}
+
 export function RecentChatList({ home = false }: { home?: boolean } = {}) {
-  const [searching, setSearching] = useState(false);
-  const [query, setQuery] = useState("");
-  const [searchTerm, setSearchTerm] = useState("");
-  useEffect(() => {
-    const timer = setTimeout(() => setSearchTerm(query.trim()), 180);
-    return () => clearTimeout(timer);
-  }, [query]);
   const [expanded, setExpanded] = useState(true);
-  const searchButton = useRef<HTMLButtonElement>(null);
-  const listVisible = !home || searching || expanded;
+  const listVisible = !home || expanded;
   const { sidebarRunStatus } = useThreadActivityFeature();
   const watchExecution = home && sidebarRunStatus && !isStaticWebsiteOnly();
   const liveThreadIds = useLiveThreadIds(watchExecution);
@@ -604,16 +622,11 @@ export function RecentChatList({ home = false }: { home?: boolean } = {}) {
   }>();
   const {
     data: infiniteThreads,
-    isFetching,
-    isError,
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
   } = useInfiniteThreads(
     {
-      ...(home && searchTerm && query.trim() && !isStaticWebsiteOnly()
-        ? { query: searchTerm }
-        : {}),
       archived:
         env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ? undefined : false,
     },
@@ -655,16 +668,7 @@ export function RecentChatList({ home = false }: { home?: boolean } = {}) {
       ? [...threadListModel.displayedThreads, activeThread]
       : threadListModel.displayedThreads;
   }, [threadIdFromPath, threadListModel]);
-  const visibleThreads = useMemo(() => {
-    const keyword = query.trim().toLocaleLowerCase();
-    return home && keyword
-      ? threads.filter((thread) =>
-          titleOfThread(thread, t.pages.untitled)
-            .toLocaleLowerCase()
-            .includes(keyword),
-        )
-      : displayedThreads;
-  }, [home, query, threads, displayedThreads, t.pages.untitled]);
+  const visibleThreads = displayedThreads;
   const pinnedThreads = useMemo(
     () => (home ? visibleThreads.filter(isThreadPinned) : []),
     [home, visibleThreads],
@@ -746,68 +750,23 @@ export function RecentChatList({ home = false }: { home?: boolean } = {}) {
       )}
       {home ? (
         <div className="home-history-header">
-          {searching ? (
-            <label className="home-history-search">
-              <Image
-                alt=""
-                aria-hidden="true"
-                height={14}
-                src="/images/cecemate-home/search.svg"
-                width={14}
-              />
-              <input
-                autoFocus
-                type="search"
-                placeholder="搜索任务"
-                aria-label="搜索任务"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                onBlur={() => {
-                  if (!query.trim()) setSearching(false);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape" && !isIMEComposing(event)) {
-                    setQuery("");
-                    setSearching(false);
-                    requestAnimationFrame(() => searchButton.current?.focus());
-                  }
-                }}
-              />
-            </label>
-          ) : (
-            <>
-              <button
-                type="button"
-                aria-expanded={expanded}
-                onClick={() => setExpanded(!expanded)}
-              >
-                最近任务 ({recentThreads.length}
-                {hasNextPage ? "+" : ""}){" "}
-                <Image
-                  alt=""
-                  aria-hidden="true"
-                  height={14}
-                  src="/images/cecemate-home/chevron-down.svg"
-                  width={14}
-                  className={expanded ? "" : "-rotate-90"}
-                />
-              </button>
-              <button
-                ref={searchButton}
-                type="button"
-                aria-label="搜索任务"
-                onClick={() => setSearching(true)}
-              >
-                <Image
-                  alt=""
-                  aria-hidden="true"
-                  height={15}
-                  src="/images/cecemate-home/search.svg"
-                  width={15}
-                />
-              </button>
-            </>
-          )}
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            最近任务 ({recentThreads.length}
+            {hasNextPage ? "+" : ""}){" "}
+            <Image
+              alt=""
+              aria-hidden="true"
+              height={14}
+              src="/images/cecemate-home/chevron-down.svg"
+              width={14}
+              className={expanded ? "" : "-rotate-90"}
+            />
+          </button>
+          <WorkspaceSearchButton />
         </div>
       ) : (
         <SidebarGroupLabel className="h-[30px] gap-2 px-2.5 text-[13px] font-medium text-[#5a6478]">
@@ -841,20 +800,6 @@ export function RecentChatList({ home = false }: { home?: boolean } = {}) {
                   />
                 )}
               />
-              {home &&
-                query.trim() &&
-                !branchList.threads.length &&
-                !pinnedBranchList.threads.length && (
-                  <p className="py-2 text-xs text-[#8994a1]" role="status">
-                    {isError
-                      ? "任务搜索失败"
-                      : isFetching ||
-                          (!isStaticWebsiteOnly() &&
-                            query.trim() !== searchTerm)
-                        ? "正在搜索…"
-                        : "未找到匹配任务"}
-                  </p>
-                )}
               {hasNextPage && threadListModel.canLoadMore && (
                 <>
                   <Button

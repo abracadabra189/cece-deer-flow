@@ -1070,6 +1070,7 @@ dev = [
 extensions = [
     { name = "deerflow-extension-cecemate-manual" },
     { name = "deerflow-extension-office-preview" },
+    { name = "deerflow-extension-workspace-search" },
 ]
 
 [package.metadata]
@@ -1132,6 +1133,7 @@ dev = [
 extensions = [
     { name = "deerflow-extension-cecemate-manual", directory = "extensions/sources/deerflow-extension-cecemate-manual" },
     { name = "deerflow-extension-office-preview", directory = "extensions/sources/deerflow-extension-office-preview" },
+    { name = "deerflow-extension-workspace-search", specifier = "==0.1.0" },
 ]
 
 [[package]]
@@ -1172,6 +1174,20 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.15" },
 ]
 provides-extras = ["dev"]
+
+[[package]]
+name = "deerflow-extension-workspace-search"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "aiosqlite" },
+    { name = "deerflow-extension-api" },
+    { name = "sqlalchemy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/fc/2d/6370f1f49479f6faf97e005093e393459cf90f8487056d68d3976a00735b/deerflow_extension_workspace_search-0.1.0.tar.gz", hash = "sha256:cf4b0f84cc55fe032b8c7dc96c19608d826c718921192017d3722f205ab55dfe", size = 16786, upload-time = "2026-12-10T02:38:04.019Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d9/34/a3f3e55f90286ec256e496f303989954704cca047170803789c7accb6ecd/deerflow_extension_workspace_search-0.1.0-py3-none-any.whl", hash = "sha256:470466e85e7ef6b4f2b81637810fcab10a63e1fcbeff406ba7efa2d0c7b91f85", size = 8189, upload-time = "2026-12-10T02:38:03.044Z" },
+]
 
 [[package]]
 name = "deerflow-harness"

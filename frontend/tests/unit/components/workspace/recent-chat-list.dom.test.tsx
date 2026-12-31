@@ -238,16 +238,13 @@ describe("RecentChatList origin markers and unread state", () => {
   });
 });
 
-test("the home search replaces its heading, filters recent tasks and closes on Escape", async () => {
+test("the home search opens workspace search without filtering the sidebar", async () => {
   renderList("zh-CN", null, true);
   await screen.findByRole("button", { name: "最近任务 (4)" });
-  fireEvent.click(screen.getByRole("button", { name: "搜索任务" }));
-  const field = screen.getByRole("searchbox", { name: "搜索任务" });
-  fireEvent.change(field, { target: { value: "weekly" } });
-  expect(screen.getAllByRole("link")).toHaveLength(1);
-  expect(rowLink(FEISHU_THREAD)).toBeTruthy();
-  fireEvent.keyDown(field, { key: "Escape" });
-  expect(screen.queryByRole("searchbox")).toBeNull();
+  const open = rs.fn();
+  window.addEventListener("deerflow:open-search", open, { once: true });
+  fireEvent.click(screen.getByRole("button", { name: "搜索任务和历史消息" }));
+  expect(open).toHaveBeenCalledTimes(1);
   expect(screen.getAllByRole("link")).toHaveLength(4);
 });
 

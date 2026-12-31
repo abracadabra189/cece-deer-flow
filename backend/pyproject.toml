@@ -71,6 +71,7 @@ tenki = ["deerflow-harness[tenki]"]
 extensions = [
     "deerflow-extension-cecemate-manual",
     "deerflow-extension-office-preview",
+    "deerflow-extension-workspace-search==0.1.0",
 ]
 dev = [
     # Direct SDK use in Claude provider serialization tests.

@@ -203,7 +203,14 @@ instructions and restart Gateway.
 make extension-install SOURCE="deerflow-extension-workspace-search==0.1.0"
 ```
 
-Its first search backfills existing history and shows progress while indexing.
+In CeCeMate, the magnifier next to recent tasks also works when the sidebar
+is collapsed, below the MCP icon. The dev172 and test224 Gateway builds
+include the package via the `extensions` dependency group. For existing
+deployments rebuild the Gateway image, copy the `workspace-search` plugin
+entry from the matching deployment example to the active configuration,
+and restart Gateway. Without this optional provider, title search still works.
+
+The first message search backfills existing history and shows progress while indexing.
 
 ### PostgreSQL upgrade
 

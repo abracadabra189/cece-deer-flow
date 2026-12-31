@@ -928,28 +928,11 @@ html.cecemate-sidebar-resizing * {
   color: #98a0a7;
   font-size: 12px;
 }
-.home-history-header button,
-.home-history-search {
+.home-history-header button {
   display: flex;
   align-items: center;
   gap: 4px;
   height: 100%;
-}
-.home-history-search {
-  width: 100%;
-  border: 1px solid #dce4ea;
-  border-radius: 16px;
-  padding: 0 8px;
-  background: #fff;
-}
-.home-history-search input {
-  min-width: 0;
-  width: 100%;
-  outline: 0;
-  color: #394354;
-}
-.home-history-search:focus-within {
-  border-color: #a9c8ee;
 }
 .home-nav [data-sidebar="group"],
 .home-nav [data-sidebar="menu"] {
@@ -2876,6 +2859,18 @@ html.cecemate-sidebar-resizing * {
   width: 32px;
   height: 32px;
   padding: 0;
+}
+
+.cecemate-workspace-popup {
+  --background: #fff;
+  --popover: #fff;
+  --foreground: #20314b;
+  --popover-foreground: #20314b;
+  --muted: #f1f5fa;
+  --muted-foreground: #64748b;
+  --accent: #eaf2ff;
+  --accent-foreground: #155bc4;
+  --border: #dfe7f2;
 }
 
 /* CeCeMate page scrollbars. */

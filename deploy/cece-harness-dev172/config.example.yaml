@@ -392,6 +392,14 @@ auth:
 # Office 文件（Word、Excel、PowerPoint）在制品区的本地浏览器预览。
 # 扩展源码安装在 backend/extensions/sources/，需随 Gateway 镜像一同构建。
 plugins:
+  - name: workspace-search
+    package: deerflow-extension-workspace-search
+    use: deerflow_workspace_search:install
+    table_prefix: extension_workspace_search_
+    enabled: true
+    required: false
+    config:
+      path: .deer-flow/workspace-search.db
   - use: deerflow_extension_cecemate_manual:install
     enabled: true
     required: true
