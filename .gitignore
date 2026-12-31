@@ -34,6 +34,8 @@ config.yaml
 backend/config.yaml
 mcp_config.json
 extensions_config.json
+.extensions_config.json.lock
+.extensions_config.json.*-cache-reset.json
 
 # Runtime sidecars written beside the resolved extensions config: cross-process
 # file locks and SharedResetMarker generation files (mcp-cache-reset,
