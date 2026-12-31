@@ -42,6 +42,7 @@ export interface Model {
 }
 
 export interface TokenUsageSettings {
+  run_budget_tokens?: number;
   enabled: boolean;
 }
 

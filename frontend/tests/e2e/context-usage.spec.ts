@@ -109,3 +109,70 @@ for (const viewport of VIEWPORTS) {
     expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height + 1);
   });
 }
+
+test("CeCeMate separates conversation totals, the last run budget and the context window", async ({
+  page,
+}, testInfo) => {
+  mockLangGraphAPI(page, {
+    threads: [{ thread_id: THREAD_ID, title: "产业研究" }],
+  });
+  await page.route("**/api/models", (route) =>
+    route.fulfill({
+      json: {
+        models: [
+          {
+            name: "model-1",
+            model: "model-1",
+            display_name: "Model 1",
+            context_window: 4000,
+          },
+        ],
+        token_usage: { enabled: true, run_budget_tokens: 5_000_000 },
+      },
+    }),
+  );
+  await page.route(`**/api/threads/${THREAD_ID}/token-usage`, (route) =>
+    route.fulfill({
+      json: {
+        thread_id: THREAD_ID,
+        total_tokens: 1_200_000,
+        total_input_tokens: 1_060_000,
+        total_output_tokens: 140_000,
+        total_runs: 3,
+        context_usage: { breakdown: BREAKDOWN },
+      },
+    }),
+  );
+  await page.route(`**/api/threads/${THREAD_ID}/runs/page?limit=1`, (route) =>
+    route.fulfill({
+      json: {
+        data: [
+          {
+            thread_id: THREAD_ID,
+            run_id: "latest",
+            status: "success",
+            total_tokens: 320_000,
+            total_input_tokens: 280_000,
+            total_output_tokens: 40_000,
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto(`/workspace/chats/${THREAD_ID}`);
+  const header = page.getByRole("button", { name: /会话累计 120万 Token/ });
+  await expect(header).toHaveText("120万 Token");
+  await header.click();
+  const details = page.getByRole("dialog", { name: "Token 使用情况" });
+  await expect(details).toContainText("1,200,000");
+  await expect(details).toContainText("已使用 32万 / 500万");
+  await expect(details.getByRole("progressbar")).toHaveAttribute(
+    "aria-valuenow",
+    "6.4",
+  );
+  await page.screenshot({ path: testInfo.outputPath("cecemate-usage.png") });
+  await page.keyboard.press("Escape");
+  await expect(details).toBeHidden();
+  await page.getByTestId("context-usage-ring").click();
+  await expect(page.getByTestId("context-usage-popover")).toContainText("25%");
+});

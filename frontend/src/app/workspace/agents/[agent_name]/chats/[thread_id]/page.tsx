@@ -83,6 +83,7 @@ import {
 } from "@/core/threads/hooks";
 import {
   selectContextUsage,
+  selectContextUsageBreakdown,
   threadTokenUsageToTokenUsage,
 } from "@/core/threads/token-usage";
 import { projectIdOfThread, textOfMessage } from "@/core/threads/utils";
@@ -732,6 +733,11 @@ export default function AgentChatPage() {
                       />
                     )}
                     <InputBox
+                      contextUsageBreakdown={selectContextUsageBreakdown(
+                        threadTokenUsage.data,
+                      )}
+                      contextUsageEnabled={tokenUsageEnabled && !isMock}
+                      onContextUsageOpen={() => void threadTokenUsage.refetch()}
                       className={cn(
                         "w-full bg-white",
                         isWelcomeMode && "-translate-y-2 sm:-translate-y-4",

@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { PromptInputProvider } from "@/components/ai-elements/prompt-input";
 import { InputBox } from "@/components/workspace/input-box";
 import { ThreadContext } from "@/components/workspace/messages/context";
-import { RunTokenUsageRing } from "@/components/workspace/run-token-usage-ring";
+import { RunTokenUsageIndicator } from "@/components/workspace/run-token-usage-indicator";
 import { AuthProvider } from "@/core/auth/AuthProvider";
 import { I18nProvider } from "@/core/i18n/context";
 import type { ContextUsageBreakdown } from "@/core/threads/token-usage";
@@ -125,37 +125,104 @@ describe("InputBox context usage ring", () => {
   });
 });
 
-it("shows the server's run total including subagent usage once, even with incomplete input/output details", async () => {
-  rs.stubGlobal("fetch", async () =>
-    Response.json({
-      data: [
-        {
-          run_id: "r1",
-          thread_id: "thread-1",
-          status: "running",
-          total_input_tokens: 100,
-          total_output_tokens: 20,
-          total_tokens: 170,
-          subagent_tokens: 50,
-        },
-      ],
-    }),
-  );
-  try {
-    render(
+describe("CeCeMate token usage header", () => {
+  afterEach(() => {
+    rs.unstubAllGlobals();
+  });
+
+  const message = {
+    type: "ai" as const,
+    id: "reply",
+    content: "result",
+    usage_metadata: { input_tokens: 100, output_tokens: 20, total_tokens: 120 },
+  };
+  const settled = {
+    inputTokens: 780_000,
+    outputTokens: 100_000,
+    totalTokens: 880_000,
+  };
+  function renderUsage(
+    running: boolean,
+    threadUsage: typeof settled | null = settled,
+  ) {
+    return render(
       <QueryClientProvider client={new QueryClient()}>
-        <RunTokenUsageRing
+        <RunTokenUsageIndicator
+          budgetTokens={5_000_000}
+          threadUsage={threadUsage}
+          messages={[message]}
+          pendingMessages={running ? [message] : []}
           ownerId="user-1"
           threadId="thread-1"
           enabled
-          running
+          running={running}
         />
       </QueryClientProvider>,
     );
-    expect(
-      await screen.findByRole("button", { name: /170 tokens/ }),
-    ).toBeDefined();
-  } finally {
-    rs.unstubAllGlobals();
   }
+
+  it("uses the live session total once and fetches the independent run budget only on demand", async () => {
+    const fetchUsage = rs.fn(async (url: string) => {
+      if (url.endsWith("/token-usage?include_active=true")) {
+        return Response.json({
+          thread_id: "thread-1",
+          total_input_tokens: 1_060_000,
+          total_output_tokens: 140_000,
+          total_tokens: 1_200_000,
+        });
+      }
+      return Response.json({
+        data: [
+          {
+            run_id: "r1",
+            thread_id: "thread-1",
+            status: "running",
+            total_input_tokens: 230_000,
+            total_output_tokens: 40_000,
+            total_tokens: 320_000,
+            subagent_tokens: 50_000,
+          },
+        ],
+      });
+    });
+    rs.stubGlobal("fetch", fetchUsage);
+    renderUsage(true);
+    const indicator = await screen.findByRole("button", {
+      name: /会话累计 120万 Token/,
+    });
+    expect(indicator.textContent).not.toContain("500万");
+    expect(
+      fetchUsage.mock.calls.some(([url]) => url.includes("/runs/page")),
+    ).toBe(false);
+    fireEvent.click(indicator);
+    expect(await screen.findByText("6.4%")).toBeTruthy();
+    expect(screen.getByText("1,200,000")).toBeTruthy();
+    expect(screen.getByText("已使用 32万 / 500万")).toBeTruthy();
+    expect(screen.getByText("106万")).toBeTruthy();
+  });
+
+  it("adds pending usage only when live counters are unavailable", async () => {
+    rs.stubGlobal("fetch", async () =>
+      Response.json({
+        thread_id: "thread-1",
+        active_usage_tracked: false,
+        total_tokens: 99,
+      }),
+    );
+    renderUsage(true, { inputTokens: 200, outputTokens: 50, totalTokens: 250 });
+    expect(
+      await screen.findByRole("button", { name: /会话累计 370 Token/ }),
+    ).toBeTruthy();
+  });
+
+  it("keeps the header accessible without run history and falls back to message usage", async () => {
+    rs.stubGlobal("fetch", async () => Response.json({ data: [] }));
+    renderUsage(false, null);
+    const indicator = screen.getByRole("button", {
+      name: /会话累计 120 Token/,
+    });
+    fireEvent.click(indicator);
+    expect(await screen.findByText("暂无本轮用量")).toBeTruthy();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
 });

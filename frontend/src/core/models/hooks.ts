@@ -25,6 +25,7 @@ export function useModels({ enabled = true }: { enabled?: boolean } = {}) {
   });
   return {
     models: data?.models ?? [],
+    runBudgetTokens: data?.token_usage.run_budget_tokens,
     tokenUsageEnabled: data?.token_usage.enabled ?? false,
     isLoading,
     isFetching,

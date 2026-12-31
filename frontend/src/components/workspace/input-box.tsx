@@ -243,7 +243,6 @@ import {
   ModelPickerContent,
   ModelPickerTrigger,
 } from "./model-picker-content";
-import { RunTokenUsageRing } from "./run-token-usage-ring";
 import { ReferenceAttachmentSummary, useMaybeSidecar } from "./sidecar";
 import { textOnlyPromptEvents } from "./text-only-prompt-events";
 import {
@@ -579,7 +578,6 @@ export function InputBox({
   const { models } = useModels();
   const { user } = useAuth();
   const { thread, isMock } = useThread();
-  const [runUsageSubmissionKey, setRunUsageSubmissionKey] = useState(0);
   const [webSearchEnabled, setWebSearchEnabled] = useState(false);
   const [draftArtifactReferences, setDraftArtifactReferences] = useState<
     ComposerDraftArtifactReference[]
@@ -2006,7 +2004,6 @@ export function InputBox({
         },
       };
       const submit = () => {
-        setRunUsageSubmissionKey((key) => key + 1);
         return onSubmit?.(
           skillMessage ? { ...message, text: skillMessage.text } : message,
           submitOptions,
@@ -3799,19 +3796,6 @@ export function InputBox({
     user?.id,
   ]);
 
-  const contextUsageControl =
-    homeLayout && !isWelcomeMode ? (
-      <RunTokenUsageRing
-        threadId={isWelcomeMode ? undefined : threadId}
-        ownerId={user?.id}
-        running={
-          thread.isLoading || status === "streaming" || status === "submitted"
-        }
-        submitting={status === "submitted"}
-        submissionKey={runUsageSubmissionKey}
-        enabled={!isMock}
-      />
-    ) : null;
   const modeMenu = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -4549,13 +4533,13 @@ export function InputBox({
           <PromptInputTools className="w-full min-w-0 justify-end gap-1.5 sm:ml-auto sm:w-auto">
             {!managedWorkerMode && (
               <>
-                {contextUsageEnabled ? (
+                {contextUsageEnabled && !isWelcomeMode && (
                   <ContextUsageRing
                     breakdown={contextUsageBreakdown}
+                    contextWindow={selectedModel?.context_window}
+                    modelName={selectedModel?.name}
                     onOpen={onContextUsageOpen}
                   />
-                ) : (
-                  contextUsageControl
                 )}
                 <ModelPicker
                   open={modelDialogOpen}

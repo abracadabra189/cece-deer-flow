@@ -11,11 +11,9 @@ export interface RunTokenUsageRecord {
   total_tokens?: number;
 }
 
-export const RUN_TOKEN_BUDGET = 3_000_000;
-
 export function runTokenUsagePercentage(
   tokens: number,
-  budget: number = RUN_TOKEN_BUDGET,
+  budget: number,
 ): number {
   return Number.isFinite(tokens) &&
     typeof budget === "number" &&

@@ -32,6 +32,7 @@ import {
 import { MESSAGE_LIST_DEFAULT_PADDING_BOTTOM } from "@/components/workspace/messages";
 import { ThreadContext } from "@/components/workspace/messages/context";
 import { HumanInputCard } from "@/components/workspace/messages/human-input-card";
+import { RunTokenUsageIndicator } from "@/components/workspace/run-token-usage-indicator";
 import {
   SearchableMessageList as MessageList,
   returnToLiveChat,
@@ -92,6 +93,7 @@ import {
 } from "@/core/messages/human-input";
 import { isHiddenFromUIMessage } from "@/core/messages/utils";
 import { modelTaskInput } from "@/core/models/control";
+import { useModels } from "@/core/models/hooks";
 import { useModelControl } from "@/core/models/use-model-control";
 import { notificationBody } from "@/core/notification/body";
 import { useNotification } from "@/core/notification/hooks";
@@ -102,11 +104,16 @@ import { resolveThreadContext, selectThreadModel } from "@/core/settings/store";
 import { useSkills } from "@/core/skills/hooks";
 import { createThread } from "@/core/threads/api";
 import {
+  useThreadTokenUsage,
   useBranchThread,
   INFINITE_THREADS_QUERY_KEY_PREFIX,
   useThreadMetadata,
   useThreadStream,
 } from "@/core/threads/hooks";
+import {
+  selectContextUsageBreakdown,
+  threadTokenUsageToTokenUsage,
+} from "@/core/threads/token-usage";
 import {
   pathOfThread,
   projectIdOfThread,
@@ -199,6 +206,12 @@ export default function ChatPage() {
   const [modelChoiceSummary, setModelChoiceSummary] = useState("");
   useEffect(() => setModelChoiceSummary(""), [threadId, user?.id]);
   const { enabled: browserControlEnabled } = useBrowserControlEnabled();
+  const { tokenUsageEnabled, runBudgetTokens } = useModels();
+  const [submissionKey, setSubmissionKey] = useState(0);
+  const threadUsage = useThreadTokenUsage(
+    isNewThread || isMock ? undefined : threadId,
+    { enabled: tokenUsageEnabled && !isManagedWorkerThread },
+  );
   const threadMetadata = useThreadMetadata(threadId, {
     enabled: !isNewThread && !isMock,
     isMock,
@@ -270,6 +283,8 @@ export default function ChatPage() {
 
   const {
     thread,
+    isStreamActive,
+    pendingUsageMessages,
     sendMessage,
     sendInput,
     runInputs,
@@ -674,6 +689,7 @@ export default function ChatPage() {
           ...modelInput.additionalKwargs,
         },
       };
+      setSubmissionKey((key) => key + 1);
       const sendPromise = sendMessage(
         threadId,
         { ...message, text: modelInput.text },
@@ -1024,6 +1040,25 @@ export default function ChatPage() {
                   />
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
+                  {!isNewThread &&
+                    !isMock &&
+                    tokenUsageEnabled &&
+                    !isManagedWorkerThread && (
+                      <RunTokenUsageIndicator
+                        threadId={threadId}
+                        ownerId={user?.id}
+                        running={isStreamActive}
+                        messages={thread.messages}
+                        pendingMessages={pendingUsageMessages}
+                        submissionKey={submissionKey}
+                        enabled
+                        budgetTokens={runBudgetTokens}
+                        threadUsage={threadTokenUsageToTokenUsage(
+                          threadUsage.data,
+                        )}
+                        onOpen={() => void threadUsage.refetch()}
+                      />
+                    )}
                   <SidecarTrigger />
                   {browserEnabled && <BrowserTrigger />}
                   <ArtifactTrigger ceceMate />
@@ -1259,6 +1294,11 @@ export default function ChatPage() {
                       ) : (
                         <InputBox
                           className="w-full"
+                          contextUsageBreakdown={selectContextUsageBreakdown(
+                            threadUsage.data,
+                          )}
+                          contextUsageEnabled={tokenUsageEnabled && !isMock}
+                          onContextUsageOpen={() => void threadUsage.refetch()}
                           draftRequest={homeSkillDraftRequest}
                           homeLayout={!isManagedWorkerThread}
                           managedWorkerMode={isManagedWorkerThread}

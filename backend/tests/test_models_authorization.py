@@ -132,6 +132,18 @@ def test_model_control_candidates_require_use_permission(monkeypatch, names, den
         assert client.post("/api/models/resolve", json={"text": "Use family for this turn: calculate 2 + 2", "model_name": sorted(denied)[0]}).status_code == 403
 
 
+@pytest.mark.parametrize("enabled, expected", [(True, 5_000_000), (False, None)])
+def test_list_models_reports_configured_run_budget(monkeypatch, enabled, expected):
+    config = _make_app_config(["test-model"])
+    config.token_budget.enabled = enabled
+    config.token_budget.max_tokens = 5_000_000
+    monkeypatch.setattr("app.gateway.authz._get_route_authorization_config", lambda: config.authorization)
+    monkeypatch.setattr("app.gateway.routers.models.get_optional_user_from_request", AsyncMock(return_value=_user()))
+    with TestClient(_make_models_app(config)) as client:
+        usage = client.get("/api/models").json()["token_usage"]
+    assert usage.get("run_budget_tokens") == expected
+
+
 def test_list_models_disabled_returns_all(monkeypatch):
     """When authorization is disabled, all models are visible."""
     config = AuthorizationConfig(enabled=False)

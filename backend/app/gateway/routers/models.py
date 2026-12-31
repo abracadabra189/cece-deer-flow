@@ -89,6 +89,7 @@ class TokenUsageResponse(BaseModel):
     """Token usage display configuration."""
 
     enabled: bool = Field(default=False, description="Whether token usage display is enabled")
+    run_budget_tokens: int | None = Field(default=None, exclude_if=lambda value: value is None, description="Configured per-run total token budget when enabled")
 
 
 class ModelsListResponse(BaseModel):
@@ -218,7 +219,10 @@ async def list_models(
     models = [_model_response(model) for model in visible_models]
     return ModelsListResponse(
         models=models,
-        token_usage=TokenUsageResponse(enabled=config.token_usage.enabled),
+        token_usage=TokenUsageResponse(
+            enabled=config.token_usage.enabled,
+            run_budget_tokens=config.token_budget.max_tokens if config.token_budget.enabled else None,
+        ),
     )
 
 

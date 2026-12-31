@@ -276,7 +276,16 @@ export function ContextUsageRing({
       <PopoverPrimitive.Trigger asChild>
         <PromptInputButton
           aria-label={ariaLabel}
-          title={ariaLabel}
+          title={
+            effectiveBreakdown && effectiveWindow
+              ? ariaLabel +
+                " · " +
+                formatContextUsageTokens(effectiveBreakdown.totalTokens) +
+                " / " +
+                formatContextUsageTokens(effectiveWindow) +
+                " · 点击查看详情"
+              : ariaLabel
+          }
           data-testid="context-usage-ring"
           data-context-usage-state={
             !effectiveBreakdown ? "empty" : hasWindow ? "window" : "used-only"
@@ -309,7 +318,11 @@ export function ContextUsageRing({
                 strokeLinecap="round"
                 strokeDasharray={`${arcFraction * RING_CIRCUMFERENCE} ${RING_CIRCUMFERENCE}`}
                 transform={`rotate(-90 ${RING_SIZE / 2} ${RING_SIZE / 2})`}
-                className="text-primary"
+                className={
+                  fraction != null && fraction >= 0.9
+                    ? "text-amber-500"
+                    : "text-blue-500"
+                }
               />
             )}
           </svg>
@@ -322,7 +335,7 @@ export function ContextUsageRing({
           sideOffset={8}
           aria-label={t.contextUsage.breakdownTitle}
           data-testid="context-usage-popover"
-          className="bg-popover text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 z-50 w-80 max-w-[calc(100vw-2rem)] origin-(--radix-popover-content-transform-origin) rounded-lg border p-3 shadow-lg outline-none"
+          className="cecemate-workspace-popup bg-popover text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 z-50 w-80 max-w-[calc(100vw-2rem)] origin-(--radix-popover-content-transform-origin) rounded-lg border p-3 shadow-lg outline-none"
         >
           <div className="mb-2 flex items-baseline justify-between gap-2">
             <span className="text-sm font-medium">

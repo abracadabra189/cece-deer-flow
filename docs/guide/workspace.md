@@ -93,6 +93,11 @@ cannot identify it. Choosing a new template cancels the current polish request.
 
 ### CeCeMate chat controls
 
+- The chat header shows cumulative conversation tokens, including the active
+  run when tracked. Open it for exact totals, input and output counts, and
+  a separate view of the latest run and its configured budget. The ring in
+  the composer shows how much of the model context is occupied, with
+  categories for the system prompt, tools, skills, memory and conversation.
 - Select text in a Markdown preview or text source to copy, quote or ask a
   side question. **AI 改写** needs an exact editable source range. For text
   spanning formatting, select the original source. Review the proposed

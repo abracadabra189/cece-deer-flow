@@ -18,7 +18,7 @@ import {
 } from "@/core/threads/token-usage";
 import type { ThreadTokenUsageResponse } from "@/core/threads/types";
 
-test("run ring uses the fixed three-million token budget", () => {
+test("run usage uses the server budget and clamps the progress bar", () => {
   expect(
     runTokenUsageToTokenUsage({
       total_input_tokens: 500000,
@@ -26,9 +26,10 @@ test("run ring uses the fixed three-million token budget", () => {
       total_tokens: 600000,
     }),
   ).toEqual({ inputTokens: 500000, outputTokens: 100000, totalTokens: 600000 });
-  expect(runTokenUsagePercentage(600000)).toBe(20);
-  expect(runTokenUsagePercentage(4000000)).toBe(100);
-  expect(runTokenUsagePercentage(-1)).toBe(0);
+  expect(runTokenUsagePercentage(600000, 3000000)).toBe(20);
+  expect(runTokenUsagePercentage(4000000, 3000000)).toBe(100);
+  expect(runTokenUsagePercentage(600000, 5000000)).toBe(12);
+  expect(runTokenUsagePercentage(-1, 5000000)).toBe(0);
 });
 
 test("missing or invalid run counters are unavailable rather than fabricated zeros", () => {
