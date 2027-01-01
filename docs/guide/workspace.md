@@ -116,6 +116,10 @@ cannot identify it. Choosing a new template cancels the current polish request.
   cancel or retry a file without re-uploading successful files. After a
   failed attempt, remove or retry the remaining files and press Send again.
   The queue and managed worker keep their own input rules.
+- New questions move to the top of the chat while the answer streams.
+  Scroll freely or use **滚动到底部** to follow the latest reply. The timer
+  uses the server duration when available and shows a local estimate while
+  waiting for it.
 - A single artifact download shows preparation and retry controls. The
   browser takes over once the file is ready.
 - With MCP Tasks enabled, open **后台任务** in an existing chat to see active

@@ -13,6 +13,7 @@ rs.mock("@/components/workspace/messages/message-group", () => ({
   getMessageGroupReasoningMessage: () => undefined,
 }));
 rs.mock("@/components/ai-elements/conversation", () => ({
+  ConversationScrollButton: () => null,
   Conversation: ({ children }: { children: ReactNode }) => (
     <div>{children}</div>
   ),
@@ -175,13 +176,38 @@ describe("MessageList live run timer", () => {
     expect(activity()).toContain("5s");
   });
 
-  it("does not add a separate hover-only duration block after completion", () => {
+  it("does not attribute elapsed time to a different thread", () => {
+    const { rerender } = render(
+      view({ isLoading: true, activeRunStartedAt: NOW - 42_000 }),
+    );
+    rerender(view({ threadId: "thread-2", isLoading: false }));
+    expect(screen.queryByTestId("run-duration")).toBeNull();
+  });
+  it("starts a new timer when queued work takes over without an idle frame", () => {
+    const { rerender } = render(
+      view({
+        isLoading: true,
+        activeRunId: "run-1",
+        activeRunStartedAt: NOW - 42_000,
+      }),
+    );
+    rerender(
+      view({
+        isLoading: true,
+        activeRunId: "run-2",
+        activeRunStartedAt: NOW - 2_000,
+      }),
+    );
+    expect(activity()).toContain("2s");
+    expect(activity()).not.toContain("42s");
+  });
+  it("keeps the elapsed time visible until the server duration arrives", () => {
     const { rerender } = render(
       view({ isLoading: true, activeRunStartedAt: NOW - 42_000 }),
     );
 
     rerender(view({ isLoading: false, activeRunStartedAt: null }));
 
-    expect(screen.queryByTestId("run-duration")).toBeNull();
+    expect(screen.getByTestId("run-duration").textContent).toContain("42s");
   });
 });

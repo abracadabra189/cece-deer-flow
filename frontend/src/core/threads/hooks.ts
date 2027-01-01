@@ -160,6 +160,8 @@ export type ThreadStreamOptions = {
   restInterruptsUpdatedAt?: number;
 };
 
+export const LOCAL_HUMAN_MESSAGE_ID_PREFIX = "local-human-";
+
 export type SendMessageOptions = {
   /** Selection for this send, including an explicit clear of stale effort. */
   resolvedSelection?: {
@@ -3622,7 +3624,7 @@ export function useThreadStream({
       // checkpoint must never promote an older history-only human into this
       // turn's anchor).
       const hideFromUI = options?.additionalKwargs?.hide_from_ui === true;
-      const humanMessageId = `local-human-${uuid()}`;
+      const humanMessageId = `${LOCAL_HUMAN_MESSAGE_ID_PREFIX}${uuid()}`;
       localTurnAnchorRef.current = {
         threadId,
         humanIdentity: hideFromUI ? null : `message:${humanMessageId}`,
