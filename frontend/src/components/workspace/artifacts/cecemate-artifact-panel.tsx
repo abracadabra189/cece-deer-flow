@@ -1,5 +1,6 @@
 "use client";
 
+import { LoaderCircleIcon, RotateCwIcon } from "lucide-react";
 import {
   useEffect,
   useMemo,
@@ -28,6 +29,7 @@ import type { ArtifactEntry } from "@/core/threads/types";
 import { getFileName } from "@/core/utils/files";
 import { cn } from "@/lib/utils";
 
+import { ArtifactDownloadButton } from "./artifact-download-button";
 import { requestArtifactReference } from "./artifact-reference-event";
 import type { ComposerAttachmentPreview } from "./composer-attachment-preview-event";
 import { useArtifacts } from "./context";
@@ -310,15 +312,28 @@ export function CeceMateArtifactPanel({
                     <ArtifactActionIcon name="artifact-at.svg" />
                   </button>
                 </ArtifactIconTooltip>
-                <ArtifactIconTooltip label="下载">
-                  <button
-                    aria-label="下载产物"
-                    onClick={() => downloadFile(activeFile)}
-                    type="button"
-                  >
-                    <ArtifactActionIcon name="artifact-download.svg" />
-                  </button>
-                </ArtifactIconTooltip>
+                <ArtifactDownloadButton
+                  threadId={threadId}
+                  filepath={activeFile}
+                  renderAction={({ text, preparing, failed, download }) => (
+                    <ArtifactIconTooltip label={text}>
+                      <button
+                        aria-label={preparing || failed ? text : "下载产物"}
+                        disabled={preparing}
+                        onClick={download}
+                        type="button"
+                      >
+                        {preparing ? (
+                          <LoaderCircleIcon className="size-4 animate-spin" />
+                        ) : failed ? (
+                          <RotateCwIcon className="size-4 text-red-500" />
+                        ) : (
+                          <ArtifactActionIcon name="artifact-download.svg" />
+                        )}
+                      </button>
+                    </ArtifactIconTooltip>
+                  )}
+                />
               </div>
             )}
           </div>
@@ -400,24 +415,47 @@ export function CeceMateArtifactPanel({
                           </small>
                         </span>
                       </button>
-                      <DropdownMenu>
-                        <ArtifactIconTooltip label="更多操作">
-                          <DropdownMenuTrigger asChild>
+                      <ArtifactDownloadButton
+                        filepath={file}
+                        threadId={threadId}
+                        renderAction={({
+                          text,
+                          preparing,
+                          failed,
+                          download,
+                        }) =>
+                          preparing || failed ? (
                             <button
-                              aria-label={`${getFileName(file)} 更多操作`}
-                              className="cecemate-artifact-row-more"
                               type="button"
+                              disabled={preparing}
+                              className="shrink-0 text-xs text-[#315df8]"
+                              onClick={download}
+                              aria-label={text + " " + getFileName(file)}
                             >
-                              <ArtifactActionIcon name="artifact-more.svg" />
+                              {text}
                             </button>
-                          </DropdownMenuTrigger>
-                        </ArtifactIconTooltip>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem onSelect={() => downloadFile(file)}>
-                            下载
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
+                          ) : (
+                            <DropdownMenu>
+                              <ArtifactIconTooltip label="更多操作">
+                                <DropdownMenuTrigger asChild>
+                                  <button
+                                    aria-label={`${getFileName(file)} 更多操作`}
+                                    className="cecemate-artifact-row-more"
+                                    type="button"
+                                  >
+                                    <ArtifactActionIcon name="artifact-more.svg" />
+                                  </button>
+                                </DropdownMenuTrigger>
+                              </ArtifactIconTooltip>
+                              <DropdownMenuContent align="end">
+                                <DropdownMenuItem onSelect={download}>
+                                  下载
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          )
+                        }
+                      />
                     </li>
                   );
                 })}

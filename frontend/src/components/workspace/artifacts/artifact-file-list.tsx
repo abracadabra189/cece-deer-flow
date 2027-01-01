@@ -9,20 +9,13 @@ import { useCallback, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardAction,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardAction, CardHeader } from "@/components/ui/card";
 import {
   ArtifactRequestError,
   downloadArtifactArchive,
   getArtifactArchiveManifest,
   MAX_ARTIFACT_ARCHIVE_FILES,
 } from "@/core/artifacts/api";
-import { urlOfArtifact } from "@/core/artifacts/utils";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
 import { installSkill, SkillRequestError } from "@/core/skills/api";
@@ -34,6 +27,7 @@ import {
 } from "@/core/utils/files";
 import { cn } from "@/lib/utils";
 
+import { ArtifactDownloadButton } from "./artifact-download-button";
 import { useArtifacts } from "./context";
 
 export function ArtifactFileList({
@@ -168,22 +162,30 @@ export function ArtifactFileList({
           <Card
             key={file}
             data-testid="result-artifact-row"
-            className="group border-border bg-card hover:border-ring/50 hover:bg-accent/50 relative flex-row items-center gap-3 rounded-lg p-3 shadow-none transition-colors"
-            onClick={() => handleClick(file)}
+            className="group border-border bg-card hover:border-ring/50 hover:bg-accent/50 relative flex-row items-center gap-3 rounded-lg p-0 shadow-none transition-colors"
           >
-            <CardHeader className="flex min-w-0 flex-1 flex-row items-center gap-3 p-0">
-              <div className="bg-secondary text-foreground flex size-9 shrink-0 items-center justify-center rounded-md [&_svg]:size-5">
-                {getFileIcon(file)}
-              </div>
-              <div className="min-w-0 flex-1">
-                <CardTitle className="truncate text-sm font-semibold">
-                  {getFileName(file)}
-                </CardTitle>
-                <CardDescription className="mt-0.5 truncate text-xs">
-                  {getFileExtensionDisplayName(file)}
-                </CardDescription>
-              </div>
-              <CardAction className="flex shrink-0 items-center gap-1 self-center">
+            <CardHeader className="relative flex min-w-0 flex-1 flex-row items-center gap-3 p-3">
+              <button
+                type="button"
+                className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg text-left after:absolute after:inset-0 after:rounded-lg focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-blue-400"
+                aria-label={
+                  getFileName(file) + " " + getFileExtensionDisplayName(file)
+                }
+                onClick={() => handleClick(file)}
+              >
+                <span className="bg-secondary text-foreground flex size-9 shrink-0 items-center justify-center rounded-md [&_svg]:size-5">
+                  {getFileIcon(file)}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-semibold">
+                    {getFileName(file)}
+                  </span>
+                  <span className="text-muted-foreground mt-0.5 block truncate text-xs">
+                    {getFileExtensionDisplayName(file)}
+                  </span>
+                </span>
+              </button>
+              <CardAction className="relative flex shrink-0 items-center gap-1 self-center">
                 {file.endsWith(".skill") && isAdmin && (
                   <Button
                     aria-label={t.common.install}
@@ -200,23 +202,13 @@ export function ArtifactFileList({
                     {t.common.install}
                   </Button>
                 )}
-                <Button size="icon-sm" variant="ghost" asChild>
-                  <a
-                    aria-label={`${t.common.download} ${getFileName(file)}`}
-                    href={urlOfArtifact({
-                      filepath: file,
-                      threadId: threadId,
-                      download: true,
-                    })}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <DownloadIcon className="size-4" />
-                  </a>
-                </Button>
-                <ChevronRightIcon className="text-muted-foreground size-4 transition-transform group-hover:translate-x-0.5" />
+                <ArtifactDownloadButton
+                  filepath={file}
+                  threadId={threadId}
+                  compact
+                />
               </CardAction>
+              <ChevronRightIcon className="text-muted-foreground pointer-events-none size-4 shrink-0 transition-transform group-hover:translate-x-0.5" />
             </CardHeader>
           </Card>
         ))}

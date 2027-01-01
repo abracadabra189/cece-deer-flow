@@ -1,6 +1,6 @@
 "use client";
 
-import { DownloadIcon, ExternalLinkIcon, LoaderIcon } from "lucide-react";
+import { ExternalLinkIcon, LoaderIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { useStandaloneArtifactContent } from "@/core/artifacts/hooks";
@@ -14,8 +14,12 @@ import { useI18n } from "@/core/i18n/hooks";
 import { getFileIcon, getFileName } from "@/core/utils/files";
 import { cn } from "@/lib/utils";
 
+import { FileTypeIcon } from "../file-type-icon";
+
+import { ArtifactDownloadButton } from "./artifact-download-button";
 import {
   formatArtifactBytes,
+  ArtifactDownloadFallback,
   ArtifactFilePreview,
 } from "./artifact-file-preview";
 import { PluginArtifactPreview } from "./plugin-artifact-preview";
@@ -27,8 +31,21 @@ export function ArtifactViewer(props: ViewerProps) {
   if (language !== null)
     return <TextArtifactViewer {...props} language={language} />;
   return (
-    <div className="bg-background h-screen">
-      <PluginArtifactPreview {...props} />
+    <div className="bg-background flex h-screen flex-col">
+      <header className="border-border flex shrink-0 items-center gap-3 border-b px-4 py-3">
+        <FileTypeIcon filename={props.filepath} compact />
+        <span className="min-w-0 flex-1 truncate font-medium">
+          {getFileName(props.filepath)}
+        </span>
+        <ArtifactDownloadButton {...props} />
+      </header>
+      <main className="min-h-0 flex-1">
+        {props.isMock ? (
+          <ArtifactDownloadFallback {...props} />
+        ) : (
+          <PluginArtifactPreview {...props} />
+        )}
+      </main>
     </div>
   );
 }
@@ -84,19 +101,11 @@ function TextArtifactViewer({
             </a>
           </Button>
         )}
-        <Button variant="outline" size="sm" asChild>
-          <a
-            href={urlOfArtifact({
-              filepath,
-              threadId,
-              isMock,
-              download: true,
-            })}
-          >
-            <DownloadIcon className="size-4" />
-            {t.common.download}
-          </a>
-        </Button>
+        <ArtifactDownloadButton
+          filepath={filepath}
+          threadId={threadId}
+          isMock={isMock}
+        />
       </header>
 
       {truncated && !isTabular && (

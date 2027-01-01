@@ -434,6 +434,7 @@ test.describe("Artifact preview stability", () => {
     }) => {
       const threadId = `00000000-0000-0000-0000-00000000313${index}`;
       const filepath = `/mnt/user-data/outputs/${filename}`;
+      let downloadRequests = 0;
       mockLangGraphAPI(page, {
         threads: [
           {
@@ -444,17 +445,38 @@ test.describe("Artifact preview stability", () => {
           },
         ],
       });
+      await page.route(
+        `**/api/threads/${threadId}/artifacts${filepath}?download=true`,
+        async (route) => {
+          downloadRequests++;
+          await route.fulfill({
+            contentType: "application/octet-stream",
+            body: "Original artifact bytes",
+          });
+        },
+      );
 
+      await page.route(
+        `**/api/threads/${threadId}/runs/*/artifacts/archive`,
+        (route) => route.fulfill({ json: { file_count: 1 } }),
+      );
       await page.goto(`/workspace/chats/${threadId}`);
       await page.getByText(filename, { exact: true }).first().click();
 
-      const artifactsPanel = page.locator("#artifacts");
-      const download = artifactsPanel.getByRole("link", { name: "Download" });
+      const artifactsPanel = page.locator(".cecemate-artifact-panel");
+      await expect(
+        artifactsPanel.getByText("文件格式不支持预览"),
+      ).toBeVisible();
+      const download = artifactsPanel.getByRole("button", {
+        name: "下载产物",
+        exact: true,
+      });
       await expect(download).toBeVisible();
-      await expect(download).toHaveAttribute(
-        "href",
-        `/api/threads/${threadId}/artifacts${filepath}?download=true`,
-      );
+      expect(downloadRequests).toBe(0);
+      const received = page.waitForEvent("download");
+      await download.click();
+      expect((await received).suggestedFilename()).toBe(filename);
+      expect(downloadRequests).toBe(1);
       await expect(artifactsPanel.locator(".cm-editor")).toHaveCount(0);
       await expect(
         artifactsPanel.getByRole("button", { name: "Edit", exact: true }),

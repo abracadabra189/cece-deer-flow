@@ -112,6 +112,8 @@ cannot identify it. Choosing a new template cancels the current polish request.
   Save explicitly to write it. If the source changed, reselect the passage
   from the current version.
 
+- A single artifact download shows preparation and retry controls. The
+  browser takes over once the file is ready.
 - With MCP Tasks enabled, open **后台任务** in an existing chat to see active
   and recent tasks, request cancellation or inspect results and errors.
   A completed collection can still be followed by a separate report run.
