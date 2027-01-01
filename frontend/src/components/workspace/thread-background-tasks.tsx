@@ -66,18 +66,18 @@ export function ThreadBackgroundTasks({ threadId }: { threadId: string }) {
           size="sm"
           aria-label={t.backgroundTasks.label}
           data-testid="background-tasks-trigger"
-          className="relative"
+          className="relative h-8 gap-1.5 rounded-lg border-[#e1e9f6] bg-white px-2.5 text-xs text-[#50617b] shadow-none hover:bg-[#f1f6ff] hover:text-[#315df8]"
         >
           <ListChecksIcon />
           <span className="hidden lg:inline">{t.backgroundTasks.label}</span>
           {activeTasks.length > 0 && (
-            <span className="bg-primary text-primary-foreground grid size-4 place-items-center rounded-full text-[10px] font-semibold">
+            <span className="grid size-4 place-items-center rounded-full bg-[#4169ff] text-[10px] font-semibold text-white">
               {activeTasks.length > 9 ? "9+" : activeTasks.length}
             </span>
           )}
         </Button>
       </SheetTrigger>
-      <SheetContent className="w-[min(92vw,420px)] gap-0 p-0 sm:max-w-[420px]">
+      <SheetContent className="w-[min(92vw,420px)] gap-0 border-[#e1e9f6] bg-white p-0 text-[#22314b] sm:max-w-[420px]">
         <SheetHeader className="border-border border-b px-5 py-4">
           <SheetTitle className="flex items-center gap-2">
             <ListChecksIcon className="size-4" />

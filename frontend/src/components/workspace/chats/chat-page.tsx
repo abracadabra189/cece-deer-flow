@@ -41,6 +41,7 @@ import {
   SidecarProvider,
   SidecarTrigger,
 } from "@/components/workspace/sidecar";
+import { ThreadBackgroundTasks } from "@/components/workspace/thread-background-tasks";
 import { ThreadRunInputs } from "@/components/workspace/thread-run-inputs";
 import { ThreadTitle } from "@/components/workspace/thread-title";
 import { TodoList } from "@/components/workspace/todo-list";
@@ -1057,6 +1058,15 @@ export default function ChatPage() {
                           threadUsage.data,
                         )}
                         onOpen={() => void threadUsage.refetch()}
+                      />
+                    )}
+                  {!isNewThread &&
+                    !isMock &&
+                    !isManagedWorkerThread &&
+                    env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
+                      <ThreadBackgroundTasks
+                        key={threadId}
+                        threadId={threadId}
                       />
                     )}
                   <SidecarTrigger />

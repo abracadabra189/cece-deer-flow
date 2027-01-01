@@ -112,6 +112,10 @@ cannot identify it. Choosing a new template cancels the current polish request.
   Save explicitly to write it. If the source changed, reselect the passage
   from the current version.
 
+- With MCP Tasks enabled, open **后台任务** in an existing chat to see active
+  and recent tasks, request cancellation or inspect results and errors.
+  A completed collection can still be followed by a separate report run.
+
 ### Skill mentions in CeCeMate
 
 Select a skill with `@` to show it as a chip in the sent message. The chat
