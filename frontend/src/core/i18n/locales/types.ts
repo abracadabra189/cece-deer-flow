@@ -1956,9 +1956,20 @@ export interface Translations {
     untitled: string;
   };
   uploads: {
+    status: {
+      pending: string;
+      uploading: string;
+      uploaded: string;
+      failed: string;
+      cancelled: string;
+    };
+    cancelUpload: string;
+    retryUpload: string;
     notReady: string;
-    uploading: string;
+    attachment: string;
+    image: string;
     removeAttachment: (filename: string) => string;
+    uploading: string;
     uploadingFiles: string;
     limitsHint: (
       maxFiles: number,

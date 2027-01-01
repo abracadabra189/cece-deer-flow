@@ -9,6 +9,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { toast } from "sonner";
 
 import { PromptInputProvider } from "@/components/ai-elements/prompt-input";
 import { InputBox } from "@/components/workspace/input-box";
@@ -16,6 +17,10 @@ import { ThreadContext } from "@/components/workspace/messages/context";
 import { AuthProvider } from "@/core/auth/AuthProvider";
 import { DEFAULT_LOCALE } from "@/core/i18n";
 import { I18nProvider } from "@/core/i18n/context";
+import {
+  buildComposerDraftKey,
+  writeComposerDraft,
+} from "@/core/threads/composer-draft";
 import { useRunTokenUsage } from "@/core/threads/use-run-token-usage";
 
 rs.mock("next/navigation", () => ({
@@ -32,6 +37,16 @@ rs.mock("@/core/models/hooks", () => ({
     tokenUsageEnabled: false,
     isLoading: false,
     isFetching: false,
+    error: null,
+    refetch: rs.fn(),
+  }),
+}));
+
+// Draft hydration waits for the skill catalog even with no selected skill.
+rs.mock("@/core/skills/hooks", () => ({
+  useSkills: () => ({
+    skills: [],
+    isLoading: false,
     error: null,
     refetch: rs.fn(),
   }),
@@ -100,9 +115,45 @@ function renderComposer({
 afterEach(() => {
   rs.restoreAllMocks();
   cleanup();
+  window.sessionStorage.clear();
 });
 
 describe("InputBox stop gating (runs:cancel)", () => {
+  it("blocks a saved unfinished template from being queued during a run", async () => {
+    const text = "Research []";
+    writeComposerDraft(
+      window.sessionStorage,
+      buildComposerDraftKey({ userId: "user-1", threadId: "thread-1" }),
+      {
+        text,
+        skillName: null,
+        suggestionPlaceholder: { start: 9, end: 11, text: "[]" },
+      },
+    );
+    const warn = rs.spyOn(toast, "warning");
+    const onBusySubmit = rs.fn().mockResolvedValue({});
+    renderComposer({ onStop: rs.fn(), onBusySubmit });
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox");
+    await waitFor(() => expect(input.value).toBe(text));
+    const send = screen.getByRole("button", { name: "Send update" });
+
+    fireEvent.click(send);
+    await waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(
+        "Replace the suggestion placeholder before sending.",
+      ),
+    );
+    expect(onBusySubmit).not.toHaveBeenCalled();
+    expect(input.value).toBe(text);
+
+    const manualText = '请保留原始 JSON {"data":[]}';
+    fireEvent.change(input, { target: { value: manualText } });
+    fireEvent.click(send);
+    await waitFor(() =>
+      expect(onBusySubmit).toHaveBeenCalledWith(manualText, "queue", []),
+    );
+  });
+
   it("queues a file-only draft and keeps the file if the send fails", async () => {
     rs.spyOn(URL, "createObjectURL").mockReturnValue("blob:attachment");
     rs.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
@@ -124,7 +175,7 @@ describe("InputBox stop gating (runs:cancel)", () => {
     );
     await waitFor(() => expect(send).toHaveProperty("disabled", false));
     expect(
-      screen.getByRole("button", { name: "Remove attachment" }),
+      screen.getByRole("button", { name: "Remove attachment: screenshot.png" }),
     ).toBeTruthy();
 
     fireEvent.click(send);
@@ -134,7 +185,7 @@ describe("InputBox stop gating (runs:cancel)", () => {
     await waitFor(() =>
       expect(
         screen.queryByRole("button", {
-          name: "Remove attachment",
+          name: "Remove attachment: screenshot.png",
         }),
       ).toBeNull(),
     );

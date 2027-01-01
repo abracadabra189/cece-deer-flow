@@ -2162,9 +2162,20 @@ export const zhCN: Translations = {
     untitled: "未命名任务",
   },
   uploads: {
+    status: {
+      pending: "待发送",
+      uploading: "上传中…",
+      uploaded: "上传成功",
+      failed: "上传失败",
+      cancelled: "已取消",
+    },
+    cancelUpload: "取消上传",
+    retryUpload: "重试上传",
     notReady: "附件尚未就绪。请重试失败项或将其移除，然后重新发送。",
-    uploading: "上传中...",
+    attachment: "附件",
+    image: "图片",
     removeAttachment: (filename) => `移除附件：${filename}`,
+    uploading: "上传中...",
     uploadingFiles: "文件上传中，请稍候...",
     limitsHint: (maxFiles: number, maxFileSize: string, maxTotalSize: string) =>
       `添加附件（最多 ${maxFiles} 个，单文件不超过 ${maxFileSize}，总计不超过 ${maxTotalSize}）。支持常规文件类型；macOS .app 应先压缩。`,

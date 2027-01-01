@@ -1076,7 +1076,7 @@ test.describe("Chat workspace", () => {
     });
   });
 
-  test("blocks empty suggestion template placeholders until replaced", async ({
+  test("sends literal brackets typed by the user without treating them as template fields", async ({
     page,
   }) => {
     let streamCalled = false;
@@ -1104,46 +1104,17 @@ test.describe("Chat workspace", () => {
       return handleRunStream(route);
     });
 
+    await page.route("**/api/skills/featured", (route) =>
+      route.fulfill({ json: { featured_skills: [] } }),
+    );
     await page.goto("/workspace/chats/new");
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
-    await expect(textarea).toBeVisible({ timeout: 15_000 });
-
-    await textarea.fill(
-      "Conduct a deep dive research on [], and summarize the findings.",
-    );
-
-    await textarea.press("Enter");
-    await page.waitForTimeout(500);
-
-    expect(streamCalled).toBe(false);
-    await expect(textarea).toHaveValue(
-      "Conduct a deep dive research on [], and summarize the findings.",
-    );
-    await expect
-      .poll(
-        () =>
-          textarea.evaluate((element) => {
-            const input = element as HTMLTextAreaElement;
-            return input.value.slice(input.selectionStart, input.selectionEnd);
-          }),
-        { timeout: 5_000 },
-      )
-      .toBe("[]");
-
-    await textarea.pressSequentially("AI agents");
-    await expect(textarea).toHaveValue(
-      "Conduct a deep dive research on AI agents, and summarize the findings.",
-    );
-
-    await textarea.press("Enter");
-
-    await expect.poll(() => streamCalled, { timeout: 10_000 }).toBeTruthy();
-    await expect
-      .poll(() => submittedText, { timeout: 10_000 })
-      .toBe(
-        "Conduct a deep dive research on AI agents, and summarize the findings.",
-      );
+    const input = page.locator("form").getByRole("textbox");
+    const literal = '请解释 {"data":[]} 和 [主题]';
+    await input.fill(literal);
+    await input.press("Enter");
+    await expect.poll(() => streamCalled).toBe(true);
+    await expect.poll(() => submittedText).toBe(literal);
   });
 
   test("slash skill command is submitted as normal chat text", async ({

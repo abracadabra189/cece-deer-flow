@@ -1087,14 +1087,28 @@ describe("reference review regressions", () => {
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
     expect(submit.mock.calls[0]![0].text).toBe(normalized);
   });
+  it("sends literal brackets without interpreting them as a template", async () => {
+    const submit = rs.fn();
+    const text = '请解释 {"data":[]} 和 [主题]';
+    saveDraft("literal-field", text);
+    const { container } = renderComposer("literal-field", submit);
+    fireEvent.submit(container.querySelector("form")!);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]![0].text).toBe(text);
+  });
   it("still blocks an empty template field after a selected skill", async () => {
     const warn = rs.spyOn(toast, "warning");
     const submit = rs.fn();
     const threadId = "skill-empty-field";
-    saveDraft(
-      threadId,
-      referenceToken("skill", "research", "research") + " research []",
-    );
+    const text =
+      referenceToken("skill", "research", "research") + " research []";
+    saveDraft(threadId, text, {
+      suggestionPlaceholder: {
+        start: text.length - 2,
+        end: text.length,
+        text: "[]",
+      },
+    });
     const { container } = renderComposer(threadId, submit);
     fireEvent.submit(container.querySelector("form")!);
     await waitFor(() =>

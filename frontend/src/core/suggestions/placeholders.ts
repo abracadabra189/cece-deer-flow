@@ -25,7 +25,10 @@ export function readSuggestionTemplatePlaceholder(
     typeof text !== "string" ||
     end !== start + text.length ||
     draft.slice(start, end) !== text ||
-    SUGGESTION_TEMPLATE_PLACEHOLDER_PATTERN.exec(text)?.[0] !== text
+    // Older saved drafts can carry an explicitly tracked, named field.
+    // Never infer such a field by scanning a user-authored message.
+    (SUGGESTION_TEMPLATE_PLACEHOLDER_PATTERN.exec(text)?.[0] !== text &&
+      !/^\[(?:主题|来源|topic|source)\]$/i.test(text))
   ) {
     return;
   }

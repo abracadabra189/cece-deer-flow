@@ -2297,10 +2297,21 @@ export const enUS: Translations = {
     untitled: "Untitled conversation",
   },
   uploads: {
+    status: {
+      pending: "Ready to send",
+      uploading: "Uploading…",
+      uploaded: "Uploaded",
+      failed: "Upload failed",
+      cancelled: "Cancelled",
+    },
+    cancelUpload: "Cancel upload",
+    retryUpload: "Retry upload",
     notReady:
       "Attachments are not ready. Retry failed files or remove them, then send again.",
-    uploading: "Uploading...",
+    attachment: "Attachment",
+    image: "Image",
     removeAttachment: (filename) => `Remove attachment: ${filename}`,
+    uploading: "Uploading...",
     uploadingFiles: "Uploading files, please wait...",
     limitsHint: (maxFiles: number, maxFileSize: string, maxTotalSize: string) =>
       `Add attachments (up to ${maxFiles} files, ${maxFileSize} each, ${maxTotalSize} total). Most regular file types are supported; compress macOS .app bundles first.`,

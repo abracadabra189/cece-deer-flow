@@ -112,6 +112,10 @@ cannot identify it. Choosing a new template cancels the current polish request.
   Save explicitly to write it. If the source changed, reselect the passage
   from the current version.
 
+- During a normal send, each local file shows its own upload state. You can
+  cancel or retry a file without re-uploading successful files. After a
+  failed attempt, remove or retry the remaining files and press Send again.
+  The queue and managed worker keep their own input rules.
 - A single artifact download shows preparation and retry controls. The
   browser takes over once the file is ready.
 - With MCP Tasks enabled, open **后台任务** in an existing chat to see active

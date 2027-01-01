@@ -337,6 +337,25 @@ function referenceOffset(root: HTMLElement, range: Range) {
   return readReferenceEditor(before.cloneContents()).length;
 }
 
+export function referenceSelection(
+  root: HTMLElement,
+  selection = window.getSelection(),
+) {
+  if (!selection?.rangeCount) return;
+  const range = selection.getRangeAt(0);
+  if (!root.contains(range.commonAncestorContainer)) return;
+  const before = range.cloneRange();
+  before.selectNodeContents(root);
+  before.setEnd(range.startContainer, range.startOffset);
+  const start = readReferenceEditor(before.cloneContents()).length;
+  return {
+    start,
+    end: range.collapsed
+      ? start
+      : start + readReferenceEditor(range.cloneContents()).length,
+  };
+}
+
 export function referenceCaret(root: HTMLElement): number | null {
   const selection = window.getSelection();
   if (!selection?.isCollapsed || !selection.rangeCount) return null;
@@ -418,7 +437,11 @@ export function selectReferenceForDeletion(
   return false;
 }
 
-export function focusReferenceAt(root: HTMLElement, offset: number) {
+export function focusReferenceAt(
+  root: HTMLElement,
+  offset: number,
+  end = offset,
+) {
   const boundaries = Array.from(
     root.querySelectorAll<HTMLElement>(referenceCaretBoundarySelector),
   ).filter(
@@ -430,7 +453,7 @@ export function focusReferenceAt(root: HTMLElement, offset: number) {
         candidate.dataset.referenceCaretBoundary ===
         (offset === 0 ? "before" : "after"),
     ) ?? boundaries[0];
-  if (boundary) {
+  if (boundary && end === offset) {
     focusReferenceBoundary(root, boundary);
     return;
   }
@@ -439,18 +462,26 @@ export function focusReferenceAt(root: HTMLElement, offset: number) {
   const range = document.createRange();
   range.selectNodeContents(root);
   range.collapse(false);
-  let remaining = offset;
-  for (const node of root.childNodes) {
-    const length = readReferenceEditor(node).length;
-    if (remaining <= length) {
-      if (node.nodeType === Node.TEXT_NODE) range.setStart(node, remaining);
-      else if (remaining === 0) range.setStartBefore(node);
-      else range.setStartAfter(node);
-      range.collapse(true);
-      break;
+  const locate = (position: number) => {
+    const cursor = document.createRange();
+    cursor.selectNodeContents(root);
+    cursor.collapse(false);
+    for (const node of root.childNodes) {
+      const length = readReferenceEditor(node).length;
+      if (position <= length) {
+        if (node.nodeType === Node.TEXT_NODE) cursor.setStart(node, position);
+        else if (position === 0) cursor.setStartBefore(node);
+        else cursor.setStartAfter(node);
+        break;
+      }
+      position -= length;
     }
-    remaining -= length;
-  }
+    return cursor;
+  };
+  const start = locate(offset);
+  const finish = end === offset ? start : locate(end);
+  range.setStart(start.startContainer, start.startOffset);
+  range.setEnd(finish.startContainer, finish.startOffset);
   const selection = window.getSelection();
   selection?.removeAllRanges();
   selection?.addRange(range);
